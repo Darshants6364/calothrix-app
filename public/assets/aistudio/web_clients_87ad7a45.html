@@ -1,0 +1,268 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Clients</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[1024px] w-full max-w-[1440px] mx-auto bg-light-background dark:bg-dark-background flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Left Sidebar (240px) -->
+    <aside class="w-60 shrink-0 min-h-[1024px] bg-light-surface dark:bg-dark-surface border-r border-light-border dark:border-dark-border p-gutter-lg flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">bolt</span>
+          </div>
+          <div>
+            <p class="font-headline text-title-md">Calotrix</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Coach workspace</p>
+          </div>
+        </div>
+        <nav aria-label="Trainer sidebar navigation" class="flex flex-col gap-1">
+          <a href="#today" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">today</span><span>Today</span></a>
+          <a href="#clients" aria-current="page" class="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">groups</span><span>Clients</span></a>
+          <a href="#plans" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">assignment</span><span>Plans</span></a>
+          <a href="#templates" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">layers</span><span>Templates</span></a>
+          <a href="#recipes" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu_book</span><span>Recipes</span></a>
+          <a href="#messages" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center justify-between"><span class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">chat_bubble_outline</span><span>Messages</span></span><span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm tabular-nums">3</span></a>
+          <a href="#earnings" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">payments</span><span>Earnings</span></a>
+          <a href="#settings" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span><span>Settings</span></a>
+        </nav>
+      </div>
+      <div class="flex flex-col gap-2">
+        <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex items-center gap-3">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-9 h-9 rounded-full object-cover shrink-0">
+          <div class="min-w-0">
+            <p class="font-headline text-label-md">Coach Ravi</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">RAVI-FIT</p>
+          </div>
+        </div>
+        <button type="button" class="min-h-[36px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center justify-center gap-1.5">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">swap_horiz</span>
+          <span>Switch to user mode</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Shell -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <!-- Top Bar -->
+      <header class="h-16 px-gutter-xl border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-lg shrink-0">
+        <div class="flex-1 max-w-xl flex items-center gap-2.5 px-3.5 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">search</span>
+          <input type="search" placeholder="Search or press Ctrl K" aria-label="Search or press Ctrl K" class="flex-1 bg-transparent border-0 p-0 text-label-md focus:ring-0">
+          <kbd class="px-1.5 py-0.5 rounded bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Ctrl K</kbd>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <button type="button" class="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+            <span>New</span>
+          </button>
+          <button type="button" aria-label="Notifications" class="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span>
+          </button>
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-10 h-10 rounded-full object-cover border border-light-border dark:border-dark-border">
+        </div>
+      </header>
+
+      <div class="flex-1 min-w-0 flex">
+        <main class="flex-1 min-w-0 p-gutter-xl flex flex-col gap-gutter-lg">
+          <!-- Title & Filter Bar -->
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-3">
+              <h1 class="font-display text-display-lg text-light-text dark:text-dark-text">Clients</h1>
+              <div class="flex items-center gap-2">
+                <button type="button" class="px-3 py-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold">All</button>
+                <button type="button" class="px-3 py-1 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Missed</button>
+                <button type="button" class="px-3 py-1 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Due check-in</button>
+                <button type="button" class="px-3 py-1 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">New</button>
+              </div>
+            </div>
+            <button type="button" class="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md whitespace-nowrap">+ Invite client</button>
+          </div>
+
+          <!-- Selected Rows Action Bar -->
+          <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-4 py-2.5 flex items-center justify-between">
+            <span class="text-label-md font-medium">1 client selected (Priya Sharma)</span>
+            <div class="flex items-center gap-2">
+              <button type="button" class="min-h-[32px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium">Assign plan</button>
+              <button type="button" class="min-h-[32px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium">Send message</button>
+              <button type="button" class="min-h-[32px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm text-light-error dark:text-dark-error font-medium">Archive</button>
+            </div>
+          </div>
+
+          <!-- Full Client Table -->
+          <section class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border overflow-hidden">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  <th class="py-3 px-4 font-medium">Client</th>
+                  <th class="py-3 px-3 font-medium">Goal</th>
+                  <th class="py-3 px-3 font-medium">Active plan</th>
+                  <th class="py-3 px-3 font-medium">Today</th>
+                  <th class="py-3 px-3 font-medium">7d adherence</th>
+                  <th class="py-3 px-3 font-medium">Weight</th>
+                  <th class="py-3 px-3 font-medium">Last active</th>
+                  <th class="py-3 px-4 font-medium text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-light-border dark:divide-dark-border text-label-md">
+                <tr class="bg-light-surface-raised dark:bg-dark-surface-raised">
+                  <td class="py-3.5 px-4 font-semibold">Priya Sharma</td>
+                  <td class="py-3.5 px-3">Lose fat</td>
+                  <td class="py-3.5 px-3 text-light-text-secondary dark:text-dark-text-secondary">Lean Cut 1,800</td>
+                  <td class="py-3.5 px-3"><span class="material-symbols-outlined text-[18px] text-light-error dark:text-dark-error" title="Missed workout">fitness_center</span> <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success" title="Food logged">restaurant</span></td>
+                  <td class="py-3.5 px-3"><div class="w-16 h-1.5 rounded-full bg-light-surface dark:bg-dark-surface overflow-hidden"><div class="h-full bg-light-warning dark:bg-dark-warning" style="width: 72%;"></div></div></td>
+                  <td class="py-3.5 px-3 tabular-nums text-light-success dark:text-dark-success">-1.4 kg</td>
+                  <td class="py-3.5 px-3 text-light-text-secondary dark:text-dark-text-secondary">1h ago</td>
+                  <td class="py-3.5 px-4 text-right"><span class="px-2 py-0.5 rounded-full bg-light-surface dark:bg-dark-surface text-label-sm text-light-warning dark:text-dark-warning">Needs attention</span></td>
+                </tr>
+                <tr>
+                  <td class="py-3.5 px-4 font-semibold">Arjun Verma</td>
+                  <td class="py-3.5 px-3">Build muscle</td>
+                  <td class="py-3.5 px-3 text-light-text-secondary dark:text-dark-text-secondary">Muscle Builder 12w</td>
+                  <td class="py-3.5 px-3"><span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">fitness_center</span> <span class="material-symbols-outlined text-[18px] text-light-warning dark:text-dark-warning">restaurant</span></td>
+                  <td class="py-3.5 px-3"><div class="w-16 h-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden"><div class="h-full bg-light-success dark:bg-dark-success" style="width: 88%;"></div></div></td>
+                  <td class="py-3.5 px-3 tabular-nums">+0.4 kg</td>
+                  <td class="py-3.5 px-3 text-light-text-secondary dark:text-dark-text-secondary">25m ago</td>
+                  <td class="py-3.5 px-4 text-right"><span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-success dark:text-dark-success">On track</span></td>
+                </tr>
+                <tr>
+                  <td class="py-3.5 px-4 font-semibold">Meera Nair</td>
+                  <td class="py-3.5 px-3">Stay fit</td>
+                  <td class="py-3.5 px-3 text-light-text-secondary dark:text-dark-text-secondary">Veg Home Balance</td>
+                  <td class="py-3.5 px-3"><span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">fitness_center</span> <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">restaurant</span></td>
+                  <td class="py-3.5 px-3"><div class="w-16 h-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden"><div class="h-full bg-light-success dark:bg-dark-success" style="width: 94%;"></div></div></td>
+                  <td class="py-3.5 px-3 tabular-nums text-light-success dark:text-dark-success">-0.6 kg</td>
+                  <td class="py-3.5 px-3 text-light-text-secondary dark:text-dark-text-secondary">12m ago</td>
+                  <td class="py-3.5 px-4 text-right"><span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-primary-text dark:text-dark-primary-text">Check-in due</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </main>
+
+        <!-- Right Preview Drawer -->
+        <aside aria-label="Client quick preview" class="w-80 shrink-0 bg-light-surface dark:bg-dark-surface border-l border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between">
+            <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Quick preview</span>
+            <button type="button" aria-label="Close drawer" class="w-8 h-8 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised flex items-center justify-center"><span class="material-symbols-outlined text-[18px]">close</span></button>
+          </div>
+          <div>
+            <h2 class="font-headline text-headline-lg">Priya Sharma</h2>
+            <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Lose fat · 59.4 kg · Lean Cut 1,800</p>
+          </div>
+          <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-1">
+            <span class="text-label-sm text-light-warning dark:text-dark-warning font-semibold">Missed 2 workouts this week</span>
+            <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Logged poha (150 g) and dal + 2 rotis today.</p>
+          </div>
+          <button type="button" class="mt-auto min-h-[40px] w-full rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md">Open full profile</button>
+        </aside>
+      </div>
+    </div>
+
+  </div>
+
+
+</body></html>

@@ -1,0 +1,494 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Home</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased selection:bg-light-primary selection:text-light-on-primary dark:selection:bg-dark-primary dark:selection:text-dark-on-primary">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Header -->
+    <header class="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-sm">
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Wednesday, 2 Dec</span>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <!-- COMPONENT: chip-with-icon -->
+          <button data-component-id="chip-with-icon" data-component-type="chip" data-component-variant="with-icon" type="button" aria-label="5 day streak" class="min-h-[36px] px-3 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text font-body font-medium text-label-md inline-flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[18px] text-light-warning dark:text-dark-warning" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">local_fire_department</span>
+            <span class="tabular-nums" data-design-text-token="label-md">5 days</span>
+          </button>
+
+          <!-- COMPONENT: button-icon -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Messages from Coach Ravi, 1 unread" class="relative w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text inline-flex items-center justify-center transition-colors duration-state-change ease-state-change hover:opacity-85 active:scale-95">
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">chat_bubble_outline</span>
+            <span class="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-light-primary dark:bg-dark-primary ring-2 ring-light-surface-raised dark:ring-dark-surface-raised" aria-hidden="true"></span>
+          </button>
+
+          <!-- COMPONENT: avatar-image -->
+          <div data-component-id="avatar-image" data-component-type="avatar" data-component-variant="image" role="img" aria-label="Darshan profile" class="w-11 h-11 rounded-full overflow-hidden border border-light-border dark:border-dark-border bg-light-surface-raised dark:bg-dark-surface-raised shrink-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrC6n6Dp03t6ZORiM4NEddZ6v120SvxQTlon9rG0NBSaMhSyywoZw5p2Ao51eGqLW0ynH1-Bk3dfZqS1qWwvbhiLzjXc3PYS78pUlGq3g9jEdeztV-fE9ah2gFCxDmth0CHFINJtX-BHKPaMXS26mF91eaQaUPuWoL-IQVfcMUR0e7yNWMXU0ZMHV3-O-2XIUxgidRlY87FOAGfkCbsowYjd1CpQf6g2lgLwoM6pWIBgFsHCX-WaS4LwuA" alt="Darshan" class="w-full h-full object-cover">
+          </div>
+        </div>
+      </div>
+
+      <h1 class="font-headline text-headline-lg text-light-text dark:text-dark-text text-balance" data-design-text-token="headline-lg">
+        Good morning, Darshan
+      </h1>
+    </header>
+
+    <!-- Main Content -->
+    <main class="px-page-margin pb-28 flex-1 flex flex-col gap-gutter-md">
+
+      <!-- Hero Card: Calorie Ring + Macro Bars -->
+      <!-- COMPONENT: card-elevated -->
+      <section data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" aria-label="Daily calorie and macro summary" class="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-lg">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <!-- Calorie Ring -->
+          <div class="relative w-32 h-32 shrink-0 flex items-center justify-center">
+            <svg class="w-32 h-32 -rotate-90" viewBox="0 0 120 120" aria-hidden="true">
+              <circle cx="60" cy="60" r="50" fill="none" stroke-width="10" class="stroke-light-surface-raised dark:stroke-dark-surface-raised"></circle>
+              <circle id="calorie-ring" cx="60" cy="60" r="50" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="314.16" stroke-dashoffset="202.7" class="stroke-light-primary dark:stroke-dark-primary transition-all duration-ring-fill ease-ring-fill" style="transform-box: fill-box; transform-origin: center;"></circle>
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span class="font-display text-display-lg text-light-text dark:text-dark-text tabular-nums" data-design-text-token="display-lg">1,420</span>
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">kcal left</span>
+            </div>
+          </div>
+
+          <!-- Daily Breakdown -->
+          <div class="flex-1 flex flex-col gap-gutter-sm">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Target</span>
+              <span class="font-headline text-title-md text-light-text dark:text-dark-text tabular-nums" data-design-text-token="title-md">2,200 kcal</span>
+            </div>
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Eaten</span>
+              <span class="font-headline text-title-md text-light-text dark:text-dark-text tabular-nums" data-design-text-token="title-md">780 kcal</span>
+            </div>
+            <div class="pt-gutter-xs border-t border-light-border dark:border-dark-border flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success" aria-hidden="true">check_circle</span>
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">On track today</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Three Thin Macro Bars -->
+        <div class="grid grid-cols-3 gap-gutter-sm">
+          <!-- Protein -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-sm">Protein</span>
+            </div>
+            <div class="h-2 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+              <div class="h-full rounded-full bg-light-protein dark:bg-dark-protein" style="width: 44%;"></div>
+            </div>
+            <span class="text-label-md text-light-text dark:text-dark-text tabular-nums" data-design-text-token="label-md">62 / 140 g</span>
+          </div>
+
+          <!-- Carbs -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-sm">Carbs</span>
+            </div>
+            <div class="h-2 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+              <div class="h-full rounded-full bg-light-carbs dark:bg-dark-carbs" style="width: 56%;"></div>
+            </div>
+            <span class="text-label-md text-light-text dark:text-dark-text tabular-nums" data-design-text-token="label-md">140 / 250 g</span>
+          </div>
+
+          <!-- Fat -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-sm">Fat</span>
+            </div>
+            <div class="h-2 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+              <div class="h-full rounded-full bg-light-fat dark:bg-dark-fat" style="width: 40%;"></div>
+            </div>
+            <span class="text-label-md text-light-text dark:text-dark-text tabular-nums" data-design-text-token="label-md">28 / 70 g</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 2: Today's Workout (Primary Action) -->
+      <!-- COMPONENT: card-action -->
+      <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md min-w-0">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrChTOxzLmGhvubCtAtNfg2i7Q5Vm5tFojWFdpCQFXLv23IHYXnb4BbnfF4KYAbo8e1Uozb_onyJFw8rMKLI6oVBPU30D8L6iZXqPtobQTOuVaukzO8KH8BAiKlltp4xEAkakmZqvPNhXvskMzRVmoWye7VZtNQFppqCbNOce-32x6pL4fqiGzWCvIJEfiVSvjdu55acuQ7erZ1jK-oGHKL4OjMRf6EbEQ8M-wBygJGoF9OZGb8ouMGv6Jw" alt="3D exercise preview showing chest and triceps" class="w-16 h-16 rounded-md object-cover shrink-0 border border-light-border dark:border-dark-border">
+          <div class="flex flex-col gap-1 min-w-0">
+            <span class="text-label-sm text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider" data-design-text-token="label-sm">Today&#39;s workout</span>
+            <h2 class="font-headline text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Push day</h2>
+            <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Chest, shoulders, triceps · 45 min</p>
+          </div>
+        </div>
+        <footer class="shrink-0">
+          <!-- COMPONENT: button-primary -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body font-semibold text-body-md inline-flex items-center justify-center gap-1.5 transition-transform duration-state-change ease-state-change active:scale-[0.98]">
+            <span data-design-text-token="body-md">Start</span>
+          </button>
+        </footer>
+      </article>
+
+      <!-- Card 3: Today's Meals from Coach -->
+      <section aria-label="Today&#39;s meals from coach" class="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md">
+        <header class="flex items-center justify-between gap-gutter-sm">
+          <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Today&#39;s meals</h2>
+          <span class="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-sm">
+            Coach plan
+          </span>
+        </header>
+
+        <ul class="flex flex-col divide-y divide-light-border dark:divide-dark-border" id="meal-list">
+          <li class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums w-16 shrink-0" data-design-text-token="label-md">8:00 am</span>
+              <div class="min-w-0">
+                <p class="text-body-md font-medium text-light-text dark:text-dark-text" data-design-text-token="body-md">Breakfast</p>
+                <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Poha, boiled eggs · 420 kcal</p>
+              </div>
+            </div>
+            <button type="button" aria-label="Mark Breakfast as eaten" aria-pressed="true" onclick="toggleMeal(this)" class="meal-toggle w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-[24px] text-light-success dark:text-dark-success" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            </button>
+          </li>
+
+          <li class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums w-16 shrink-0" data-design-text-token="label-md">1:00 pm</span>
+              <div class="min-w-0">
+                <p class="text-body-md font-medium text-light-text dark:text-dark-text" data-design-text-token="body-md">Lunch</p>
+                <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Dal, 2 roti, curd · 560 kcal</p>
+              </div>
+            </div>
+            <button type="button" aria-label="Mark Lunch as eaten" aria-pressed="false" onclick="toggleMeal(this)" class="meal-toggle w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-light-text-secondary dark:text-dark-text-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-[24px]" aria-hidden="true">radio_button_unchecked</span>
+            </button>
+          </li>
+
+          <li class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums w-16 shrink-0" data-design-text-token="label-md">4:30 pm</span>
+              <div class="min-w-0">
+                <p class="text-body-md font-medium text-light-text dark:text-dark-text" data-design-text-token="body-md">Snack</p>
+                <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Paneer bhurji · 310 kcal</p>
+              </div>
+            </div>
+            <button type="button" aria-label="Mark Snack as eaten" aria-pressed="false" onclick="toggleMeal(this)" class="meal-toggle w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-light-text-secondary dark:text-dark-text-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-[24px]" aria-hidden="true">radio_button_unchecked</span>
+            </button>
+          </li>
+
+          <li class="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums w-16 shrink-0" data-design-text-token="label-md">8:00 pm</span>
+              <div class="min-w-0">
+                <p class="text-body-md font-medium text-light-text dark:text-dark-text" data-design-text-token="body-md">Dinner</p>
+                <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Rice, dal, paneer · 520 kcal</p>
+              </div>
+            </div>
+            <button type="button" aria-label="Mark Dinner as eaten" aria-pressed="false" onclick="toggleMeal(this)" class="meal-toggle w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-light-text-secondary dark:text-dark-text-secondary transition-colors duration-state-change ease-state-change">
+              <span class="material-symbols-outlined text-[24px]" aria-hidden="true">radio_button_unchecked</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Card 4: Message from Trainer -->
+      <article aria-label="Message from Coach Ravi" class="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex items-center justify-between gap-gutter-md">
+        <div class="flex flex-col gap-1 min-w-0">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[18px] text-light-primary-text dark:text-dark-primary-text" aria-hidden="true">sports</span>
+            <span class="text-label-md font-semibold text-light-text dark:text-dark-text" data-design-text-token="label-md">Coach Ravi</span>
+          </div>
+          <p class="text-body-md text-light-text-secondary dark:text-dark-text-secondary text-pretty" data-design-text-token="body-md">
+            Great work yesterday, add 5 g more protein at lunch.
+          </p>
+        </div>
+
+        <!-- COMPONENT: button-secondary -->
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="min-h-[48px] px-gutter-md py-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised text-light-on-surface-raised dark:text-dark-on-surface-raised border border-light-border dark:border-dark-border font-body font-medium text-label-md inline-flex items-center justify-center shrink-0 transition-colors duration-state-change ease-state-change hover:opacity-90 active:scale-[0.98]">
+          <span data-design-text-token="label-md">Reply</span>
+        </button>
+      </article>
+
+      <!-- Row: Water Tracker (8 glasses) -->
+      <section aria-label="Water tracker" class="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[20px] text-light-fat dark:text-dark-fat" aria-hidden="true">water_drop</span>
+            <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Water</h2>
+          </div>
+          <span id="water-count" class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums" data-design-text-token="label-md">3 of 8 glasses</span>
+        </div>
+
+        <div class="grid grid-cols-8 gap-gutter-sm" id="water-grid">
+          <!-- 8 interactive glasses -->
+          <button type="button" onclick="setWater(1)" aria-label="1 glass" class="water-glass h-11 rounded-sm bg-light-fat dark:bg-dark-fat text-light-on-primary dark:text-dark-on-primary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(2)" aria-label="2 glasses" class="water-glass h-11 rounded-sm bg-light-fat dark:bg-dark-fat text-light-on-primary dark:text-dark-on-primary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(3)" aria-label="3 glasses" class="water-glass h-11 rounded-sm bg-light-fat dark:bg-dark-fat text-light-on-primary dark:text-dark-on-primary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(4)" aria-label="4 glasses" class="water-glass h-11 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(5)" aria-label="5 glasses" class="water-glass h-11 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(6)" aria-label="6 glasses" class="water-glass h-11 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(7)" aria-label="7 glasses" class="water-glass h-11 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">water_drop</span>
+          </button>
+          <button type="button" onclick="setWater(8)" aria-label="8 glasses" class="water-glass h-11 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-center transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">water_drop</span>
+          </button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Persistent Bottom Navigation Bar -->
+    <!-- COMPONENT: tabs-with-icon -->
+    <nav data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="with-icon" aria-label="Primary navigation" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] z-30 bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border px-2 pt-2 pb-4">
+      <div class="grid grid-cols-5 items-end">
+        <a href="#home" aria-current="page" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-primary-text dark:text-dark-primary-text">
+          <span class="material-symbols-outlined text-[24px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">home</span>
+          <span class="text-label-sm" data-design-text-token="label-sm">Home</span>
+        </a>
+        <a href="#nutrition" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-text-secondary dark:text-dark-text-secondary">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">restaurant</span>
+          <span class="text-label-sm" data-design-text-token="label-sm">Nutrition</span>
+        </a>
+        <div class="flex flex-col items-center justify-center -mt-6">
+          <button type="button" id="quick-add-btn" onclick="toggleQuickAdd(true)" aria-label="Quick Add" class="w-14 h-14 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shadow-lg border-4 border-light-background dark:border-dark-background transition-transform duration-state-change active:scale-95">
+            <span class="material-symbols-outlined text-[28px]" aria-hidden="true">add</span>
+          </button>
+        </div>
+        <a href="#workout" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-text-secondary dark:text-dark-text-secondary">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">fitness_center</span>
+          <span class="text-label-sm" data-design-text-token="label-sm">Workout</span>
+        </a>
+        <a href="#progress" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-text-secondary dark:text-dark-text-secondary">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">trending_up</span>
+          <span class="text-label-sm" data-design-text-token="label-sm">Progress</span>
+        </a>
+      </div>
+    </nav>
+
+    <!-- Quick Add Bottom Sheet (hidden by default, opens on + tap) -->
+    <div id="quick-add-backdrop" class="hidden fixed inset-0 z-40 bg-black/60 flex items-end justify-center" onclick="if(event.target===this) toggleQuickAdd(false)">
+      <div role="dialog" aria-modal="true" aria-labelledby="quick-add-title" class="w-full max-w-[390px] rounded-t-xl bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="w-10 h-1 rounded-full bg-light-border dark:bg-dark-border mx-auto" aria-hidden="true"></div>
+        <div class="flex items-center justify-between">
+          <h2 id="quick-add-title" class="font-headline text-headline-lg text-light-text dark:text-dark-text" data-design-text-token="headline-lg">Add</h2>
+          <button type="button" onclick="toggleQuickAdd(false)" aria-label="Close Quick Add" class="w-12 h-12 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-gutter-sm">
+          <button type="button" class="min-h-[88px] p-3 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex flex-col items-center justify-center gap-2">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">photo_camera</span>
+            <span class="text-label-md font-semibold text-center" data-design-text-token="label-md">Snap a meal</span>
+          </button>
+          <button type="button" class="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-2">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">search</span>
+            <span class="text-label-md text-center" data-design-text-token="label-md">Search food</span>
+          </button>
+          <button type="button" class="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-2">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">qr_code_scanner</span>
+            <span class="text-label-md text-center" data-design-text-token="label-md">Scan barcode</span>
+          </button>
+          <button type="button" onclick="setWater(Math.min(8, currentWater+1)); toggleQuickAdd(false);" class="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-2">
+            <span class="material-symbols-outlined text-[24px] text-light-fat dark:text-dark-fat" aria-hidden="true">water_drop</span>
+            <span class="text-label-md text-center" data-design-text-token="label-md">Log water</span>
+          </button>
+          <button type="button" class="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-2">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">monitor_weight</span>
+            <span class="text-label-md text-center" data-design-text-token="label-md">Log weight</span>
+          </button>
+          <button type="button" class="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-2">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">fitness_center</span>
+            <span class="text-label-md text-center" data-design-text-token="label-md">Start workout</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm pt-gutter-xs">
+          <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Recent</span>
+          <div class="flex flex-wrap gap-gutter-sm">
+            <button type="button" class="min-h-[36px] px-gutter-md py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md text-light-text dark:text-dark-text">Poha</button>
+            <button type="button" class="min-h-[36px] px-gutter-md py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md text-light-text dark:text-dark-text">Dal</button>
+            <button type="button" class="min-h-[36px] px-gutter-md py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md text-light-text dark:text-dark-text">Roti</button>
+            <button type="button" class="min-h-[36px] px-gutter-md py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md text-light-text dark:text-dark-text">Banana</button>
+            <button type="button" class="min-h-[36px] px-gutter-md py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md text-light-text dark:text-dark-text">Curd</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    let currentWater = 3;
+
+    function toggleMeal(btn) {
+      const pressed = btn.getAttribute('aria-pressed') === 'true';
+      const next = !pressed;
+      btn.setAttribute('aria-pressed', String(next));
+      const icon = btn.querySelector('.material-symbols-outlined');
+      if (next) {
+        icon.textContent = 'check_circle';
+        icon.style.fontVariationSettings = "'FILL' 1";
+        icon.className = 'material-symbols-outlined text-[24px] text-light-success dark:text-dark-success';
+      } else {
+        icon.textContent = 'radio_button_unchecked';
+        icon.style.fontVariationSettings = "'FILL' 0";
+        icon.className = 'material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary';
+      }
+    }
+
+    function setWater(count) {
+      currentWater = count;
+      document.getElementById('water-count').textContent = `${count} of 8 glasses`;
+      const buttons = document.querySelectorAll('#water-grid .water-glass');
+      buttons.forEach((btn, idx) => {
+        const icon = btn.querySelector('.material-symbols-outlined');
+        if (idx < count) {
+          btn.className = 'water-glass h-11 rounded-sm bg-light-fat dark:bg-dark-fat text-light-on-primary dark:text-dark-on-primary flex items-center justify-center transition-transform duration-state-change active:scale-95';
+          icon.style.fontVariationSettings = "'FILL' 1";
+        } else {
+          btn.className = 'water-glass h-11 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-center transition-transform duration-state-change active:scale-95';
+          icon.style.fontVariationSettings = "'FILL' 0";
+        }
+      });
+    }
+
+    function toggleQuickAdd(open) {
+      const backdrop = document.getElementById('quick-add-backdrop');
+      if (open) {
+        backdrop.classList.remove('hidden');
+      } else {
+        backdrop.classList.add('hidden');
+      }
+    }
+  </script>
+
+
+</body></html>

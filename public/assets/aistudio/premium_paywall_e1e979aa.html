@@ -1,0 +1,168 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Premium Paywall</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin pt-gutter-lg pb-gutter-xl gap-gutter-md" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <header class="flex justify-end">
+      <button type="button" aria-label="Close" class="w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center">
+        <span class="material-symbols-outlined text-[22px]">close</span>
+      </button>
+    </header>
+
+    <main class="flex-1 flex flex-col gap-gutter-md">
+      <div class="w-full h-40 rounded-lg overflow-hidden border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrCXb-hQoCH59A9W3QzRPm3qEkkvmGBD9CGNCW4ZQ4wRKsZSE_Gn77Fkda-OI23C0jSJ1DRVtTOg46yk-SNOwMf9KQJ97J5nmJsdhgvuisKLn4TRMhF5fxw4UhbzYRtwDmspM74j3Ka4id4BtVsbCBtsqSfggHukJbidfdbotpuUxs_3tQ57l6IzlWzLpKqPL7Q6MBRRQQ5lHb-CjnTucbhjJ178SIYqs91I5HFk_c1NGBq94Tq6GbRCUK0FXEA" alt="Calotrix Pro 3D athlete" class="w-full h-full object-cover">
+      </div>
+
+      <h1 class="font-headline text-headline-lg text-center">Train and eat smarter</h1>
+
+      <!-- Three Benefit Rows -->
+      <ul class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-md flex flex-col gap-3">
+        <li class="flex items-center gap-3">
+          <span class="material-symbols-outlined text-[22px] text-light-primary-text dark:text-dark-primary-text">photo_camera</span>
+          <span class="text-body-md">Unlimited AI meal photos</span>
+        </li>
+        <li class="flex items-center gap-3">
+          <span class="material-symbols-outlined text-[22px] text-light-primary-text dark:text-dark-primary-text">edit_calendar</span>
+          <span class="text-body-md">Build your own workout &amp; diet plans</span>
+        </li>
+        <li class="flex items-center gap-3">
+          <span class="material-symbols-outlined text-[22px] text-light-primary-text dark:text-dark-primary-text">insights</span>
+          <span class="text-body-md">Advanced progress &amp; PR analytics</span>
+        </li>
+      </ul>
+
+      <!-- Selectable Plan Cards -->
+      <div class="grid grid-cols-2 gap-gutter-sm">
+        <button type="button" aria-pressed="true" class="rounded-lg bg-light-surface dark:bg-dark-surface border-2 border-light-primary dark:border-dark-primary p-gutter-md text-left flex flex-col gap-1">
+          <span class="px-2 py-0.5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold self-start">Best value</span>
+          <span class="font-headline text-title-md pt-1">Yearly</span>
+          <span class="font-display text-headline-lg tabular-nums">Rs 2,999</span>
+          <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Rs 250 / month</span>
+        </button>
+
+        <button type="button" aria-pressed="false" class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-md text-left flex flex-col justify-end gap-1">
+          <span class="font-headline text-title-md">Monthly</span>
+          <span class="font-display text-headline-lg tabular-nums">Rs 399</span>
+          <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Billed monthly</span>
+        </button>
+      </div>
+    </main>
+
+    <footer class="flex flex-col gap-gutter-sm text-center">
+      <button type="button" class="w-full min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md">Start 7-day free trial</button>
+      <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Your trainer&#39;s plan stays free</p>
+      <div class="flex justify-center gap-4 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+        <button type="button" class="underline">Restore purchases</button>
+        <button type="button" class="underline">Terms &amp; Privacy</button>
+      </div>
+    </footer>
+
+  </div>
+
+
+</body></html>

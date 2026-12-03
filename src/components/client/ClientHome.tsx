@@ -1,0 +1,423 @@
+import React, { useMemo } from 'react';
+import { useApp } from '../../context/AppContext.tsx';
+import { createMealLog, setWaterLog, updateMealLogStatus } from '../../services/firestoreService.ts';
+import { MealLog, MealSlot } from '../../types/calotrix.ts';
+import { formatReadableDate, todayDateIso } from '../../utils/image.ts';
+import { Avatar, CalotrixLogo, ClientBottomNav, Icon } from '../shared/CommonUI.tsx';
+
+export const ClientHome: React.FC = () => {
+  const {
+    profile,
+    firebaseUser,
+    selectedDate,
+    mealLogs,
+    waterLogs,
+    activeWorkoutPlan,
+    dietPlans,
+    clientLinks,
+    chatThreads,
+    setCurrentView,
+    showToast,
+  } = useApp();
+
+  const today = selectedDate || todayDateIso();
+  const activeLink = clientLinks.find((l) => l.status === 'active');
+
+  const dayLogs = useMemo(
+    () => mealLogs.filter((m) => m.logDate === today && m.status !== 'planned'),
+    [mealLogs, today]
+  );
+
+  const totals = useMemo(
+    () =>
+      dayLogs.reduce(
+        (acc, m) => ({
+          calories: acc.calories + m.calories,
+          protein: acc.protein + m.protein,
+          carbs: acc.carbs + m.carbs,
+          fat: acc.fat + m.fat,
+        }),
+        { calories: 0, protein: 0, carbs: 0, fat: 0 }
+      ),
+    [dayLogs]
+  );
+
+  const calTarget = profile?.calorieTarget || 2200;
+  const calLeft = Math.max(0, calTarget - totals.calories);
+  const progressPct = Math.min(1, totals.calories / Math.max(1, calTarget));
+  const circumference = 314.16;
+  const strokeDashoffset = circumference * (1 - progressPct);
+
+  const proteinTarget = profile?.proteinTarget || 140;
+  const carbsTarget = profile?.carbsTarget || 250;
+  const fatTarget = profile?.fatTarget || 70;
+
+  const waterGlasses = waterLogs.find((w) => w.logDate === today)?.glasses ?? 0;
+  const latestThread = chatThreads.find((t) => t.clientId === firebaseUser?.uid);
+  const unreadCount = latestThread?.unreadForClient || 0;
+
+  const assignedDiet = dietPlans.find((d) => !d.isTemplate && d.status === 'active');
+  const todayDietDay = assignedDiet?.days?.[0];
+
+  const todayWorkoutDay = activeWorkoutPlan?.days?.[0];
+
+  const mealSlotMeta: Array<{ slot: MealSlot; label: string; time: string }> = [
+    { slot: 'breakfast', label: 'Breakfast', time: '8:00 am' },
+    { slot: 'lunch', label: 'Lunch', time: '1:00 pm' },
+    { slot: 'snack', label: 'Snack', time: '4:30 pm' },
+    { slot: 'dinner', label: 'Dinner', time: '8:00 pm' },
+  ];
+
+  const handleToggleSlot = async (slot: MealSlot) => {
+    if (!firebaseUser) return;
+    const existing = dayLogs.find((m) => m.mealSlot === slot);
+    if (existing) {
+      await updateMealLogStatus(existing.id, existing.status === 'eaten' ? 'logged' : 'eaten');
+      return;
+    }
+    const coachMeal = todayDietDay?.meals.find((m) => m.slot === slot);
+    if (coachMeal) {
+      await createMealLog({
+        userId: firebaseUser.uid,
+        trainerId: activeLink?.trainerId || '',
+        sharedWithTrainer: Boolean(activeLink?.shareFood),
+        logDate: today,
+        mealSlot: slot,
+        foodName: coachMeal.summary,
+        servingLabel: 'Coach plan',
+        quantity: 1,
+        calories: coachMeal.calories,
+        protein: coachMeal.protein,
+        carbs: coachMeal.carbs,
+        fat: coachMeal.fat,
+        source: 'coach_plan',
+        status: 'eaten',
+      });
+      showToast(`Logged ${slot} from coach plan`, 'success');
+    } else {
+      setCurrentView('client_food_search');
+    }
+  };
+
+  const firstName = (profile?.displayName || 'there').split(' ')[0];
+
+  return (
+    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
+      {/* Top Header */}
+      <header className="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-sm">
+        <div className="flex items-center justify-between gap-gutter-sm">
+          <CalotrixLogo
+            variant="lockup"
+            className="h-6 sm:h-7"
+            wrapperClassName="px-3 py-2 min-h-[44px]"
+          />
+          <div className="flex items-center gap-gutter-sm shrink-0">
+            <button
+              type="button"
+              onClick={() => setCurrentView('client_progress')}
+              className="min-h-[36px] px-3 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md inline-flex items-center gap-1.5"
+            >
+              <Icon
+                name="local_fire_department"
+                className="text-[18px] text-light-warning dark:text-dark-warning"
+                filled
+              />
+              <span className="tabular-nums">{profile?.streakDays ?? 1} days</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCurrentView('client_coach_chat')}
+              aria-label="Coach messages"
+              className="relative w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+            >
+              <Icon name="chat_bubble_outline" className="text-[22px]" />
+              {unreadCount > 0 && (
+                <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-light-primary dark:bg-dark-primary ring-2 ring-light-surface-raised dark:ring-dark-surface-raised" />
+              )}
+            </button>
+
+            <button type="button" onClick={() => setCurrentView('client_settings')} aria-label="Profile settings">
+              <Avatar name={profile?.displayName || 'User'} photoUrl={profile?.photoUrl} />
+            </button>
+          </div>
+        </div>
+
+        <span className="mt-1 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+          {formatReadableDate(today)}
+        </span>
+
+        <h1 className="font-headline text-headline-lg text-balance">
+          Good day, {firstName}
+        </h1>
+      </header>
+
+      <main className="px-page-margin pb-28 flex-1 flex flex-col gap-gutter-md">
+        {/* Hero Card: Calorie Ring + Macro Bars */}
+        <section
+          aria-label="Daily calorie and macro summary"
+          className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-lg"
+        >
+          <div className="flex items-center justify-between gap-gutter-md">
+            <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
+              <svg className="w-32 h-32 -rotate-90" viewBox="0 0 120 120" aria-hidden="true">
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="50"
+                  fill="none"
+                  strokeWidth="10"
+                  className="stroke-light-surface-raised dark:stroke-dark-surface-raised"
+                />
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="50"
+                  fill="none"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeDashoffset}
+                  className="stroke-light-primary dark:stroke-dark-primary transition-all duration-300"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="font-display text-display-lg tabular-nums">{calLeft.toLocaleString()}</span>
+                <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                  kcal left
+                </span>
+              </div>
+            </div>
+
+            <div className="flex-1 flex flex-col gap-gutter-sm">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Target</span>
+                <span className="font-headline text-title-md tabular-nums">{calTarget.toLocaleString()} kcal</span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Eaten</span>
+                <span className="font-headline text-title-md tabular-nums">{totals.calories.toLocaleString()} kcal</span>
+              </div>
+              <div className="pt-gutter-xs border-t border-light-border dark:border-dark-border flex items-center gap-1.5">
+                <Icon
+                  name={totals.calories <= calTarget + 100 ? 'check_circle' : 'info'}
+                  className={`text-[18px] ${
+                    totals.calories <= calTarget + 100
+                      ? 'text-light-success dark:text-dark-success'
+                      : 'text-light-warning dark:text-dark-warning'
+                  }`}
+                />
+                <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                  {totals.calories === 0
+                    ? 'Ready to log first meal'
+                    : totals.calories <= calTarget + 100
+                    ? 'On track today'
+                    : 'Above target'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-gutter-sm">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Protein</span>
+              <div className="h-2 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-light-protein dark:bg-dark-protein transition-all"
+                  style={{ width: `${Math.min(100, Math.round((totals.protein / Math.max(1, proteinTarget)) * 100))}%` }}
+                />
+              </div>
+              <span className="text-label-md tabular-nums">
+                {totals.protein} / {proteinTarget} g
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Carbs</span>
+              <div className="h-2 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-light-carbs dark:bg-dark-carbs transition-all"
+                  style={{ width: `${Math.min(100, Math.round((totals.carbs / Math.max(1, carbsTarget)) * 100))}%` }}
+                />
+              </div>
+              <span className="text-label-md tabular-nums">
+                {totals.carbs} / {carbsTarget} g
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Fat</span>
+              <div className="h-2 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-light-fat dark:bg-dark-fat transition-all"
+                  style={{ width: `${Math.min(100, Math.round((totals.fat / Math.max(1, fatTarget)) * 100))}%` }}
+                />
+              </div>
+              <span className="text-label-md tabular-nums">
+                {totals.fat} / {fatTarget} g
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Card 2: Today's Workout */}
+        <article className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-md min-w-0">
+            <div className="w-16 h-16 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0">
+              <Icon name="fitness_center" className="text-[28px] text-light-primary-text dark:text-dark-primary-text" />
+            </div>
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider">
+                Today&apos;s workout
+              </span>
+              <h2 className="font-headline text-title-md truncate">
+                {todayWorkoutDay?.label || activeWorkoutPlan?.title || 'Upper Push'}
+              </h2>
+              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
+                {todayWorkoutDay
+                  ? `${todayWorkoutDay.focus} · ${todayWorkoutDay.durationMin} min`
+                  : 'Chest, shoulders, triceps · 45 min'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCurrentView('client_workout_player')}
+            className="min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md shrink-0"
+          >
+            Start
+          </button>
+        </article>
+
+        {/* Card 3: Today's Meals */}
+        <section className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md">
+          <header className="flex items-center justify-between gap-gutter-sm">
+            <h2 className="font-headline text-title-md">Today&apos;s meals</h2>
+            <button
+              type="button"
+              onClick={() => setCurrentView(assignedDiet ? 'client_coach_meals' : 'client_nutrition')}
+              className="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary"
+            >
+              {assignedDiet ? 'Coach plan' : 'View log'}
+            </button>
+          </header>
+
+          <ul className="flex flex-col divide-y divide-light-border dark:divide-dark-border">
+            {mealSlotMeta.map((slotObj) => {
+              const slotLogs: MealLog[] = dayLogs.filter((m) => m.mealSlot === slotObj.slot);
+              const coachPlanned = todayDietDay?.meals.find((m) => m.slot === slotObj.slot);
+              const isChecked = slotLogs.length > 0;
+              const slotKcal = slotLogs.reduce((s, m) => s + m.calories, 0);
+              const summaryText = slotLogs.length
+                ? `${slotLogs.map((l) => l.foodName).join(', ')} · ${slotKcal} kcal`
+                : coachPlanned
+                ? `${coachPlanned.summary} · ${coachPlanned.calories} kcal`
+                : 'Tap to log food';
+
+              return (
+                <li key={slotObj.slot} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentView('client_nutrition')}
+                    className="flex items-center gap-gutter-md min-w-0 text-left flex-1"
+                  >
+                    <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums w-16 shrink-0">
+                      {slotObj.time}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-body-md font-medium">{slotObj.label}</p>
+                      <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
+                        {summaryText}
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={`Log or toggle ${slotObj.label}`}
+                    onClick={() => handleToggleSlot(slotObj.slot)}
+                    className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"
+                  >
+                    <Icon
+                      name={isChecked ? 'check_circle' : 'radio_button_unchecked'}
+                      filled={isChecked}
+                      className={`text-[24px] ${
+                        isChecked
+                          ? 'text-light-success dark:text-dark-success'
+                          : 'text-light-text-secondary dark:text-dark-text-secondary'
+                      }`}
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {/* Card 4: Message from Trainer */}
+        <article className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex items-center gap-gutter-sm">
+              <Icon name="sports" className="text-[18px] text-light-primary-text dark:text-dark-primary-text" />
+              <span className="text-label-md font-semibold">
+                {activeLink ? activeLink.trainerName : 'Personal Coach'}
+              </span>
+            </div>
+            <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary truncate">
+              {latestThread?.lastMessage ||
+                (activeLink
+                  ? 'Tap Reply to message your coach anytime.'
+                  : 'Connect a trainer with an invite code to share plans and progress.')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCurrentView(activeLink ? 'client_coach_chat' : 'connect_trainer')}
+            className="min-h-[44px] px-gutter-md py-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-medium text-label-md shrink-0"
+          >
+            {activeLink ? 'Reply' : 'Connect'}
+          </button>
+        </article>
+
+        {/* Water Tracker */}
+        <section
+          aria-label="Water tracker"
+          className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md"
+        >
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <div className="flex items-center gap-gutter-sm">
+              <Icon name="water_drop" className="text-[20px] text-light-fat dark:text-dark-fat" />
+              <h2 className="font-headline text-title-md">Water</h2>
+            </div>
+            <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+              {waterGlasses} of 8 glasses
+            </span>
+          </div>
+
+          <div className="grid grid-cols-8 gap-gutter-sm">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((idx) => {
+              const filled = idx <= waterGlasses;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  aria-label={`${idx} glasses`}
+                  onClick={() => firebaseUser && setWaterLog(firebaseUser.uid, today, idx === waterGlasses ? idx - 1 : idx)}
+                  className={`h-11 rounded-sm flex items-center justify-center transition-transform active:scale-95 ${
+                    filled
+                      ? 'bg-light-fat dark:bg-dark-fat text-light-on-primary dark:text-dark-on-primary'
+                      : 'bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                  }`}
+                >
+                  <Icon name="water_drop" className="text-[18px]" filled={filled} />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </main>
+
+      <ClientBottomNav active="client_home" />
+    </div>
+  );
+};

@@ -1,0 +1,933 @@
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ConfirmationResult,
+  createUserWithEmailAndPassword,
+  deleteUser,
+  onAuthStateChanged,
+  RecaptchaVerifier,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  appleAuthProvider,
+  auth,
+  db,
+  googleAuthProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase.ts';
+import { captureError, identifyUser, resetAnalyticsUser, trackEvent } from '../lib/analytics.ts';
+import {
+  AppearanceMode,
+  AppView,
+  ChatThread,
+  CommissionEntry,
+  DietPlan,
+  ExerciseDef,
+  FoodItem,
+  MealLog,
+  PendingInvite,
+  ProgressLog,
+  Recipe,
+  TrainerLink,
+  TrainerNote,
+  UserPrivateInfo,
+  UserProfile,
+  WaterLog,
+  WeeklyCheckIn,
+  WorkoutPlan,
+  WorkoutSession,
+} from '../types/calotrix.ts';
+import {
+  acceptDpdpConsent,
+  createUserDocumentsWithConsent,
+  deleteAllUserAccountData,
+  fetchUserDocuments,
+  publishTrainerCode,
+  saveWorkoutSession,
+  updateUserProfile,
+} from '../services/firestoreService.ts';
+import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
+import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
+import { todayDateIso } from '../utils/image.ts';
+
+interface ToastState {
+  id: string;
+  message: string;
+  tone: 'info' | 'success' | 'error';
+  undoAction?: () => Promise<void> | void;
+}
+
+interface AppContextValue {
+  firebaseUser: User | null;
+  authLoading: boolean;
+  emailVerificationPending: boolean;
+  profile: UserProfile | null;
+  privateInfo: UserPrivateInfo | null;
+  currentView: AppView;
+  setCurrentView: (view: AppView) => void;
+  openLegalView: (view: 'privacy_policy' | 'terms_of_service', returnTo?: AppView) => void;
+  closeLegalView: () => void;
+  selectedDate: string;
+  setSelectedDate: (date: string) => void;
+  selectedRecipe: Recipe | null;
+  setSelectedRecipe: (r: Recipe | null) => void;
+  selectedExercise: ExerciseDef | null;
+  setSelectedExercise: (e: ExerciseDef | null) => void;
+  activeWorkoutPlan: WorkoutPlan | null;
+  selectedClientLink: TrainerLink | null;
+  setSelectedClientLink: (link: TrainerLink | null) => void;
+  importedDraftText: string;
+  setImportedDraftText: (txt: string) => void;
+  importedPlanDraft: import('../types/calotrix.ts').AiImportedPlanDraft | null;
+  setImportedPlanDraft: (d: import('../types/calotrix.ts').AiImportedPlanDraft | null) => void;
+  quickAddOpen: boolean;
+  setQuickAddOpen: (open: boolean) => void;
+  toast: ToastState | null;
+  showToast: (message: string, tone?: 'info' | 'success' | 'error', undoAction?: () => Promise<void> | void) => void;
+  dismissToast: () => void;
+  preAuthConsentAccepted: boolean;
+  setPreAuthConsentAccepted: (accepted: boolean) => void;
+  signInWithGoogle: () => Promise<void>;
+  signInWithApple: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendEmailVerification: () => Promise<void>;
+  reloadFirebaseUser: () => Promise<void>;
+  startPhoneOtp: (phoneE164: string, containerId: string) => Promise<void>;
+  confirmPhoneOtp: (code: string) => Promise<void>;
+  acceptConsent: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
+  setAppearance: (mode: AppearanceMode) => Promise<void>;
+  switchWorkspaceMode: (mode: 'client' | 'trainer') => Promise<void>;
+
+  // Real-time Collections
+  mealLogs: MealLog[];
+  waterLogs: WaterLog[];
+  customFoods: FoodItem[];
+  allFoods: FoodItem[];
+  recipes: Recipe[];
+  bookmarkedRecipeIds: string[];
+  workoutPlans: WorkoutPlan[];
+  dietPlans: DietPlan[];
+  workoutSessions: WorkoutSession[];
+  progressLogs: ProgressLog[];
+  weeklyCheckIns: WeeklyCheckIn[];
+  clientLinks: TrainerLink[];
+  trainerClientLinks: TrainerLink[];
+  trainerNotes: TrainerNote[];
+  chatThreads: ChatThread[];
+  pendingInvites: PendingInvite[];
+  commissionEntries: CommissionEntry[];
+  trainerSharedMeals: MealLog[];
+  trainerSharedWorkouts: WorkoutSession[];
+  trainerSharedProgress: ProgressLog[];
+  trainerSharedCheckIns: WeeklyCheckIn[];
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-6 flex flex-col gap-4">
+            <h1 className="font-headline text-headline-lg">Something went wrong</h1>
+            <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary">
+              {this.state.message || 'An unexpected application error occurred.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
+            >
+              Reload Calotrix
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [emailVerificationPending, setEmailVerificationPending] = useState(false);
+  const [verifiedTick, setVerifiedTick] = useState(0);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [privateInfo, setPrivateInfo] = useState<UserPrivateInfo | null>(null);
+  const [currentView, setCurrentView] = useState<AppView>('welcome');
+  const [legalReturnView, setLegalReturnView] = useState<AppView>('welcome');
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateIso());
+  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [selectedExercise, setSelectedExercise] = useState<ExerciseDef | null>(EXERCISE_LIBRARY[0]);
+  const [selectedClientLink, setSelectedClientLink] = useState<TrainerLink | null>(null);
+  const [importedDraftText, setImportedDraftText] = useState('');
+  const [importedPlanDraft, setImportedPlanDraft] =
+    useState<import('../types/calotrix.ts').AiImportedPlanDraft | null>(null);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [preAuthConsentAccepted, setPreAuthConsentAcceptedState] = useState<boolean>(() => {
+    try {
+      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem('calotrix_preauth_consent') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const phoneConfirmRef = useRef<ConfirmationResult | null>(null);
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+
+  const setPreAuthConsentAccepted = (accepted: boolean) => {
+    setPreAuthConsentAcceptedState(accepted);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (accepted) sessionStorage.setItem('calotrix_preauth_consent', '1');
+        else sessionStorage.removeItem('calotrix_preauth_consent');
+      }
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const [mealLogs, setMealLogs] = useState<MealLog[]>([]);
+  const [waterLogs, setWaterLogs] = useState<WaterLog[]>([]);
+  const [customFoods, setCustomFoods] = useState<FoodItem[]>([]);
+  const [userRecipes, setUserRecipes] = useState<Recipe[]>([]);
+  const [bookmarkedRecipeIds, setBookmarkedRecipeIds] = useState<string[]>([]);
+  const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([]);
+  const [dietPlans, setDietPlans] = useState<DietPlan[]>([]);
+  const [workoutSessions, setWorkoutSessions] = useState<WorkoutSession[]>([]);
+  const [progressLogs, setProgressLogs] = useState<ProgressLog[]>([]);
+  const [weeklyCheckIns, setWeeklyCheckIns] = useState<WeeklyCheckIn[]>([]);
+  const [clientLinks, setClientLinks] = useState<TrainerLink[]>([]);
+  const [trainerClientLinks, setTrainerClientLinks] = useState<TrainerLink[]>([]);
+  const [trainerNotes, setTrainerNotes] = useState<TrainerNote[]>([]);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
+  const [commissionEntries, setCommissionEntries] = useState<CommissionEntry[]>([]);
+  const [trainerSharedMeals, setTrainerSharedMeals] = useState<MealLog[]>([]);
+  const [trainerSharedWorkouts, setTrainerSharedWorkouts] = useState<WorkoutSession[]>([]);
+  const [trainerSharedProgress, setTrainerSharedProgress] = useState<ProgressLog[]>([]);
+  const [trainerSharedCheckIns, setTrainerSharedCheckIns] = useState<WeeklyCheckIn[]>([]);
+
+  const showToast = (
+    message: string,
+    tone: 'info' | 'success' | 'error' = 'info',
+    undoAction?: () => Promise<void> | void
+  ) => {
+    const id = `${Date.now()}`;
+    setToast({ id, message, tone, undoAction });
+    setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, undoAction ? 5500 : 3500);
+  };
+
+  const dismissToast = () => setToast(null);
+
+  // Sync theme to document root
+  useEffect(() => {
+    const mode = profile?.appearance || 'dark';
+    const root = document.documentElement;
+    if (mode === 'light') {
+      root.classList.remove('dark');
+    } else if (mode === 'dark') {
+      root.classList.add('dark');
+    } else {
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.classList.toggle('dark', prefersDark);
+    }
+  }, [profile?.appearance]);
+
+  const openLegalView = (view: 'privacy_policy' | 'terms_of_service', returnTo?: AppView) => {
+    setLegalReturnView(returnTo || currentView);
+    setCurrentView(view);
+  };
+
+  const closeLegalView = () => {
+    setCurrentView(legalReturnView || (firebaseUser ? 'client_settings' : 'welcome'));
+  };
+
+  const routeAfterProfileLoad = (p: UserProfile) => {
+    if (!p.dpdpConsentAt) {
+      setCurrentView('dpdp_consent');
+    } else if (!p.onboardingCompleted) {
+      setCurrentView('role_choice');
+    } else if (p.activeMode === 'trainer') {
+      setCurrentView('trainer_today');
+    } else {
+      setCurrentView('client_home');
+    }
+  };
+
+  const isUnverifiedEmailUser = (user: User | null): boolean =>
+    Boolean(user && user.providerData.some((p) => p.providerId === 'password') && !user.emailVerified);
+
+  const bootstrapAuthenticatedUser = async (user: User) => {
+    const existing = await fetchUserDocuments(user.uid);
+    const consentInSession =
+      preAuthConsentAccepted ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('calotrix_preauth_consent') === '1');
+
+    if (existing.profile && existing.profile.dpdpConsentAt) {
+      setProfile(existing.profile);
+      setPrivateInfo(existing.privateInfo);
+      identifyUser(user.uid, { role: existing.profile.role });
+      routeAfterProfileLoad(existing.profile);
+      return;
+    }
+
+    if (consentInSession) {
+      const created = await createUserDocumentsWithConsent({
+        uid: user.uid,
+        email: user.email || user.phoneNumber || 'user@calotrix.app',
+        displayName: user.displayName || user.email?.split('@')[0] || user.phoneNumber || 'Calotrix User',
+        photoUrl: user.photoURL || '',
+      });
+      setProfile(created.profile);
+      setPrivateInfo(created.privateInfo);
+      identifyUser(user.uid, { role: created.profile.role });
+      if (!existing.profile) {
+        trackEvent('signup', {
+          provider: user.providerData?.[0]?.providerId || 'unknown',
+        });
+      }
+      routeAfterProfileLoad(created.profile);
+      return;
+    }
+
+    // Do NOT create users/{uid} or users/{uid}/private/pii until consent is accepted
+    setProfile(existing.profile);
+    setPrivateInfo(existing.privateInfo);
+    setCurrentView('dpdp_consent');
+  };
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setEmailVerificationPending(false);
+        setProfile(null);
+        setPrivateInfo(null);
+        setMealLogs([]);
+        setWaterLogs([]);
+        setCustomFoods([]);
+        setUserRecipes([]);
+        setBookmarkedRecipeIds([]);
+        setWorkoutPlans([]);
+        setDietPlans([]);
+        setWorkoutSessions([]);
+        setProgressLogs([]);
+        setWeeklyCheckIns([]);
+        setClientLinks([]);
+        setTrainerClientLinks([]);
+        setTrainerNotes([]);
+        setChatThreads([]);
+        setPendingInvites([]);
+        setCommissionEntries([]);
+        setTrainerSharedMeals([]);
+        setTrainerSharedWorkouts([]);
+        setTrainerSharedProgress([]);
+        setTrainerSharedCheckIns([]);
+        resetAnalyticsUser();
+        setCurrentView('welcome');
+        setAuthLoading(false);
+        return;
+      }
+
+      if (isUnverifiedEmailUser(user)) {
+        setEmailVerificationPending(true);
+        setProfile(null);
+        setPrivateInfo(null);
+        setCurrentView('welcome');
+        setAuthLoading(false);
+        return;
+      }
+
+      setEmailVerificationPending(false);
+      try {
+        await bootstrapAuthenticatedUser(user);
+      } catch (err) {
+        console.error(err);
+        captureError(err, { scope: 'auth_bootstrap' });
+        showToast('Could not load your profile. Please refresh.', 'error');
+      } finally {
+        setAuthLoading(false);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Sync queued offline workouts when verified & online
+  useEffect(() => {
+    if (!firebaseUser || emailVerificationPending) return;
+    const uid = firebaseUser.uid;
+    const tryFlush = () => {
+      flushPendingWorkouts(uid, saveWorkoutSession)
+        .then((synced) => {
+          if (synced > 0) {
+            showToast(`Synced ${synced} offline workout${synced > 1 ? 's' : ''}`, 'success');
+          }
+        })
+        .catch(() => {});
+    };
+    tryFlush();
+    window.addEventListener('online', tryFlush);
+    return () => window.removeEventListener('online', tryFlush);
+  }, [firebaseUser, emailVerificationPending, verifiedTick]);
+
+  // Attach Firestore real-time listeners ONLY when authenticated, verified, AND DPDP consent accepted
+  useEffect(() => {
+    if (!firebaseUser || emailVerificationPending || !profile?.dpdpConsentAt) return;
+    const uid = firebaseUser.uid;
+    const bySecDesc = (a: { createdAt?: unknown }, b: { createdAt?: unknown }) => {
+      const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return tb - ta;
+    };
+
+    const unsubs = [
+      onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (snap.exists()) {
+            setProfile(snap.data() as UserProfile);
+          }
+        },
+        (e) => handleFirestoreError(e, OperationType.GET, `users/${uid}`)
+      ),
+      onSnapshot(
+        doc(db, 'users', uid, 'private', 'pii'),
+        (snap) => {
+          if (snap.exists()) {
+            setPrivateInfo(snap.data() as UserPrivateInfo);
+          }
+        },
+        (e) => handleFirestoreError(e, OperationType.GET, `users/${uid}/private/pii`)
+      ),
+      onSnapshot(
+        query(collection(db, 'mealLogs'), where('userId', '==', uid)),
+        (snap) =>
+          setMealLogs(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) })).sort(bySecDesc)
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'waterLogs'), where('userId', '==', uid)),
+        (snap) => setWaterLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WaterLog, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'waterLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'foods'), where('ownerId', '==', uid)),
+        (snap) => setCustomFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'foods')
+      ),
+      onSnapshot(
+        query(collection(db, 'recipes'), where('ownerId', '==', uid)),
+        (snap) => setUserRecipes(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Recipe, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'recipes')
+      ),
+      onSnapshot(
+        query(collection(db, 'recipeBookmarks'), where('userId', '==', uid)),
+        (snap) => setBookmarkedRecipeIds(snap.docs.map((d) => String(d.data().recipeId))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'recipeBookmarks')
+      ),
+      onSnapshot(
+        query(collection(db, 'workoutPlans'), where('ownerId', '==', uid)),
+        (snap) => {
+          const own = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutPlan, 'id'>) }));
+          setWorkoutPlans((prev) => {
+            const byId = new Map(prev.filter((p) => p.clientId === uid).map((p) => [p.id, p]));
+            own.forEach((p) => byId.set(p.id, p));
+            return Array.from(byId.values());
+          });
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
+      ),
+      onSnapshot(
+        query(collection(db, 'workoutPlans'), where('clientId', '==', uid)),
+        (snap) => {
+          const assigned = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutPlan, 'id'>) }));
+          setWorkoutPlans((prev) => {
+            const byId = new Map(prev.filter((p) => p.ownerId === uid).map((p) => [p.id, p]));
+            assigned.forEach((p) => byId.set(p.id, p));
+            return Array.from(byId.values());
+          });
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
+      ),
+      onSnapshot(
+        query(collection(db, 'dietPlans'), where('ownerId', '==', uid)),
+        (snap) => {
+          const own = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DietPlan, 'id'>) }));
+          setDietPlans((prev) => {
+            const byId = new Map(prev.filter((p) => p.clientId === uid).map((p) => [p.id, p]));
+            own.forEach((p) => byId.set(p.id, p));
+            return Array.from(byId.values());
+          });
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'dietPlans')
+      ),
+      onSnapshot(
+        query(collection(db, 'dietPlans'), where('clientId', '==', uid)),
+        (snap) => {
+          const assigned = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DietPlan, 'id'>) }));
+          setDietPlans((prev) => {
+            const byId = new Map(prev.filter((p) => p.ownerId === uid).map((p) => [p.id, p]));
+            assigned.forEach((p) => byId.set(p.id, p));
+            return Array.from(byId.values());
+          });
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'dietPlans')
+      ),
+      onSnapshot(
+        query(collection(db, 'workoutSessions'), where('userId', '==', uid)),
+        (snap) =>
+          setWorkoutSessions(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) })).sort(bySecDesc)
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
+      ),
+      onSnapshot(
+        query(collection(db, 'progressLogs'), where('userId', '==', uid)),
+        (snap) =>
+          setProgressLogs(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }))
+              .sort((a, b) => a.logDate.localeCompare(b.logDate))
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'weeklyCheckIns'), where('userId', '==', uid)),
+        (snap) =>
+          setWeeklyCheckIns(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) })).sort(bySecDesc)
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
+      ),
+      onSnapshot(
+        query(collection(db, 'trainerLinks'), where('clientId', '==', uid)),
+        (snap) => setClientLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
+      ),
+      onSnapshot(
+        query(collection(db, 'trainerLinks'), where('trainerId', '==', uid)),
+        (snap) => setTrainerClientLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
+      ),
+      onSnapshot(
+        query(collection(db, 'trainerNotes'), where('trainerId', '==', uid)),
+        (snap) =>
+          setTrainerNotes(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerNote, 'id'>) })).sort(bySecDesc)
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'trainerNotes')
+      ),
+      onSnapshot(
+        query(collection(db, 'chatThreads'), where('clientId', '==', uid)),
+        (snap) => {
+          const threads = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatThread, 'id'>) }));
+          setChatThreads((prev) => {
+            const map = new Map(prev.map((t) => [t.id, t]));
+            threads.forEach((t) => map.set(t.id, t));
+            return Array.from(map.values());
+          });
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
+      ),
+      onSnapshot(
+        query(collection(db, 'chatThreads'), where('trainerId', '==', uid)),
+        (snap) => {
+          const threads = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatThread, 'id'>) }));
+          setChatThreads((prev) => {
+            const map = new Map(prev.map((t) => [t.id, t]));
+            threads.forEach((t) => map.set(t.id, t));
+            return Array.from(map.values());
+          });
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
+      ),
+      onSnapshot(
+        query(collection(db, 'pendingInvites'), where('trainerId', '==', uid)),
+        (snap) => setPendingInvites(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PendingInvite, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'pendingInvites')
+      ),
+      onSnapshot(
+        query(collection(db, 'commissionLedger'), where('trainerId', '==', uid)),
+        (snap) => setCommissionEntries(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommissionEntry, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'commissionLedger')
+      ),
+      onSnapshot(
+        query(collection(db, 'mealLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) => setTrainerSharedMeals(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'workoutSessions'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) => setTrainerSharedWorkouts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
+      ),
+      onSnapshot(
+        query(collection(db, 'progressLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) => setTrainerSharedProgress(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) => setTrainerSharedCheckIns(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) }))),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
+      ),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt)]);
+
+  const ensurePreAuthConsent = (): boolean => {
+    const ok =
+      preAuthConsentAccepted ||
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('calotrix_preauth_consent') === '1');
+    if (!ok) {
+      showToast('Please review and tick the DPDP privacy consent before signing in.', 'error');
+      return false;
+    }
+    return true;
+  };
+
+  const signInWithGoogle = async () => {
+    if (!ensurePreAuthConsent()) return;
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+      showToast('Signed in to Calotrix', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in was cancelled or failed.';
+      showToast(msg, 'error');
+    }
+  };
+
+  const signInWithApple = async () => {
+    if (!ensurePreAuthConsent()) return;
+    try {
+      await signInWithPopup(auth, appleAuthProvider);
+      showToast('Signed in with Apple', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Apple sign-in could not be completed.';
+      showToast(msg, 'error');
+    }
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    if (!ensurePreAuthConsent()) return;
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      showToast('Signed in to Calotrix', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid email or password.';
+      showToast(msg, 'error');
+      throw err;
+    }
+  };
+
+  const signUpWithEmail = async (name: string, email: string, password: string) => {
+    if (!ensurePreAuthConsent()) return;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (name.trim()) {
+        await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
+      }
+      await sendEmailVerification(cred.user).catch(() => {});
+      setEmailVerificationPending(true);
+      showToast('Account created! Check your inbox to verify your email.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not create account.';
+      showToast(msg, 'error');
+      throw err;
+    }
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    if (!email.trim()) {
+      showToast('Enter your email address first.', 'error');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      showToast('Password reset link sent to your email.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send reset email.';
+      showToast(msg, 'error');
+    }
+  };
+
+  const resendEmailVerification = async () => {
+    if (!auth.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      showToast('Verification link resent to your email.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not resend verification email.';
+      showToast(msg, 'error');
+    }
+  };
+
+  const reloadFirebaseUser = async () => {
+    if (!auth.currentUser) return;
+    try {
+      await auth.currentUser.reload();
+      const refreshed = auth.currentUser;
+      if (refreshed.emailVerified) {
+        setEmailVerificationPending(false);
+        setVerifiedTick((t) => t + 1);
+        await bootstrapAuthenticatedUser(refreshed);
+        showToast('Email verified!', 'success');
+      } else {
+        showToast('Email is not verified yet. Please click the link in your inbox.', 'info');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not refresh verification status.';
+      showToast(msg, 'error');
+    }
+  };
+
+  const startPhoneOtp = async (phoneE164: string, containerId: string) => {
+    if (!ensurePreAuthConsent()) return;
+    try {
+      if (recaptchaRef.current) {
+        try {
+          recaptchaRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaRef.current = null;
+      }
+      const verifier = new RecaptchaVerifier(auth, containerId, { size: 'invisible' });
+      recaptchaRef.current = verifier;
+      const result = await signInWithPhoneNumber(auth, phoneE164.trim(), verifier);
+      phoneConfirmRef.current = result;
+      showToast('OTP sent to your phone.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send phone OTP.';
+      showToast(msg, 'error');
+      throw err;
+    }
+  };
+
+  const confirmPhoneOtp = async (code: string) => {
+    if (!phoneConfirmRef.current) {
+      showToast('Request an OTP first.', 'error');
+      return;
+    }
+    try {
+      await phoneConfirmRef.current.confirm(code.trim());
+      phoneConfirmRef.current = null;
+      showToast('Phone verified & signed in!', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid verification code.';
+      showToast(msg, 'error');
+      throw err;
+    }
+  };
+
+  const acceptConsent = async () => {
+    if (!firebaseUser) return;
+    try {
+      setPreAuthConsentAccepted(true);
+      const { profile: savedProfile, privateInfo: savedPii, wasCreated } = await acceptDpdpConsent({
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || firebaseUser.phoneNumber || 'user@calotrix.app',
+        displayName:
+          firebaseUser.displayName ||
+          firebaseUser.email?.split('@')[0] ||
+          firebaseUser.phoneNumber ||
+          'Calotrix User',
+        photoUrl: firebaseUser.photoURL || '',
+      });
+      setProfile(savedProfile);
+      setPrivateInfo(savedPii);
+      identifyUser(firebaseUser.uid, { role: savedProfile.role });
+      if (wasCreated) {
+        trackEvent('signup', {
+          provider: firebaseUser.providerData?.[0]?.providerId || 'unknown',
+        });
+      }
+      routeAfterProfileLoad(savedProfile);
+      showToast('Privacy consent saved', 'success');
+    } catch (err) {
+      captureError(err, { scope: 'dpdp_consent' });
+      showToast('Could not save consent. Please try again.', 'error');
+    }
+  };
+
+  const signOutUser = async () => {
+    setPreAuthConsentAccepted(false);
+    await signOut(auth);
+    resetAnalyticsUser();
+    setCurrentView('welcome');
+    showToast('Signed out', 'info');
+  };
+
+  const deleteAccount = async () => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    try {
+      await deleteAllUserAccountData(uid);
+      clearWorkoutDraft(uid);
+      try {
+        await deleteUser(firebaseUser);
+        showToast('Account and all data permanently deleted.', 'info');
+      } catch (authErr) {
+        await signOut(auth);
+        const code = (authErr as { code?: string })?.code;
+        if (code === 'auth/requires-recent-login') {
+          showToast('All your Calotrix data was deleted. Re-authenticate if needed to clear your login credential.', 'info');
+        } else {
+          showToast('All your Calotrix data was deleted.', 'info');
+        }
+      }
+      resetAnalyticsUser();
+      setCurrentView('welcome');
+    } catch (err) {
+      captureError(err, { scope: 'delete_account' });
+      showToast('Could not complete account deletion. Please try again.', 'error');
+    }
+  };
+
+  const setAppearance = async (mode: AppearanceMode) => {
+    if (!firebaseUser) return;
+    await updateUserProfile(firebaseUser.uid, { appearance: mode });
+  };
+
+  const switchWorkspaceMode = async (mode: 'client' | 'trainer') => {
+    if (!firebaseUser || !profile) return;
+    await updateUserProfile(firebaseUser.uid, { activeMode: mode });
+    if (mode === 'trainer' && profile.referralCode) {
+      await publishTrainerCode({
+        code: profile.referralCode,
+        trainerUid: firebaseUser.uid,
+        trainerName: profile.displayName,
+        trainerPhotoUrl: profile.photoUrl,
+        specialty: profile.trainerBio || 'Nutrition & strength coaching',
+      }).catch(() => {});
+    }
+    setCurrentView(mode === 'trainer' ? 'trainer_today' : 'client_home');
+    showToast(mode === 'trainer' ? 'Switched to trainer mode' : 'Switched to user mode', 'info');
+  };
+
+  const allFoods = useMemo(() => [...customFoods, ...VERIFIED_INDIAN_FOODS], [customFoods]);
+  const recipes = useMemo(() => {
+    const byId = new Map<string, Recipe>();
+    SYSTEM_RECIPES.forEach((r) => byId.set(r.id, r));
+    userRecipes.forEach((r) => byId.set(r.id, r));
+    return Array.from(byId.values());
+  }, [userRecipes]);
+
+  const activeWorkoutPlan = useMemo(
+    () =>
+      workoutPlans.find((p) => !p.isTemplate && p.status === 'active') ||
+      workoutPlans.find((p) => !p.isTemplate) ||
+      null,
+    [workoutPlans]
+  );
+
+  const value: AppContextValue = {
+    firebaseUser,
+    authLoading,
+    emailVerificationPending,
+    profile,
+    privateInfo,
+    currentView,
+    setCurrentView,
+    openLegalView,
+    closeLegalView,
+    selectedDate,
+    setSelectedDate,
+    selectedRecipe,
+    setSelectedRecipe,
+    selectedExercise,
+    setSelectedExercise,
+    activeWorkoutPlan,
+    selectedClientLink,
+    setSelectedClientLink,
+    importedDraftText,
+    setImportedDraftText,
+    importedPlanDraft,
+    setImportedPlanDraft,
+    quickAddOpen,
+    setQuickAddOpen,
+    toast,
+    showToast,
+    dismissToast,
+    preAuthConsentAccepted,
+    setPreAuthConsentAccepted,
+    signInWithGoogle,
+    signInWithApple,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
+    resendEmailVerification,
+    reloadFirebaseUser,
+    startPhoneOtp,
+    confirmPhoneOtp,
+    acceptConsent,
+    signOutUser,
+    deleteAccount,
+    setAppearance,
+    switchWorkspaceMode,
+    mealLogs,
+    waterLogs,
+    customFoods,
+    allFoods,
+    recipes,
+    bookmarkedRecipeIds,
+    workoutPlans,
+    dietPlans,
+    workoutSessions,
+    progressLogs,
+    weeklyCheckIns,
+    clientLinks,
+    trainerClientLinks,
+    trainerNotes,
+    chatThreads,
+    pendingInvites,
+    commissionEntries,
+    trainerSharedMeals,
+    trainerSharedWorkouts,
+    trainerSharedProgress,
+    trainerSharedCheckIns,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+};
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

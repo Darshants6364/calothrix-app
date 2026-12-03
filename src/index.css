@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-light-background: #F6F7F9;
+  --color-light-surface: #FFFFFF;
+  --color-light-on-surface: #11151B;
+  --color-light-surface-raised: #EEF1F5;
+  --color-light-on-surface-raised: #11151B;
+  --color-light-border: #E3E7ED;
+  --color-light-text: #11151B;
+  --color-light-text-secondary: #5B6573;
+  --color-light-primary: #B7E33A;
+  --color-light-on-primary: #0E1116;
+  --color-light-primary-text: #3F6B00;
+  --color-light-protein: #E8573F;
+  --color-light-carbs: #D99200;
+  --color-light-fat: #1E8FD6;
+  --color-light-success: #12A66A;
+  --color-light-warning: #C77F00;
+  --color-light-error: #D93548;
+
+  --color-dark-background: #0E1116;
+  --color-dark-surface: #171B22;
+  --color-dark-on-surface: #F3F5F7;
+  --color-dark-surface-raised: #1F252E;
+  --color-dark-on-surface-raised: #F3F5F7;
+  --color-dark-border: #2A313C;
+  --color-dark-text: #F3F5F7;
+  --color-dark-text-secondary: #9AA4B2;
+  --color-dark-primary: #C6F24E;
+  --color-dark-on-primary: #0E1116;
+  --color-dark-primary-text: #C6F24E;
+  --color-dark-protein: #FF7A66;
+  --color-dark-carbs: #FFC24B;
+  --color-dark-fat: #5BC0FF;
+  --color-dark-success: #3DDC97;
+  --color-dark-warning: #FFB020;
+  --color-dark-error: #FF5C6C;
+
+  --radius-sm: 8px;
+  --radius-DEFAULT: 14px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 20px;
+  --spacing-gutter-xl: 24px;
+  --spacing-section: 32px;
+  --spacing-page-margin: 16px;
+
+  --font-display: "Manrope", sans-serif;
+  --font-headline: "Manrope", sans-serif;
+  --font-title: "Manrope", sans-serif;
+  --font-body: "Inter", sans-serif;
+  --font-label: "Inter", sans-serif;
+
+  --text-display-lg: 28px;
+  --text-display-lg--line-height: 34px;
+  --text-display-lg--letter-spacing: -0.5px;
+  --text-display-lg--font-weight: 700;
+
+  --text-headline-lg: 22px;
+  --text-headline-lg--line-height: 28px;
+  --text-headline-lg--letter-spacing: -0.3px;
+  --text-headline-lg--font-weight: 700;
+
+  --text-title-md: 17px;
+  --text-title-md--line-height: 22px;
+  --text-title-md--letter-spacing: -0.2px;
+  --text-title-md--font-weight: 600;
+
+  --text-body-md: 15px;
+  --text-body-md--line-height: 22px;
+  --text-body-md--letter-spacing: 0px;
+  --text-body-md--font-weight: 400;
+
+  --text-label-md: 13px;
+  --text-label-md--line-height: 18px;
+  --text-label-md--letter-spacing: 0px;
+  --text-label-md--font-weight: 500;
+
+  --text-label-sm: 11px;
+  --text-label-sm--line-height: 14px;
+  --text-label-sm--letter-spacing: 0.2px;
+  --text-label-sm--font-weight: 600;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}

@@ -1,0 +1,180 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Client Detail</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col px-page-margin pt-gutter-lg pb-gutter-xl gap-gutter-md" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Header -->
+    <header class="flex flex-col gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Go back" class="w-12 h-12 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[24px]">arrow_back</span>
+        </button>
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrC6n6Dp03t6ZORiM4NEddZ6v120SvxQTlon9rG0NBSaMhSyywoZw5p2Ao51eGqLW0ynH1-Bk3dfZqS1qWwvbhiLzjXc3PYS78pUlGq3g9jEdeztV-fE9ah2gFCxDmth0CHFINJtX-BHKPaMXS26mF91eaQaUPuWoL-IQVfcMUR0e7yNWMXU0ZMHV3-O-2XIUxgidRlY87FOAGfkCbsowYjd1CpQf6g2lgLwoM6pWIBgFsHCX-WaS4LwuA" alt="Darshan" class="w-12 h-12 rounded-full object-cover border border-light-border dark:border-dark-border shrink-0">
+        <div>
+          <h1 class="font-headline text-headline-lg">Darshan</h1>
+          <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Build muscle · 68.8 kg</p>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="flex gap-2 overflow-x-auto pb-1">
+        <button type="button" class="px-3.5 py-2 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold shrink-0">Overview</button>
+        <button type="button" class="px-3.5 py-2 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md shrink-0">Workouts</button>
+        <button type="button" class="px-3.5 py-2 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md shrink-0">Food</button>
+        <button type="button" class="px-3.5 py-2 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md shrink-0">Progress</button>
+        <button type="button" class="px-3.5 py-2 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md shrink-0">Notes</button>
+      </div>
+    </header>
+
+    <main class="flex flex-col gap-gutter-md">
+      <!-- 4-week Adherence Rings -->
+      <section class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg grid grid-cols-2 gap-gutter-md text-center">
+        <div class="flex flex-col items-center gap-2">
+          <span class="font-display text-display-lg text-light-primary-text dark:text-dark-primary-text tabular-nums">80%</span>
+          <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Workout adherence</span>
+        </div>
+        <div class="flex flex-col items-center gap-2 border-l border-light-border dark:border-dark-border">
+          <span class="font-display text-display-lg text-light-warning dark:text-dark-warning tabular-nums">65%</span>
+          <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Food adherence</span>
+        </div>
+      </section>
+
+      <!-- Attention Alert Card -->
+      <section class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-warning dark:border-dark-warning p-gutter-md flex items-center gap-3">
+        <span class="material-symbols-outlined text-[24px] text-light-warning dark:text-dark-warning">warning</span>
+        <div>
+          <p class="font-headline text-title-md">Needs your attention</p>
+          <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Protein target missed 2 days this week</p>
+        </div>
+      </section>
+
+      <!-- Last 5 Days Strip -->
+      <section class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-title-md">Last 5 days</h2>
+        <div class="grid grid-cols-5 gap-2 text-center">
+          <div class="p-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised"><p class="text-label-sm">Mon</p><span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">check_circle</span></div>
+          <div class="p-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised"><p class="text-label-sm">Tue</p><span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">check_circle</span></div>
+          <div class="p-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised"><p class="text-label-sm">Wed</p><span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary">remove_circle</span></div>
+          <div class="p-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised"><p class="text-label-sm">Thu</p><span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">check_circle</span></div>
+          <div class="p-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised"><p class="text-label-sm">Fri</p><span class="material-symbols-outlined text-[18px] text-light-primary-text dark:text-dark-primary-text">pending</span></div>
+        </div>
+      </section>
+
+      <!-- Quick Buttons -->
+      <div class="grid grid-cols-1 gap-gutter-sm">
+        <button type="button" class="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md">Send message</button>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <button type="button" class="min-h-[48px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium">Assign plan</button>
+          <button type="button" class="min-h-[48px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium">Add note</button>
+        </div>
+      </div>
+    </main>
+
+  </div>
+
+
+</body></html>

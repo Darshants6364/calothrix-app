@@ -1,0 +1,506 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public/app-level fitness profile, targets, preferences, and active workspace mode.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 2000 },
+        "role": { "type": "string", "enum": ["client", "trainer"] },
+        "activeMode": { "type": "string", "enum": ["client", "trainer"] },
+        "referralCode": { "type": "string", "maxLength": 32 },
+        "referralTrainerId": { "type": "string", "maxLength": 128 },
+        "trainerBio": { "type": "string", "maxLength": 500 },
+        "appearance": { "type": "string", "enum": ["dark", "light", "system"] },
+        "units": { "type": "string", "enum": ["metric", "imperial"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "goal": { "type": "string", "enum": ["lose_fat", "build_muscle", "stay_fit", "eat_better"] },
+        "birthYear": { "type": "number" },
+        "sex": { "type": "string", "enum": ["male", "female", "other"] },
+        "weightKg": { "type": "number" },
+        "targetWeightKg": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "dietType": { "type": "string", "maxLength": 40 },
+        "trainingPlace": { "type": "string", "maxLength": 40 },
+        "trainingDaysPerWeek": { "type": "number" },
+        "injuries": { "type": "string", "maxLength": 300 },
+        "calorieTarget": { "type": "number" },
+        "proteinTarget": { "type": "number" },
+        "carbsTarget": { "type": "number" },
+        "fatTarget": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "isPro": { "type": "boolean" },
+        "proPlan": { "type": "string", "enum": ["free", "monthly", "yearly"] },
+        "coachAlerts": { "type": "boolean" },
+        "activeTrainerId": { "type": "string", "maxLength": 128 },
+        "dpdpConsentAt": { "type": "string", "format": "date-time" },
+        "dpdpConsentVersion": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "activeMode", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing email, phone, and payout UPI restricted strictly to owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "payoutUpi": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "TrainerCode": {
+      "title": "TrainerCode",
+      "description": "Public referral code directory mapping referral codes to trainer UIDs.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "trainerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "trainerPhotoUrl": { "type": "string", "maxLength": 2000 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "trainerUid", "trainerName", "updatedAt"]
+    },
+    "TrainerLink": {
+      "title": "TrainerLink",
+      "description": "Relationship between a trainer and a client including granular sharing controls.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "trainerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientGoal": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["active", "disconnected"] },
+        "shareFood": { "type": "boolean" },
+        "shareWorkouts": { "type": "boolean" },
+        "shareWeight": { "type": "boolean" },
+        "sharePhotos": { "type": "boolean" },
+        "attentionStatus": { "type": "string", "enum": ["none", "needs_attention", "done"] },
+        "attentionReason": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "clientId", "clientName", "trainerName", "status", "shareFood", "shareWorkouts", "shareWeight", "sharePhotos", "createdAt", "updatedAt"]
+    },
+    "TrainerNote": {
+      "title": "TrainerNote",
+      "description": "Private coach notes on a client visible only to the trainer.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "clientId", "content", "createdAt", "updatedAt"]
+    },
+    "FoodItem": {
+      "title": "FoodItem",
+      "description": "Food catalog item (custom user food or verified Indian food).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "servingLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "servingGrams": { "type": "number" },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "carbs": { "type": "number" },
+        "fat": { "type": "number" },
+        "category": { "type": "string", "maxLength": 60 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "isFavorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "servingLabel", "calories", "protein", "carbs", "fat", "createdAt"]
+    },
+    "MealLog": {
+      "title": "MealLog",
+      "description": "Daily nutrition log item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "logDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "mealSlot": { "type": "string", "enum": ["breakfast", "lunch", "snack", "dinner"] },
+        "foodName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "servingLabel": { "type": "string", "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "carbs": { "type": "number" },
+        "fat": { "type": "number" },
+        "source": { "type": "string", "enum": ["manual", "ai_photo", "coach_plan", "recipe"] },
+        "status": { "type": "string", "enum": ["logged", "planned", "eaten", "swapped"] },
+        "photoUrl": { "type": "string", "maxLength": 2000 },
+        "coachNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "logDate", "mealSlot", "foodName", "calories", "protein", "carbs", "fat", "source", "status", "createdAt", "updatedAt"]
+    },
+    "WaterLog": {
+      "title": "WaterLog",
+      "description": "Daily water glass count.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "logDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "glasses": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "logDate", "glasses", "updatedAt"]
+    },
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Nutrition recipe created by trainer or user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "photoUrl": { "type": "string", "maxLength": 2000 },
+        "servings": { "type": "number" },
+        "prepMin": { "type": "number" },
+        "cookMin": { "type": "number" },
+        "calories": { "type": "number" },
+        "protein": { "type": "number" },
+        "carbs": { "type": "number" },
+        "fat": { "type": "number" },
+        "ingredients": { "type": "array" },
+        "steps": { "type": "array" },
+        "youtubeUrl": { "type": "string", "maxLength": 500 },
+        "tags": { "type": "array" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "servings", "calories", "protein", "carbs", "fat", "ingredients", "steps", "createdAt", "updatedAt"]
+    },
+    "RecipeBookmark": {
+      "title": "RecipeBookmark",
+      "description": "User recipe bookmark.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "recipeId", "createdAt"]
+    },
+    "WorkoutPlan": {
+      "title": "WorkoutPlan",
+      "description": "Workout plan or reusable template.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "goalTag": { "type": "string", "maxLength": 60 },
+        "level": { "type": "string", "maxLength": 40 },
+        "weeksCount": { "type": "number" },
+        "folder": { "type": "string", "maxLength": 60 },
+        "isTemplate": { "type": "boolean" },
+        "days": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "draft", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "weeksCount", "isTemplate", "days", "status", "createdAt", "updatedAt"]
+    },
+    "DietPlan": {
+      "title": "DietPlan",
+      "description": "Diet plan or reusable meal template.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "targetKcal": { "type": "number" },
+        "targetProtein": { "type": "number" },
+        "targetCarbs": { "type": "number" },
+        "targetFat": { "type": "number" },
+        "isVegetarian": { "type": "boolean" },
+        "folder": { "type": "string", "maxLength": 60 },
+        "isTemplate": { "type": "boolean" },
+        "days": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "draft", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "targetKcal", "isTemplate", "days", "status", "createdAt", "updatedAt"]
+    },
+    "WorkoutSession": {
+      "title": "WorkoutSession",
+      "description": "Completed or in-progress workout session with set logs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "planId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "sessionDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "durationSec": { "type": "number" },
+        "totalVolumeKg": { "type": "number" },
+        "prsCount": { "type": "number" },
+        "exercises": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "sessionDate", "durationSec", "totalVolumeKg", "exercises", "createdAt"]
+    },
+    "ProgressLog": {
+      "title": "ProgressLog",
+      "description": "Body weight and measurement entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "logDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "weightKg": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "chestCm": { "type": "number" },
+        "armsCm": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "logDate", "weightKg", "createdAt"]
+    },
+    "WeeklyCheckIn": {
+      "title": "WeeklyCheckIn",
+      "description": "Weekly check-in submission with weight, mood, energy, and progress photos.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "weekNumber": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "waistCm": { "type": "number" },
+        "energyLevel": { "type": "number" },
+        "mood": { "type": "string", "maxLength": 40 },
+        "frontPhotoId": { "type": "string", "maxLength": 500 },
+        "sidePhotoId": { "type": "string", "maxLength": 500 },
+        "backPhotoId": { "type": "string", "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 1000 },
+        "reviewedByTrainer": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "weekNumber", "weightKg", "energyLevel", "mood", "reviewedByTrainer", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Trainer-client conversation summary.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadForClient": { "type": "number" },
+        "unreadForTrainer": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "clientId", "trainerName", "clientName", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a trainer-client chat thread.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "attachmentType": { "type": "string", "enum": ["none", "meal", "workout", "photo"] },
+        "attachmentLabel": { "type": "string", "maxLength": 200 },
+        "attachmentMeta": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "trainerId", "clientId", "senderId", "content", "attachmentType", "createdAt"]
+    },
+    "PendingInvite": {
+      "title": "PendingInvite",
+      "description": "Trainer invitation sent to prospective client.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "contact": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "referralCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "clientName", "contact", "referralCode", "status", "createdAt"]
+    },
+    "CommissionEntry": {
+      "title": "CommissionEntry",
+      "description": "Trainer subscription referral commission record.",
+      "type": "object",
+      "properties": {
+        "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "joinedLabel": { "type": "string", "maxLength": 30 },
+        "planName": { "type": "string", "maxLength": 60 },
+        "amountInr": { "type": "number" },
+        "commissionInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["Paid", "Active"] },
+        "monthLabel": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trainerId", "clientName", "planName", "amountInr", "commissionInr", "status", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed image payload stored securely per user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "category": { "type": "string", "enum": ["meal", "recipe", "checkin_front", "checkin_side", "checkin_back", "chat"] },
+        "mimeType": { "type": "string", "maxLength": 50 },
+        "dataUrl": { "type": "string", "minLength": 10, "maxLength": 450000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "category", "mimeType", "dataUrl", "createdAt"]
+    },
+    "AppLimitsConfig": {
+      "title": "AppLimitsConfig",
+      "description": "Config-driven free tier limit values (null means unlimited).",
+      "type": "object",
+      "properties": {
+        "freeAiScansPerWeek": { "type": "number" },
+        "freeHistoryDays": { "type": "number" },
+        "freePlanCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "AiScanLog": {
+      "title": "AiScanLog",
+      "description": "Per-user AI scan usage and estimated cost record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scanType": { "type": "string", "enum": ["meal_photo", "import_plan"] },
+        "model": { "type": "string", "maxLength": 80 },
+        "itemCount": { "type": "number" },
+        "promptTokens": { "type": "number" },
+        "outputTokens": { "type": "number" },
+        "estimatedCostUsd": { "type": "number" },
+        "estimatedCostInr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "scanType", "model", "itemCount", "estimatedCostUsd", "estimatedCostInr", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Core fitness profile, preferences, targets, and active mode."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII (email, phone, payout UPI) accessible strictly to the owner."
+    },
+    "/trainerCodes/{code}": {
+      "schema": { "$ref": "#/entities/TrainerCode" },
+      "description": "Referral code directory linking referral codes to trainers."
+    },
+    "/trainerLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/TrainerLink" },
+      "description": "Trainer-client connection and privacy sharing toggles."
+    },
+    "/trainerNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/TrainerNote" },
+      "description": "Private coach notes on a client."
+    },
+    "/foods/{foodId}": {
+      "schema": { "$ref": "#/entities/FoodItem" },
+      "description": "User custom foods."
+    },
+    "/mealLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MealLog" },
+      "description": "Daily nutrition entries."
+    },
+    "/waterLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WaterLog" },
+      "description": "Daily water intake logs."
+    },
+    "/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Recipes library and custom trainer/user recipes."
+    },
+    "/recipeBookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/RecipeBookmark" },
+      "description": "User recipe bookmarks."
+    },
+    "/workoutPlans/{planId}": {
+      "schema": { "$ref": "#/entities/WorkoutPlan" },
+      "description": "Workout plans and reusable templates."
+    },
+    "/dietPlans/{planId}": {
+      "schema": { "$ref": "#/entities/DietPlan" },
+      "description": "Diet plans and reusable meal templates."
+    },
+    "/workoutSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/WorkoutSession" },
+      "description": "Completed workout sessions and set logs."
+    },
+    "/progressLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ProgressLog" },
+      "description": "Body weight and measurement logs."
+    },
+    "/weeklyCheckIns/{checkInId}": {
+      "schema": { "$ref": "#/entities/WeeklyCheckIn" },
+      "description": "Weekly check-ins with mood, energy, and progress photos."
+    },
+    "/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Trainer-client chat thread metadata."
+    },
+    "/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages in a trainer-client chat thread."
+    },
+    "/pendingInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PendingInvite" },
+      "description": "Trainer client invitations."
+    },
+    "/commissionLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/CommissionEntry" },
+      "description": "Trainer commission ledger entries."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Legacy compressed image uploads."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AppLimitsConfig" },
+      "description": "Read-only app configuration documents such as limits."
+    },
+    "/ai_scans/{scanId}": {
+      "schema": { "$ref": "#/entities/AiScanLog" },
+      "description": "AI scan audit and estimated cost log."
+    }
+  }
+}

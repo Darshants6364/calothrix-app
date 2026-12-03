@@ -1,0 +1,221 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Food &amp; Training Preferences</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin pt-gutter-lg pb-gutter-xl gap-gutter-lg" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Header with Step 5 of 7 Progress -->
+    <header class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <button type="button" aria-label="Go back" class="w-12 h-12 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums" data-design-text-token="label-md">Step 5 of 7</span>
+      </div>
+      <div class="h-1.5 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+        <div class="h-full rounded-full bg-light-primary dark:bg-dark-primary" style="width: 71%;"></div>
+      </div>
+    </header>
+
+    <main class="flex-1 flex flex-col gap-gutter-lg">
+      <div class="flex flex-col gap-1">
+        <h1 class="font-headline text-headline-lg text-light-text dark:text-dark-text" data-design-text-token="headline-lg">Food &amp; training</h1>
+        <p class="text-body-md text-light-text-secondary dark:text-dark-text-secondary text-pretty" data-design-text-token="body-md">Tailors your meal swaps and workout split.</p>
+      </div>
+
+      <!-- Diet Type -->
+      <section class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Diet type</h2>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Diet type">
+          <button type="button" onclick="pickSingle(this, &#39;.diet-chip&#39;)" class="diet-chip min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Vegetarian</button>
+          <button type="button" onclick="pickSingle(this, &#39;.diet-chip&#39;)" class="diet-chip min-h-[40px] px-4 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold">Eggetarian</button>
+          <button type="button" onclick="pickSingle(this, &#39;.diet-chip&#39;)" class="diet-chip min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Non-veg</button>
+          <button type="button" onclick="pickSingle(this, &#39;.diet-chip&#39;)" class="diet-chip min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Vegan</button>
+          <button type="button" onclick="pickSingle(this, &#39;.diet-chip&#39;)" class="diet-chip min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Jain</button>
+        </div>
+      </section>
+
+      <!-- Workout Place -->
+      <section class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Where do you train?</h2>
+        <div class="grid grid-cols-3 gap-gutter-sm" role="group" aria-label="Workout place">
+          <button type="button" onclick="pickPlace(this)" class="place-btn rounded-lg bg-light-surface dark:bg-dark-surface border-2 border-light-primary dark:border-dark-primary p-3 flex flex-col items-center gap-1.5">
+            <span class="material-symbols-outlined text-[24px] text-light-primary-text dark:text-dark-primary-text" aria-hidden="true">fitness_center</span>
+            <span class="text-label-md font-semibold">Gym</span>
+          </button>
+          <button type="button" onclick="pickPlace(this)" class="place-btn rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col items-center gap-1.5">
+            <span class="material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">home</span>
+            <span class="text-label-md">Home</span>
+          </button>
+          <button type="button" onclick="pickPlace(this)" class="place-btn rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col items-center gap-1.5">
+            <span class="material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">park</span>
+            <span class="text-label-md">Outdoors</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Days Per Week -->
+      <section class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between">
+          <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Days per week</h2>
+          <span id="days-label" class="text-label-md text-light-primary-text dark:text-dark-primary-text font-semibold tabular-nums">5 days</span>
+        </div>
+        <div class="grid grid-cols-5 gap-2" role="group" aria-label="Workout days per week">
+          <button type="button" onclick="pickDays(this, 2)" class="day-btn min-h-[48px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-headline text-title-md tabular-nums">2</button>
+          <button type="button" onclick="pickDays(this, 3)" class="day-btn min-h-[48px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-headline text-title-md tabular-nums">3</button>
+          <button type="button" onclick="pickDays(this, 4)" class="day-btn min-h-[48px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-headline text-title-md tabular-nums">4</button>
+          <button type="button" onclick="pickDays(this, 5)" class="day-btn min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-title-md font-bold tabular-nums">5</button>
+          <button type="button" onclick="pickDays(this, 6)" class="day-btn min-h-[48px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-headline text-title-md tabular-nums">6</button>
+        </div>
+      </section>
+
+      <!-- Injuries -->
+      <section class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Any injuries or focus areas?</h2>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Injuries">
+          <button type="button" onclick="this.classList.toggle(&#39;border-light-primary&#39;); this.classList.toggle(&#39;dark:border-dark-primary&#39;);" class="min-h-[40px] px-4 rounded-full bg-light-surface dark:bg-dark-surface border-2 border-light-primary dark:border-dark-primary text-label-md font-semibold">None</button>
+          <button type="button" onclick="this.classList.toggle(&#39;border-light-primary&#39;); this.classList.toggle(&#39;dark:border-dark-primary&#39;);" class="min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Lower back</button>
+          <button type="button" onclick="this.classList.toggle(&#39;border-light-primary&#39;); this.classList.toggle(&#39;dark:border-dark-primary&#39;);" class="min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Knee</button>
+          <button type="button" onclick="this.classList.toggle(&#39;border-light-primary&#39;); this.classList.toggle(&#39;dark:border-dark-primary&#39;);" class="min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Shoulder</button>
+          <button type="button" onclick="this.classList.toggle(&#39;border-light-primary&#39;); this.classList.toggle(&#39;dark:border-dark-primary&#39;);" class="min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Wrist</button>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body font-semibold text-body-md inline-flex items-center justify-center transition-transform duration-state-change ease-state-change active:scale-[0.98]">
+        <span data-design-text-token="body-md">Build my plan</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <script>
+    function pickSingle(el, selector) {
+      document.querySelectorAll(selector).forEach(btn => {
+        btn.className = 'diet-chip min-h-[40px] px-4 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md';
+      });
+      el.className = 'diet-chip min-h-[40px] px-4 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold';
+    }
+    function pickPlace(el) {
+      document.querySelectorAll('.place-btn').forEach(btn => {
+        btn.className = 'place-btn rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col items-center gap-1.5';
+        btn.querySelector('.material-symbols-outlined').className = 'material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary';
+      });
+      el.className = 'place-btn rounded-lg bg-light-surface dark:bg-dark-surface border-2 border-light-primary dark:border-dark-primary p-3 flex flex-col items-center gap-1.5';
+      el.querySelector('.material-symbols-outlined').className = 'material-symbols-outlined text-[24px] text-light-primary-text dark:text-dark-primary-text';
+    }
+    function pickDays(el, count) {
+      document.querySelectorAll('.day-btn').forEach(btn => {
+        btn.className = 'day-btn min-h-[48px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-headline text-title-md tabular-nums';
+      });
+      el.className = 'day-btn min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-title-md font-bold tabular-nums';
+      document.getElementById('days-label').textContent = count + ' days';
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,207 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Earnings (Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[1024px] w-full max-w-[1440px] mx-auto bg-light-background dark:bg-dark-background flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Left Sidebar (240px) -->
+    <aside class="w-60 shrink-0 min-h-[1024px] bg-light-surface dark:bg-dark-surface border-r border-light-border dark:border-dark-border p-gutter-lg flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[20px]">bolt</span></div>
+          <div><p class="font-headline text-title-md">Calotrix</p><p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Coach workspace</p></div>
+        </div>
+        <nav aria-label="Trainer sidebar navigation" class="flex flex-col gap-1">
+          <a href="#today" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">today</span><span>Today</span></a>
+          <a href="#clients" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">groups</span><span>Clients</span></a>
+          <a href="#plans" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">assignment</span><span>Plans</span></a>
+          <a href="#templates" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">layers</span><span>Templates</span></a>
+          <a href="#recipes" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">menu_book</span><span>Recipes</span></a>
+          <a href="#messages" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center justify-between"><span class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">chat_bubble_outline</span><span>Messages</span></span><span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm tabular-nums">3</span></a>
+          <a href="#earnings" aria-current="page" class="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">payments</span><span>Earnings</span></a>
+          <a href="#settings" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]">settings</span><span>Settings</span></a>
+        </nav>
+      </div>
+      <div class="flex flex-col gap-2">
+        <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex items-center gap-3">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-9 h-9 rounded-full object-cover shrink-0">
+          <div class="min-w-0"><p class="font-headline text-label-md">Coach Ravi</p><p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">RAVI-FIT</p></div>
+        </div>
+        <button type="button" class="min-h-[36px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center justify-center gap-1.5"><span class="material-symbols-outlined text-[16px]">swap_horiz</span><span>Switch to user mode</span></button>
+      </div>
+    </aside>
+
+    <!-- Main Shell -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <header class="h-16 px-gutter-xl border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-lg shrink-0">
+        <div class="flex-1 max-w-xl flex items-center gap-2.5 px-3.5 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary">search</span>
+          <input type="search" placeholder="Search or press Ctrl K" aria-label="Search or press Ctrl K" class="flex-1 bg-transparent border-0 p-0 text-label-md focus:ring-0">
+          <kbd class="px-1.5 py-0.5 rounded bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Ctrl K</kbd>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <button type="button" class="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md inline-flex items-center gap-1.5"><span class="material-symbols-outlined text-[18px]">add</span><span>New</span></button>
+          <button type="button" aria-label="Notifications" class="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"><span class="material-symbols-outlined text-[20px]">notifications</span></button>
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-10 h-10 rounded-full object-cover border border-light-border dark:border-dark-border">
+        </div>
+      </header>
+
+      <main class="flex-1 p-gutter-xl flex flex-col gap-gutter-xl">
+        <div class="flex items-center justify-between">
+          <h1 class="font-display text-display-lg">Earnings</h1>
+          <button type="button" class="min-h-[40px] px-4 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium">Download statement</button>
+        </div>
+
+        <!-- 4 Stat Cards -->
+        <section class="grid grid-cols-4 gap-gutter-xl">
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg"><span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">This month</span><p class="font-display text-display-lg text-light-primary-text dark:text-dark-primary-text tabular-nums">Rs 3,450</p></div>
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg"><span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Active subscribers</span><p class="font-display text-display-lg tabular-nums">8</p></div>
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg"><span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Referred clients</span><p class="font-display text-display-lg tabular-nums">12</p></div>
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg"><span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Commission rate</span><p class="font-display text-display-lg tabular-nums">12%</p></div>
+        </section>
+
+        <!-- 6-Month Chart + Payout Card -->
+        <div class="grid grid-cols-12 gap-gutter-xl">
+          <section class="col-span-8 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-2">
+            <h2 class="font-headline text-title-md">6-month commission trend</h2>
+            <svg viewBox="0 0 400 80" class="w-full h-20" aria-label="6-month earnings chart">
+              <path d="M 10 62 C 80 54, 150 42, 220 38 C 290 34, 340 20, 390 14" fill="none" stroke-width="3" stroke-linecap="round" class="stroke-light-primary dark:stroke-dark-primary"></path>
+              <circle cx="390" cy="14" r="5" class="fill-light-primary dark:fill-dark-primary"></circle>
+            </svg>
+          </section>
+          <section class="col-span-4 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col justify-between">
+            <div><span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Next payout</span><p class="font-headline text-headline-lg tabular-nums">1 June · Rs 3,450</p></div>
+            <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">UPI: ravi.fit@okicici</p>
+          </section>
+        </div>
+
+        <!-- Referred Clients Table -->
+        <section class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border overflow-hidden">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                <th class="py-3 px-4 font-medium">Client</th>
+                <th class="py-3 px-4 font-medium">Joined</th>
+                <th class="py-3 px-4 font-medium">Plan</th>
+                <th class="py-3 px-4 font-medium">Amount</th>
+                <th class="py-3 px-4 font-medium">Commission</th>
+                <th class="py-3 px-4 font-medium text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-light-border dark:divide-dark-border text-label-md">
+              <tr><td class="py-3.5 px-4 font-semibold">Priya Sharma</td><td class="py-3.5 px-4">12 Mar</td><td class="py-3.5 px-4">Yearly Pro</td><td class="py-3.5 px-4 tabular-nums">Rs 3,499</td><td class="py-3.5 px-4 tabular-nums">Rs 420</td><td class="py-3.5 px-4 text-right font-medium"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-light-success dark:bg-dark-success" aria-hidden="true"></span>Paid</span></td></tr>
+              <tr><td class="py-3.5 px-4 font-semibold">Arjun Verma</td><td class="py-3.5 px-4">4 Apr</td><td class="py-3.5 px-4">Monthly Pro</td><td class="py-3.5 px-4 tabular-nums">Rs 499</td><td class="py-3.5 px-4 tabular-nums">Rs 60</td><td class="py-3.5 px-4 text-right font-medium"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-light-success dark:bg-dark-success" aria-hidden="true"></span>Active</span></td></tr>
+              <tr><td class="py-3.5 px-4 font-semibold">Meera Nair</td><td class="py-3.5 px-4">28 Apr</td><td class="py-3.5 px-4">Yearly Pro</td><td class="py-3.5 px-4 tabular-nums">Rs 3,499</td><td class="py-3.5 px-4 tabular-nums">Rs 420</td><td class="py-3.5 px-4 text-right font-medium"><span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-light-success dark:bg-dark-success" aria-hidden="true"></span>Active</span></td></tr>
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+
+  </div>
+
+
+</body></html>

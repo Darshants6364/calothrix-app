@@ -1,0 +1,216 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Trainer Clients (Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <header class="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <div>
+          <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Coach Ravi</span>
+          <h1 class="font-headline text-headline-lg text-light-text dark:text-dark-text">Clients</h1>
+        </div>
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-11 h-11 rounded-full object-cover border border-light-border dark:border-dark-border">
+      </div>
+
+      <!-- Search + Filter Chips -->
+      <div class="flex items-center gap-2 px-3.5 min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+        <span class="material-symbols-outlined text-[20px] text-light-text-secondary dark:text-dark-text-secondary">search</span>
+        <input type="search" placeholder="Search clients..." aria-label="Search clients" class="flex-1 bg-transparent border-0 p-0 text-body-md focus:ring-0">
+      </div>
+
+      <div class="flex gap-2">
+        <button type="button" class="px-3.5 py-1.5 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold">All (12)</button>
+        <button type="button" class="px-3.5 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Missed (2)</button>
+        <button type="button" class="px-3.5 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md">Due check-in (3)</button>
+      </div>
+    </header>
+
+    <main class="px-page-margin pb-32 flex-1 flex flex-col gap-gutter-md">
+      <!-- Needs Attention Today -->
+      <section class="flex flex-col gap-gutter-sm">
+        <h2 class="font-headline text-title-md text-light-text dark:text-dark-text">Who needs attention today</h2>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <article class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-error dark:border-dark-error p-3.5 flex flex-col gap-1.5">
+            <span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-text dark:text-dark-text font-semibold self-start inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-light-error dark:bg-dark-error" aria-hidden="true"></span>Missed 2 workouts</span>
+            <p class="font-headline text-title-md">Ananya S.</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Lose fat · 59.4 kg</p>
+          </article>
+          <article class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-warning dark:border-dark-warning p-3.5 flex flex-col gap-1.5">
+            <span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-text dark:text-dark-text font-semibold self-start inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" aria-hidden="true"></span>No food logged</span>
+            <p class="font-headline text-title-md">Rohan K.</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Build muscle · 74.2 kg</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Client List -->
+      <section class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-gutter-md divide-y divide-light-border dark:divide-dark-border">
+        <a href="#client-darshan" class="py-3.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrC6n6Dp03t6ZORiM4NEddZ6v120SvxQTlon9rG0NBSaMhSyywoZw5p2Ao51eGqLW0ynH1-Bk3dfZqS1qWwvbhiLzjXc3PYS78pUlGq3g9jEdeztV-fE9ah2gFCxDmth0CHFINJtX-BHKPaMXS26mF91eaQaUPuWoL-IQVfcMUR0e7yNWMXU0ZMHV3-O-2XIUxgidRlY87FOAGfkCbsowYjd1CpQf6g2lgLwoM6pWIBgFsHCX-WaS4LwuA" alt="Darshan" class="w-11 h-11 rounded-full object-cover shrink-0">
+            <div class="min-w-0">
+              <p class="font-headline text-title-md">Darshan</p>
+              <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Build muscle · Active 12m ago</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success" title="Workout done">fitness_center</span>
+            <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success" title="Food logged">restaurant</span>
+            <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success" title="Weight trending down">trending_down</span>
+          </div>
+        </a>
+        <a href="#client-ananya" class="py-3.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised flex items-center justify-center font-headline text-label-md shrink-0">AS</div>
+            <div class="min-w-0">
+              <p class="font-headline text-title-md">Ananya S.</p>
+              <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Lose fat · Active 2d ago</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="material-symbols-outlined text-[18px] text-light-error dark:text-dark-error">fitness_center</span>
+            <span class="material-symbols-outlined text-[18px] text-light-success dark:text-dark-success">restaurant</span>
+            <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary">trending_flat</span>
+          </div>
+        </a>
+      </section>
+    </main>
+
+    <!-- Floating + Invite Client Button -->
+    <div class="fixed bottom-24 left-1/2 -translate-x-1/2 w-full max-w-[390px] px-page-margin pointer-events-none flex justify-end z-30">
+      <button type="button" class="pointer-events-auto min-h-[48px] px-4 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md shadow-lg inline-flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[20px]">person_add</span>
+        <span>Invite client</span>
+      </button>
+    </div>
+
+    <!-- Trainer Bottom Navigation Bar -->
+    <nav aria-label="Trainer navigation" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[390px] z-30 bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border px-2 pt-2 pb-4">
+      <div class="grid grid-cols-4 items-center">
+        <a href="#clients" aria-current="page" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-primary-text dark:text-dark-primary-text">
+          <span class="material-symbols-outlined text-[24px]" style="font-variation-settings: &#39;FILL&#39; 1;">groups</span>
+          <span class="text-label-sm">Clients</span>
+        </a>
+        <a href="#plans" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-text-secondary dark:text-dark-text-secondary">
+          <span class="material-symbols-outlined text-[24px]">assignment</span>
+          <span class="text-label-sm">Plans</span>
+        </a>
+        <a href="#messages" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-text-secondary dark:text-dark-text-secondary">
+          <span class="material-symbols-outlined text-[24px]">chat_bubble_outline</span>
+          <span class="text-label-sm">Messages</span>
+        </a>
+        <a href="#earnings" class="flex flex-col items-center justify-center gap-1 min-h-[48px] text-light-text-secondary dark:text-dark-text-secondary">
+          <span class="material-symbols-outlined text-[24px]">payments</span>
+          <span class="text-label-sm">Earnings</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+
+</body></html>

@@ -1,0 +1,208 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — What Is Your Main Goal? (Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin pt-gutter-lg pb-gutter-xl" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Header -->
+    <header class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <button type="button" aria-label="Go back" class="w-12 h-12 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums" data-design-text-token="label-md">Step 2 of 7</span>
+      </div>
+      <div class="h-1.5 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+        <div class="h-full rounded-full bg-light-primary dark:bg-dark-primary" style="width: 28%;"></div>
+      </div>
+    </header>
+
+    <!-- Goal Cards -->
+    <main class="flex-1 flex flex-col gap-gutter-lg py-gutter-lg">
+      <div class="flex flex-col gap-gutter-xs">
+        <h1 class="font-headline text-headline-lg text-light-text dark:text-dark-text" data-design-text-token="headline-lg">What is your main goal?</h1>
+        <p class="text-body-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="body-md">We&#39;ll tune your daily calories and macros around this.</p>
+      </div>
+
+      <div class="grid grid-cols-1 gap-gutter-sm" id="goal-list">
+        <button type="button" onclick="selectGoal(this)" aria-pressed="false" class="goal-card w-full text-left rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-gutter-md transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCOJFkwnyBrKKQFYLqjsW_OkOLNw9xLEuSBXoBw8eGxhVu4Jin2rvrBtQ4Kmbf1_p-7Q6Zw8A5numPISRA3Kc-a8_92Dts07yKZMHMqPWnpLpITsbx7o2RiDHTaT2PsHWQl46rLgFjmVJwFJa0jhicWmKKJETd_aePaWllj08rn9p-bT_FJor_7uRhevgm18WomBo6-zeo3q0Sw8llfrnW0FC7LHGMmulcnbZsqr-_5y3r8vC_0-09v" alt="Runner on track" class="w-16 h-14 rounded-md object-cover shrink-0 border border-light-border dark:border-dark-border">
+            <div>
+              <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Lose fat</h2>
+              <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Steady deficit, keep muscle</p>
+            </div>
+          </div>
+          <span class="goal-check material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">radio_button_unchecked</span>
+        </button>
+
+        <button type="button" onclick="selectGoal(this)" aria-pressed="false" class="goal-card w-full text-left rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-gutter-md transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBLmd9eOfhSV8yljw3UQ0dlnnTbdDUcUpQRxGg--PKx7UYUnTd3-pqIyI3UpEprX4WGwGtVw58robr7uu_NLeu-eAU8l5vLrcjbPy7pQeAjEYA6EEGicUYkmZ_70RI5u5l6xCQQnhUL66NFwbg255arnrvkmveEAerRk5e0LmCMuA_ZUTNNRxMbTcGt0ATx1CyKkjTCSE-eY6-z4QP3BYeXkUYQq0wSjunwBHCZOQKazEwY5SHnH79kotpg" alt="Dumbbells in gym" class="w-16 h-14 rounded-md object-cover shrink-0 border border-light-border dark:border-dark-border">
+            <div>
+              <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Build muscle</h2>
+              <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">High protein, progressive overload</p>
+            </div>
+          </div>
+          <span class="goal-check material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">radio_button_unchecked</span>
+        </button>
+
+        <button type="button" onclick="selectGoal(this)" aria-pressed="false" class="goal-card w-full text-left rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-gutter-md transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrChTOxzLmGhvubCtAtNfg2i7Q5Vm5tFojWFdpCQFXLv23IHYXnb4BbnfF4KYAbo8e1Uozb_onyJFw8rMKLI6oVBPU30D8L6iZXqPtobQTOuVaukzO8KH8BAiKlltp4xEAkakmZqvPNhXvskMzRVmoWye7VZtNQFppqCbNOce-32x6pL4fqiGzWCvIJEfiVSvjdu55acuQ7erZ1jK-oGHKL4OjMRf6EbEQ8M-wBygJGoF9OZGb8ouMGv6Jw" alt="Athletic training figure" class="w-16 h-14 rounded-md object-cover shrink-0 border border-light-border dark:border-dark-border">
+            <div>
+              <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Stay fit</h2>
+              <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Consistent energy and strength</p>
+            </div>
+          </div>
+          <span class="goal-check material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">radio_button_unchecked</span>
+        </button>
+
+        <button type="button" onclick="selectGoal(this)" aria-pressed="false" class="goal-card w-full text-left rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-gutter-md transition-colors duration-state-change">
+          <div class="flex items-center gap-gutter-md">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCsCr-gZw3IUo7jHrRSepvRF6zfcMVevU-Wt6fDGWNHcZojNy7e_sQizwcSqQ-4jA6P-LhN_LwhPrErLIjdeDt6d9om37THC03ZfuMbkYQLKYQfcOC_YsKQQSZNkLzulqfFBM4APKcKMqUhKnYRYYePK6CTtsSlhdCV8SPx_FNylhFxesntlc30jXpM5UFU7F5Mg7hzL1HMZQyCshBuTFG7ijYdSWM4lsiL6pnVLgFz58A16_ZiwuIsnQts" alt="Balanced Indian meal" class="w-16 h-14 rounded-md object-cover shrink-0 border border-light-border dark:border-dark-border">
+            <div>
+              <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">Eat better</h2>
+              <p class="text-label-md text-light-text-secondary dark:text-dark-text-secondary" data-design-text-token="label-md">Balanced macros with home food</p>
+            </div>
+          </div>
+          <span class="goal-check material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">radio_button_unchecked</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- Bottom CTA (disabled until a card is chosen) -->
+    <footer>
+      <button id="goal-continue-btn" type="button" disabled class="w-full min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised text-light-text-secondary dark:text-dark-text-secondary border border-light-border dark:border-dark-border font-body font-semibold text-body-md inline-flex items-center justify-center cursor-not-allowed transition-all duration-state-change">
+        <span data-design-text-token="body-md">Continue</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <script>
+    function selectGoal(selected) {
+      document.querySelectorAll('.goal-card').forEach(card => {
+        const isTarget = card === selected;
+        card.setAttribute('aria-pressed', String(isTarget));
+        card.className = isTarget
+          ? 'goal-card w-full text-left rounded-lg bg-light-surface dark:bg-dark-surface border-2 border-light-primary dark:border-dark-primary p-3 flex items-center justify-between gap-gutter-md transition-colors duration-state-change'
+          : 'goal-card w-full text-left rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-gutter-md transition-colors duration-state-change';
+        const icon = card.querySelector('.goal-check');
+        icon.textContent = isTarget ? 'check_circle' : 'radio_button_unchecked';
+        icon.style.fontVariationSettings = isTarget ? "'FILL' 1" : "'FILL' 0";
+        icon.className = isTarget
+          ? 'goal-check material-symbols-outlined text-[24px] text-light-primary-text dark:text-dark-primary-text'
+          : 'goal-check material-symbols-outlined text-[24px] text-light-text-secondary dark:text-dark-text-secondary';
+      });
+      const btn = document.getElementById('goal-continue-btn');
+      btn.disabled = false;
+      btn.className = 'w-full min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body font-semibold text-body-md inline-flex items-center justify-center transition-all duration-state-change active:scale-[0.98]';
+    }
+  </script>
+
+
+</body></html>

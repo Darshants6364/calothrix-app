@@ -1,0 +1,274 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Diet Plan Builder (Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[1024px] w-full max-w-[1440px] mx-auto bg-light-background dark:bg-dark-background flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Left Sidebar (240px) -->
+    <aside class="w-60 shrink-0 min-h-[1024px] bg-light-surface dark:bg-dark-surface border-r border-light-border dark:border-dark-border p-gutter-lg flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">bolt</span>
+          </div>
+          <div>
+            <p class="font-headline text-title-md">Calotrix</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Coach workspace</p>
+          </div>
+        </div>
+        <nav aria-label="Trainer sidebar navigation" class="flex flex-col gap-1">
+          <a href="#today" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">today</span><span>Today</span></a>
+          <a href="#clients" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">groups</span><span>Clients</span></a>
+          <a href="#plans" aria-current="page" class="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">assignment</span><span>Plans</span></a>
+          <a href="#templates" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">layers</span><span>Templates</span></a>
+          <a href="#recipes" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu_book</span><span>Recipes</span></a>
+          <a href="#messages" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center justify-between"><span class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">chat_bubble_outline</span><span>Messages</span></span><span class="px-2 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm tabular-nums">3</span></a>
+          <a href="#earnings" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">payments</span><span>Earnings</span></a>
+          <a href="#settings" class="min-h-[40px] px-3 rounded-md text-light-text-secondary dark:text-dark-text-secondary text-label-md flex items-center gap-3"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span><span>Settings</span></a>
+        </nav>
+      </div>
+      <div class="flex flex-col gap-2">
+        <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex items-center gap-3">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-9 h-9 rounded-full object-cover shrink-0">
+          <div class="min-w-0">
+            <p class="font-headline text-label-md">Coach Ravi</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">RAVI-FIT</p>
+          </div>
+        </div>
+        <button type="button" class="min-h-[36px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center justify-center gap-1.5">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">swap_horiz</span>
+          <span>Switch to user mode</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Shell -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <header class="h-16 px-gutter-xl border-b border-light-border dark:border-dark-border flex items-center justify-between gap-gutter-lg shrink-0">
+        <div class="flex-1 max-w-xl flex items-center gap-2.5 px-3.5 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+          <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary" aria-hidden="true">search</span>
+          <input type="search" placeholder="Search or press Ctrl K" aria-label="Search or press Ctrl K" class="flex-1 bg-transparent border-0 p-0 text-label-md focus:ring-0">
+          <kbd class="px-1.5 py-0.5 rounded bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Ctrl K</kbd>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <button type="button" class="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+            <span>New</span>
+          </button>
+          <button type="button" aria-label="Notifications" class="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span></button>
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-10 h-10 rounded-full object-cover border border-light-border dark:border-dark-border">
+        </div>
+      </header>
+
+      <!-- Diet Toolbar -->
+      <div class="px-gutter-xl py-3 border-b border-light-border dark:border-dark-border flex items-center justify-between bg-light-surface dark:bg-dark-surface">
+        <div class="flex items-center gap-3">
+          <h1 class="font-headline text-headline-lg">Lean Cut 1,800 kcal</h1>
+          <span class="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm">Priya Sharma</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" aria-label="Undo" class="w-9 h-9 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center"><span class="material-symbols-outlined text-[18px]">undo</span></button>
+          <button type="button" aria-label="Redo" class="w-9 h-9 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center"><span class="material-symbols-outlined text-[18px]">redo</span></button>
+          <button type="button" class="min-h-[36px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium">Copy day</button>
+          <button type="button" class="min-h-[36px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold">Send to client</button>
+        </div>
+      </div>
+
+      <!-- 3-Pane Diet Builder -->
+      <div class="flex-1 min-w-0 grid grid-cols-12">
+        <!-- Left Foods/Recipes Pane -->
+        <aside class="col-span-3 border-r border-light-border dark:border-dark-border p-gutter-md flex flex-col gap-3">
+          <div class="grid grid-cols-3 gap-1 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">
+            <button type="button" class="py-1 rounded bg-light-surface-raised dark:bg-dark-surface-raised font-semibold">Foods</button>
+            <button type="button" class="py-1 rounded text-light-text-secondary dark:text-dark-text-secondary">Recipes</button>
+            <button type="button" class="py-1 rounded text-light-text-secondary dark:text-dark-text-secondary">Saved</button>
+          </div>
+          <div class="flex flex-col gap-2">
+            <div draggable="true" class="p-2.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex justify-between items-center cursor-grab">
+              <div><p class="text-label-md font-medium">Kanda poha (150 g)</p><p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">280 kcal · 1.5 katori</p></div>
+              <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary">drag_indicator</span>
+            </div>
+            <div draggable="true" class="p-2.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex justify-between items-center cursor-grab">
+              <div><p class="text-label-md font-medium">Dal tadka (1 katori)</p><p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">190 kcal · 200 g</p></div>
+              <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary">drag_indicator</span>
+            </div>
+            <div draggable="true" class="p-2.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex justify-between items-center cursor-grab">
+              <div><p class="text-label-md font-medium">Paneer bhurji (150 g)</p><p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">310 kcal · P 22 g</p></div>
+              <span class="material-symbols-outlined text-[18px] text-light-text-secondary dark:text-dark-text-secondary">drag_indicator</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Day Tabs + Meal Slots -->
+        <main class="col-span-6 p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex gap-1.5">
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold">Mon</button>
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Tue</button>
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Wed</button>
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Thu</button>
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Fri</button>
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Sat</button>
+            <button type="button" class="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm">Sun</button>
+          </div>
+
+          <!-- Breakfast -->
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-headline text-title-md">Breakfast · 8:00 am</span>
+              <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">420 kcal · P 22 g</span>
+            </div>
+            <p class="text-body-md">Poha 150 g (1.5 katori) + 2 boiled eggs</p>
+            <div class="flex items-center gap-2 pt-1">
+              <span class="px-2.5 py-0.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm">Alternatives</span>
+              <button type="button" class="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold">+ Add recipe</button>
+            </div>
+          </div>
+
+          <!-- Lunch -->
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-headline text-title-md">Lunch · 1:00 pm</span>
+              <span class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">560 kcal · P 26 g</span>
+            </div>
+            <p class="text-body-md">Dal tadka 200 g (1 katori) + 2 rotis (80 g) + curd (100 g)</p>
+            <input type="text" value="Use 1 tsp ghee on rotis" aria-label="Lunch note" class="rounded bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1 text-label-sm focus:ring-0">
+          </div>
+
+          <!-- Dinner -->
+          <div class="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="font-headline text-title-md">Dinner · 8:00 pm</span>
+              <span class="text-label-sm font-medium tabular-nums inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning" aria-hidden="true"></span>640 kcal · P 34 g</span>
+            </div>
+            <p class="text-body-md">Paneer bhurji 150 g (1 katori) + 2 rotis</p>
+          </div>
+        </main>
+
+        <!-- Right Calorie Ring & Warning Pane -->
+        <aside class="col-span-3 border-l border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface p-gutter-md flex flex-col gap-gutter-md">
+          <div class="text-center p-4 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised">
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Daily target</p>
+            <p class="font-display text-display-lg tabular-nums">1,860 / 1,800</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">kcal planned</p>
+          </div>
+          <div class="flex flex-col gap-2 text-label-sm">
+            <div><div class="flex justify-between mb-1"><span>Protein</span><span class="tabular-nums">118 / 120 g</span></div><div class="h-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised"><div class="h-full rounded-full bg-light-protein dark:bg-dark-protein" style="width: 96%;"></div></div></div>
+            <div><div class="flex justify-between mb-1"><span>Carbs</span><span class="tabular-nums">195 / 190 g</span></div><div class="h-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised"><div class="h-full rounded-full bg-light-carbs dark:bg-dark-carbs" style="width: 100%;"></div></div></div>
+            <div><div class="flex justify-between mb-1"><span>Fat</span><span class="tabular-nums">58 / 55 g</span></div><div class="h-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised"><div class="h-full rounded-full bg-light-fat dark:bg-dark-fat" style="width: 100%;"></div></div></div>
+          </div>
+          <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-warning dark:border-dark-warning p-3 text-label-sm font-medium inline-flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning shrink-0" aria-hidden="true"></span>
+            <span>Dinner is 12 percent over target.</span>
+          </div>
+          <button type="button" class="mt-auto min-h-[40px] w-full rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold">Make it vegetarian</button>
+        </aside>
+      </div>
+    </div>
+
+  </div>
+
+
+</body></html>

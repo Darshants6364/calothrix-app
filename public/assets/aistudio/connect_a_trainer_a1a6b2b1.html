@@ -1,0 +1,169 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calotrix — Connect a Trainer</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-background': '#F6F7F9',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#11151B',
+        'light-surface-raised': '#EEF1F5',
+        'light-on-surface-raised': '#11151B',
+        'light-border': '#E3E7ED',
+        'light-text': '#11151B',
+        'light-text-secondary': '#5B6573',
+        'light-primary': '#B7E33A',
+        'light-on-primary': '#0E1116',
+        'light-primary-text': '#3F6B00',
+        'light-protein': '#E8573F',
+        'light-carbs': '#D99200',
+        'light-fat': '#1E8FD6',
+        'light-success': '#12A66A',
+        'light-warning': '#C77F00',
+        'light-error': '#D93548',
+        'dark-background': '#0E1116',
+        'dark-surface': '#171B22',
+        'dark-on-surface': '#F3F5F7',
+        'dark-surface-raised': '#1F252E',
+        'dark-on-surface-raised': '#F3F5F7',
+        'dark-border': '#2A313C',
+        'dark-text': '#F3F5F7',
+        'dark-text-secondary': '#9AA4B2',
+        'dark-primary': '#C6F24E',
+        'dark-on-primary': '#0E1116',
+        'dark-primary-text': '#C6F24E',
+        'dark-protein': '#FF7A66',
+        'dark-carbs': '#FFC24B',
+        'dark-fat': '#5BC0FF',
+        'dark-success': '#3DDC97',
+        'dark-warning': '#FFB020',
+        'dark-error': '#FF5C6C',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '14px',
+        'md': '14px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '20px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+        'surface-exit': '180ms',
+        'ring-fill': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'ring-fill': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        'ring-fill': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin pt-gutter-lg pb-gutter-xl gap-gutter-lg" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Header -->
+    <header class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between">
+        <button type="button" aria-label="Go back" class="w-12 h-12 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">arrow_back</span>
+        </button>
+        <span class="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums" data-design-text-token="label-md">Step 7 of 7</span>
+      </div>
+      <div class="h-1.5 w-full rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+        <div class="h-full rounded-full bg-light-primary dark:bg-dark-primary" style="width: 100%;"></div>
+      </div>
+    </header>
+
+    <main class="flex-1 flex flex-col gap-gutter-lg">
+      <div class="flex flex-col gap-1">
+        <h1 class="font-headline text-headline-lg text-light-text dark:text-dark-text" data-design-text-token="headline-lg">Connect a trainer</h1>
+        <p class="text-body-md text-light-text-secondary dark:text-dark-text-secondary text-pretty" data-design-text-token="body-md">Optional. Enter your coach&#39;s invite code to receive custom diet and workout plans.</p>
+      </div>
+
+      <!-- Code Entry Card -->
+      <section class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md">
+        <label for="trainer-code" class="text-label-md text-light-text-secondary dark:text-dark-text-secondary">Trainer code</label>
+        <div class="flex items-center gap-2">
+          <input id="trainer-code" type="text" value="RAVI-FIT" placeholder="e.g. RAVI-FIT" class="flex-1 min-h-[48px] px-4 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-headline text-title-md tracking-wider uppercase text-light-text dark:text-dark-text focus:ring-0 focus:border-light-primary dark:focus:border-dark-primary">
+          <button type="button" aria-label="Scan trainer QR code" class="w-12 h-12 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">qr_code_scanner</span>
+          </button>
+        </div>
+
+        <!-- Matched Trainer Preview -->
+        <div class="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex items-center gap-3">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDFKcJzJFDaA0aUvcR4-43q0anNEe0OAq9EyFuvHFbroB-U9ZIz3YdgNquXNcolFiU_TGgS3B5b6G1Y39ff4t4fERa1iHzM2Vs68ftgK6qE8N93Wjs416VRVcWW10hVMF_VMEhah17oHMd9RN66jfbstGdE55hm7PgkmFZ9rx57L_PUpJEVEehng93VJQxTlrVyNZfiWeTBs4mzxBTAIjF6oxsL076vmfhVOwo5lUOzv7IKo_AFNiy9-jMgVA" alt="Coach Ravi" class="w-11 h-11 rounded-full object-cover shrink-0">
+          <div class="min-w-0 flex-1">
+            <p class="font-headline text-title-md text-light-text dark:text-dark-text">Coach Ravi</p>
+            <p class="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Strength &amp; Indian Nutrition · 12 clients</p>
+          </div>
+          <span class="material-symbols-outlined text-[20px] text-light-success dark:text-dark-success" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">verified</span>
+        </div>
+      </section>
+
+      <!-- What linking shares -->
+      <section class="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-2">
+        <h2 class="font-headline text-title-md text-light-text dark:text-dark-text" data-design-text-token="title-md">You stay in control</h2>
+        <p class="text-body-md text-light-text-secondary dark:text-dark-text-secondary text-pretty" data-design-text-token="body-md">Choose whether to share food logs, workouts, weight, and progress photos in Settings anytime.</p>
+      </section>
+    </main>
+
+    <footer class="flex flex-col gap-gutter-sm">
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-body font-semibold text-body-md inline-flex items-center justify-center transition-transform duration-state-change ease-state-change active:scale-[0.98]">
+        <span data-design-text-token="body-md">Connect Coach Ravi</span>
+      </button>
+      <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="w-full min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised text-light-text dark:text-dark-text border border-light-border dark:border-dark-border font-body font-medium text-body-md inline-flex items-center justify-center">
+        <span data-design-text-token="body-md">Skip for now</span>
+      </button>
+    </footer>
+
+  </div>
+
+
+</body></html>
