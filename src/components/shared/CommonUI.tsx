@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import { VERIFIED_INDIAN_FOODS } from '../../data/catalog.ts';
+import { auth } from '../../lib/firebase.ts';
 import {
+  createCustomFood,
   createMealLog,
   createProgressLog,
+  markAllNotificationsRead,
+  markNotificationRead,
   setWaterLog,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
 import { resolveMediaSrc } from '../../services/storageService.ts';
-import { AppView, MealSlot } from '../../types/calotrix.ts';
+import { AppView, FoodItem, MealSlot } from '../../types/calotrix.ts';
 import { todayDateIso } from '../../utils/image.ts';
 
 export const CALOTRIX_ICON_SRC = '/assets/aistudio/calotrix-macro-c-app-icon_1x_1e4fec73.png';
@@ -197,7 +201,7 @@ export const ClientBottomNav: React.FC<{ active: AppView }> = ({ active }) => {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] md:max-w-[540px] z-30 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-t border-light-border dark:border-dark-border px-2 pt-2 pb-4 rounded-t-lg md:rounded-t-xl"
+      className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] md:max-w-[540px] z-30 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-t border-light-border dark:border-dark-border px-2 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] rounded-t-lg md:rounded-t-xl"
     >
       <div className="grid grid-cols-5 items-end">
         {items.slice(0, 2).map((it) => {
@@ -527,98 +531,384 @@ export const LogWeightModal: React.FC<{ open: boolean; onClose: () => void }> = 
   );
 };
 
+interface OffBarcodeProduct {
+  barcode: string;
+  name: string;
+  brand: string;
+  servingLabel: string;
+  servingGrams: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  per100g?: { calories: number; protein: number; carbs: number; fat: number };
+  householdMeasures?: Array<{ label: string; grams: number }>;
+}
+
 export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
-  const { allFoods, firebaseUser, selectedDate, clientLinks, showToast } = useApp();
+  const { allFoods, mealSlotConfigs, firebaseUser, selectedDate, clientLinks, showToast } = useApp();
   const [code, setCode] = useState('');
-  const [slot, setSlot] = useState<MealSlot>('snack');
+  const [slot, setSlot] = useState<MealSlot>(mealSlotConfigs[0]?.id || 'snack');
+  const [searching, setSearching] = useState(false);
+  const [offProduct, setOffProduct] = useState<OffBarcodeProduct | null>(null);
+  const [lookupAttempted, setLookupAttempted] = useState(false);
+  const [showManual, setShowManual] = useState(false);
+  const [saveToMyFoods, setSaveToMyFoods] = useState(true);
+
+  const [mName, setMName] = useState('');
+  const [mServing, setMServing] = useState('1 pack (50 g)');
+  const [mGrams, setMGrams] = useState('50');
+  const [mCal, setMCal] = useState('');
+  const [mPro, setMPro] = useState('');
+  const [mCarbs, setMCarbs] = useState('');
+  const [mFat, setMFat] = useState('');
+  const [saving, setSaving] = useState(false);
 
   if (!open) return null;
 
-  const matched = code.trim()
-    ? allFoods.find((f) => f.barcode && f.barcode.includes(code.trim()))
+  const cleanCode = code.trim().replace(/[^0-9]/g, '');
+  const localMatched = cleanCode
+    ? allFoods.find((f) => f.barcode && f.barcode.includes(cleanCode))
     : null;
 
   const packagedSamples = VERIFIED_INDIAN_FOODS.filter((f) => f.barcode).slice(0, 4);
   const activeLink = clientLinks.find((l) => l.status === 'active');
+  const activeSlotMeta = mealSlotConfigs.find((s) => s.id === slot);
 
-  const handleLog = async (food: typeof VERIFIED_INDIAN_FOODS[number]) => {
+  const handleLookup = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setOffProduct(null);
+    setShowManual(false);
+    if (!cleanCode) return;
+    if (localMatched) {
+      setLookupAttempted(true);
+      return;
+    }
+    if (cleanCode.length < 6) {
+      showToast('Enter at least 6 barcode digits to look up online.', 'info');
+      setShowManual(true);
+      return;
+    }
+    setSearching(true);
+    setLookupAttempted(true);
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => '');
+      const res = await fetch(`/api/barcode/${encodeURIComponent(cleanCode)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.status === 429) {
+        showToast('Barcode lookup rate limit reached. Try again in a minute.', 'error');
+        setShowManual(true);
+        return;
+      }
+      if (res.status === 401) {
+        showToast('Sign in required for online barcode lookup.', 'error');
+        setShowManual(true);
+        return;
+      }
+      const data = (await res.json()) as { found?: boolean; product?: OffBarcodeProduct & { verified?: boolean } };
+      if (res.ok && data.found && data.product) {
+        setOffProduct(data.product);
+      } else {
+        setShowManual(true);
+      }
+    } catch {
+      setShowManual(true);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleLogFood = async (
+    food: Pick<
+      FoodItem,
+      'name' | 'brand' | 'servingLabel' | 'servingGrams' | 'calories' | 'protein' | 'carbs' | 'fat' | 'per100g' | 'householdMeasures' | 'barcode' | 'verified'
+    > & { id?: string; isEstimate?: boolean },
+    shouldSaveCustom = false
+  ) => {
     if (!firebaseUser) return;
-    await createMealLog({
-      userId: firebaseUser.uid,
-      trainerId: activeLink?.trainerId || '',
-      sharedWithTrainer: Boolean(activeLink?.shareFood),
-      logDate: selectedDate,
-      mealSlot: slot,
-      foodName: food.name,
-      servingLabel: food.servingLabel,
-      quantity: 1,
-      calories: food.calories,
-      protein: food.protein,
-      carbs: food.carbs,
-      fat: food.fat,
-      source: 'manual',
-      status: 'logged',
-    });
-    showToast(`Logged ${food.name}`, 'success');
-    onClose();
+    setSaving(true);
+    try {
+      let matchedFoodId = food.id;
+      if (shouldSaveCustom && (!food.id || food.id.startsWith('off-'))) {
+        matchedFoodId = await createCustomFood({
+          ownerId: firebaseUser.uid,
+          name: food.name,
+          brand: food.brand || 'Packaged Food',
+          servingLabel: food.servingLabel,
+          servingGrams: food.servingGrams || 100,
+          calories: food.calories,
+          protein: food.protein,
+          carbs: food.carbs,
+          fat: food.fat,
+          per100g: food.per100g,
+          householdMeasures: food.householdMeasures,
+          category: 'Packaged',
+          barcode: food.barcode || cleanCode,
+          isFavorite: false,
+          verified: false,
+        });
+      }
+      const isEst = food.isEstimate !== undefined ? food.isEstimate : !food.verified;
+      await createMealLog({
+        userId: firebaseUser.uid,
+        trainerId: activeLink?.trainerId || '',
+        sharedWithTrainer: Boolean(activeLink?.shareFood),
+        logDate: selectedDate,
+        mealSlot: slot,
+        slotLabel: activeSlotMeta?.label,
+        mealTime: activeSlotMeta?.timeLabel,
+        foodName: food.name,
+        servingLabel: food.servingLabel,
+        quantity: 1,
+        calories: food.calories,
+        protein: food.protein,
+        carbs: food.carbs,
+        fat: food.fat,
+        source: 'barcode',
+        status: 'logged',
+        ...(matchedFoodId ? { matchedFoodId } : {}),
+        isEstimate: isEst,
+      });
+      showToast(`Logged ${food.name}`, 'success');
+      onClose();
+    } catch {
+      showToast('Could not log barcode item.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mName.trim()) return;
+    await handleLogFood(
+      {
+        name: mName.trim(),
+        brand: 'Packaged Food',
+        servingLabel: mServing.trim() || '1 serving',
+        servingGrams: Number(mGrams) || 100,
+        calories: Number(mCal) || 0,
+        protein: Number(mPro) || 0,
+        carbs: Number(mCarbs) || 0,
+        fat: Number(mFat) || 0,
+        barcode: cleanCode,
+      },
+      true
+    );
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-      <div className="w-full max-w-sm rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-4">
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="w-full max-w-sm rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-4 my-auto">
         <div className="flex items-center justify-between">
           <h2 className="font-headline text-headline-lg">Barcode lookup</h2>
           <button type="button" onClick={onClose} aria-label="Close">
             <Icon name="close" />
           </button>
         </div>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="Enter barcode (e.g. 890126201001)"
-            className="flex-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
-          />
+
+        <form onSubmit={handleLookup} className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value);
+                setOffProduct(null);
+                setLookupAttempted(false);
+              }}
+              placeholder="Enter barcode (e.g. 8901491101841)"
+              className="flex-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md tabular-nums"
+            />
+            <button
+              type="submit"
+              disabled={searching || !cleanCode}
+              className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50"
+            >
+              {searching ? '...' : 'Lookup'}
+            </button>
+          </div>
           <select
             value={slot}
             onChange={(e) => setSlot(e.target.value as MealSlot)}
             aria-label="Meal slot"
             className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
           >
-            <option value="breakfast">Breakfast</option>
-            <option value="lunch">Lunch</option>
-            <option value="snack">Snack</option>
-            <option value="dinner">Dinner</option>
+            {mealSlotConfigs.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label} ({s.timeLabel})
+              </option>
+            ))}
           </select>
-        </div>
+        </form>
 
-        {matched ? (
+        {localMatched ? (
           <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex items-center justify-between gap-2">
             <div>
-              <p className="font-semibold text-body-md">{matched.name}</p>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <p className="font-semibold text-body-md">{localMatched.name}</p>
+                <span
+                  className={`px-1.5 py-0.5 rounded-sm text-label-sm font-semibold ${
+                    localMatched.verified
+                      ? 'bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success'
+                      : 'bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning'
+                  }`}
+                >
+                  {localMatched.verified ? 'Verified' : 'Estimate-quality'}
+                </span>
+              </div>
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {matched.servingLabel} · {matched.calories} kcal
+                {localMatched.servingLabel} · {localMatched.calories} kcal · P {localMatched.protein}g
               </p>
             </div>
             <button
               type="button"
-              onClick={() => handleLog(matched)}
+              disabled={saving}
+              onClick={() => handleLogFood(localMatched, false)}
               className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
             >
               Log
             </button>
           </div>
+        ) : offProduct ? (
+          <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex flex-col gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                    Open Food Facts · {offProduct.brand}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
+                    Estimate-quality
+                  </span>
+                </div>
+                <p className="font-semibold text-body-md">{offProduct.name}</p>
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                  {offProduct.servingLabel} · {offProduct.calories} kcal · P {offProduct.protein}g · C {offProduct.carbs}g · F {offProduct.fat}g
+                </p>
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              <input
+                type="checkbox"
+                checked={saveToMyFoods}
+                onChange={(e) => setSaveToMyFoods(e.target.checked)}
+                className="accent-light-primary dark:accent-dark-primary"
+              />
+              <span>Save product to My Foods</span>
+            </label>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleLogFood({ ...offProduct, id: `off-${offProduct.barcode}`, verified: false, isEstimate: true }, saveToMyFoods)}
+              className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+            >
+              {saving ? 'Logging...' : 'Log product'}
+            </button>
+          </div>
+        ) : showManual ? (
+          <form onSubmit={handleManualSubmit} className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <p className="text-label-md font-semibold">
+                {lookupAttempted ? 'Not found in Open Food Facts — manual entry' : 'Manual barcode entry'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowManual(false)}
+                className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary"
+              >
+                Samples
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              value={mName}
+              onChange={(e) => setMName(e.target.value)}
+              placeholder="Product name"
+              className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={mServing}
+                onChange={(e) => setMServing(e.target.value)}
+                placeholder="Serving (e.g. 50 g)"
+                className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
+              />
+              <input
+                type="number"
+                min={1}
+                value={mGrams}
+                onChange={(e) => setMGrams(e.target.value)}
+                placeholder="Grams"
+                className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md tabular-nums"
+              />
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              <input
+                type="number"
+                required
+                min={0}
+                value={mCal}
+                onChange={(e) => setMCal(e.target.value)}
+                placeholder="kcal"
+                className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+              />
+              <input
+                type="number"
+                min={0}
+                value={mPro}
+                onChange={(e) => setMPro(e.target.value)}
+                placeholder="P (g)"
+                className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+              />
+              <input
+                type="number"
+                min={0}
+                value={mCarbs}
+                onChange={(e) => setMCarbs(e.target.value)}
+                placeholder="C (g)"
+                className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+              />
+              <input
+                type="number"
+                min={0}
+                value={mFat}
+                onChange={(e) => setMFat(e.target.value)}
+                placeholder="F (g)"
+                className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+            >
+              {saving ? 'Saving...' : 'Save food & Log'}
+            </button>
+          </form>
         ) : (
           <div className="flex flex-col gap-2">
-            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-              Quick scan verified Indian packaged foods:
-            </p>
+            <div className="flex items-center justify-between">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Quick scan verified Indian packaged foods:
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowManual(true)}
+                className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+              >
+                Enter manually
+              </button>
+            </div>
             {packagedSamples.map((food) => (
               <button
                 key={food.id}
                 type="button"
-                onClick={() => handleLog(food)}
+                onClick={() => handleLogFood(food, false)}
                 className="p-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-between text-left"
               >
                 <div>
@@ -636,3 +926,113 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
     </div>
   );
 };
+
+export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ settingsView }) => {
+  const {
+    firebaseUser,
+    notifications,
+    unreadNotificationCount,
+    profile,
+    setCurrentView,
+  } = useApp();
+  const [open, setOpen] = useState(false);
+
+  const handleMarkAll = async () => {
+    if (!firebaseUser) return;
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+    if (unreadIds.length > 0) {
+      await markAllNotificationsRead(firebaseUser.uid, unreadIds);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label={`Notifications (${unreadNotificationCount} unread)`}
+        className="relative w-10 h-10 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+      >
+        <Icon name="notifications" className="text-[20px]" />
+        {unreadNotificationCount > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
+            {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border shadow-xl z-50 flex flex-col overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-light-border dark:border-dark-border flex items-center justify-between gap-2">
+              <span className="font-headline text-title-md">Notifications</span>
+              {unreadNotificationCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAll}
+                  className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+                >
+                  Mark all read
+                </button>
+              )}
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-light-border dark:divide-dark-border">
+              {notifications.length === 0 ? (
+                <p className="p-4 text-center text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                  No in-app notifications yet.
+                </p>
+              ) : (
+                notifications.slice(0, 20).map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={async () => {
+                      if (!n.read) {
+                        await markNotificationRead(n.id).catch(() => {});
+                      }
+                      setOpen(false);
+                      if (n.targetView) {
+                        setCurrentView(n.targetView as AppView);
+                      }
+                    }}
+                    className={`w-full text-left px-3.5 py-2.5 flex flex-col gap-0.5 hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised ${
+                      n.read ? 'opacity-70' : 'bg-light-primary/5 dark:bg-dark-primary/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text font-semibold">
+                        {n.category}
+                      </span>
+                      {!n.read && (
+                        <span className="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-label-md font-semibold">{n.title}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary line-clamp-2">
+                      {n.body}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setCurrentView(
+                  settingsView ||
+                    (profile?.activeMode === 'trainer' ? 'trainer_settings' : 'client_settings')
+                );
+              }}
+              className="px-3.5 py-2 border-t border-light-border dark:border-dark-border bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-text-secondary dark:text-dark-text-secondary text-center hover:text-light-text dark:hover:text-dark-text"
+            >
+              In-app notifications · Manage categories in Settings
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+

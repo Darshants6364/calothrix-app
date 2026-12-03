@@ -18,6 +18,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
@@ -531,4 +532,948 @@ describe.skipIf(!HAS_EMULATOR)('Calotrix Firestore Security Rules (Dirty Dozen +
     await assertFails(getDoc(doc(trainer.firestore(), 'mealLogs/meal_shared')));
     await assertFails(getDoc(doc(trainer.firestore(), 'weeklyCheckIns/ci_shared')));
   });
+
+  // --- Phase 2 Additions ---
+
+  it('21. Enforces owner-only CRUD & bounds on savedMeals', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    const u2 = testEnv.authenticatedContext('user_2', { email_verified: true });
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'savedMeals/sm_1'), {
+        userId: 'user_1',
+        name: 'Post-workout Whey & Banana',
+        defaultSlot: 'post_workout',
+        items: [
+          {
+            foodId: 'sys-whey',
+            foodName: 'Whey Protein Isolate',
+            servingLabel: '1 scoop (30 g)',
+            quantity: 1,
+            calories: 120,
+            protein: 25,
+            carbs: 2,
+            fat: 1,
+          },
+        ],
+        totalCalories: 120,
+        totalProtein: 25,
+        totalCarbs: 2,
+        totalFat: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Cross-user read denied
+    await assertFails(getDoc(doc(u2.firestore(), 'savedMeals/sm_1')));
+
+    // Owner update succeeds
+    await assertSucceeds(
+      updateDoc(doc(u1.firestore(), 'savedMeals/sm_1'), {
+        name: 'Post-workout Shake',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Shadow field or empty items denied
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'savedMeals/sm_bad'), {
+        userId: 'user_1',
+        name: 'Empty',
+        defaultSlot: 'breakfast',
+        items: [],
+        totalCalories: 0,
+        totalProtein: 0,
+        totalCarbs: 0,
+        totalFat: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(deleteDoc(doc(u1.firestore(), 'savedMeals/sm_1')));
+  });
+
+  it('22. Supports extra meal slots, mealTime, isEstimate, and barcode/saved_meal sources on mealLogs', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'mealLogs/log_extra_1'), {
+        userId: 'user_1',
+        logDate: '2026-12-02',
+        mealSlot: 'pre_workout',
+        slotLabel: 'Pre-Workout',
+        mealTime: '5:30 pm',
+        foodName: 'Banana + Peanut Butter',
+        servingLabel: '1 serving',
+        quantity: 1,
+        calories: 200,
+        protein: 6,
+        carbs: 30,
+        fat: 8,
+        source: 'saved_meal',
+        status: 'logged',
+        isEstimate: true,
+        matchedFoodId: 'sys-banana',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Invalid mealSlot format (spaces/uppercase) must fail
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'mealLogs/log_bad_slot'), {
+        userId: 'user_1',
+        logDate: '2026-12-02',
+        mealSlot: 'Pre Workout!',
+        foodName: 'Apple',
+        calories: 80,
+        protein: 0,
+        carbs: 21,
+        fat: 0,
+        source: 'manual',
+        status: 'logged',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('23. Allows per100g & householdMeasures on owner foods, and read-only access to system foods', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'foods/sys_poha'), {
+        ownerId: 'system',
+        name: 'Kanda Poha',
+        servingLabel: '1 bowl (150 g)',
+        servingGrams: 150,
+        calories: 250,
+        protein: 6,
+        carbs: 44,
+        fat: 6,
+        per100g: { calories: 167, protein: 4, carbs: 29.3, fat: 4 },
+        householdMeasures: [{ label: '1 bowl (150 g)', grams: 150 }],
+        createdAt: Timestamp.now(),
+      });
+    });
+
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    await assertSucceeds(getDoc(doc(u1.firestore(), 'foods/sys_poha')));
+    await assertFails(updateDoc(doc(u1.firestore(), 'foods/sys_poha'), { name: 'Hacked' }));
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'foods/custom_1'), {
+        ownerId: 'user_1',
+        name: 'Homemade Sattu Shake',
+        servingLabel: '1 glass (250 ml)',
+        servingGrams: 250,
+        calories: 140,
+        protein: 9,
+        carbs: 22,
+        fat: 2,
+        per100g: { calories: 56, protein: 3.6, carbs: 8.8, fat: 0.8 },
+        householdMeasures: [{ label: '1 glass (250 ml)', grams: 250 }],
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('24. Supports UserProfile mealSlots/restTimerMuted and calculated Recipes with ingredientItems', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'users/user_1'), {
+        uid: 'user_1',
+        displayName: 'Meera',
+        role: 'client',
+        activeMode: 'client',
+        mealSlots: [
+          { id: 'breakfast', label: 'Breakfast', timeLabel: '8:00 am' },
+          { id: 'pre_workout', label: 'Pre-Workout', timeLabel: '5:30 pm' },
+        ],
+        restTimerMuted: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'recipes/rec_calc_1'), {
+        ownerId: 'user_1',
+        title: 'Paneer Oats Bowl',
+        servings: 1,
+        mode: 'calculated',
+        calories: 390,
+        protein: 28,
+        carbs: 34,
+        fat: 14,
+        ingredients: ['100 g Low-Fat Paneer', '40 g Rolled Oats'],
+        ingredientItems: [
+          { foodId: 'in-food-123', name: 'Low-Fat Paneer', grams: 100, calories: 210, protein: 22, carbs: 4, fat: 12 },
+        ],
+        steps: ['Mix and cook for 5 minutes.'],
+        isPublic: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('25. Enforces read-only system exercises catalog and prevents client-forged verified foods', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'exercises/ex-bench-press'), {
+        ownerId: 'system',
+        name: 'Bench press (barbell)',
+        muscleGroup: 'Chest',
+        targetMuscles: ['Mid Chest', 'Triceps'],
+        difficulty: 'Intermediate',
+        equipment: 'Barbell & Flat Bench',
+      });
+    });
+
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    await assertSucceeds(getDoc(doc(u1.firestore(), 'exercises/ex-bench-press')));
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'exercises/ex_custom'), {
+        ownerId: 'system',
+        name: 'Fake Exercise',
+      })
+    );
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'foods/forged_verified'), {
+        ownerId: 'user_1',
+        verified: true,
+        name: 'Forged Verified Food',
+        servingLabel: '100 g',
+        calories: 100,
+        protein: 10,
+        carbs: 10,
+        fat: 2,
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('26. Enforces dailyAdherence deterministic key, client write, and shared trainer read', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: false,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    const stranger = testEnv.authenticatedContext('stranger_1', { email_verified: true });
+
+    // Valid client write matching `${userId}_${date}` succeeds
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'dailyAdherence/client_1_2026-12-02'), {
+        userId: 'client_1',
+        date: '2026-12-02',
+        workoutDone: true,
+        calorieHit: true,
+        proteinHit: true,
+        foodLogged: true,
+        caloriesConsumed: 2100,
+        proteinConsumed: 145,
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        lastActive: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Wrong key format denied
+    await assertFails(
+      setDoc(doc(c1.firestore(), 'dailyAdherence/client_1_2026-12-03'), {
+        userId: 'client_1',
+        date: '2026-12-02',
+        workoutDone: true,
+        calorieHit: false,
+        proteinHit: false,
+        foodLogged: true,
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        lastActive: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Linked trainer reads shared adherence; stranger denied
+    await assertSucceeds(getDoc(doc(t1.firestore(), 'dailyAdherence/client_1_2026-12-02')));
+    await assertFails(getDoc(doc(stranger.firestore(), 'dailyAdherence/client_1_2026-12-02')));
+
+    // Unshared day cannot be read by trainer
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'dailyAdherence/client_1_2026-12-01'), {
+        userId: 'client_1',
+        date: '2026-12-01',
+        workoutDone: false,
+        calorieHit: false,
+        proteinHit: false,
+        foodLogged: true,
+        trainerId: 'trainer_1',
+        sharedWithTrainer: false,
+        lastActive: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(getDoc(doc(t1.firestore(), 'dailyAdherence/client_1_2026-12-01')));
+  });
+
+  it('27. Enforces notifications creation (linked users only) and recipient read-only toggle', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+    const stranger = testEnv.authenticatedContext('stranger_1', { email_verified: true });
+
+    const validBatch = writeBatch(t1.firestore());
+    validBatch.set(doc(t1.firestore(), 'notifications/notif_1'), {
+      userId: 'client_1',
+      senderId: 'trainer_1',
+      category: 'plans',
+      title: 'New workout plan assigned',
+      body: 'Upper/Lower Split starts tomorrow.',
+      read: false,
+      targetView: 'client_workout',
+      createdAt: serverTimestamp(),
+    });
+    validBatch.set(doc(t1.firestore(), 'notificationRateLimits/trainer_1'), {
+      senderId: 'trainer_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: serverTimestamp(),
+      count: 1,
+    });
+    await assertSucceeds(validBatch.commit());
+
+    // Stranger cannot create notification for client_1 even with rate-limit doc
+    const strangerBatch = writeBatch(stranger.firestore());
+    strangerBatch.set(doc(stranger.firestore(), 'notifications/notif_bad'), {
+      userId: 'client_1',
+      senderId: 'stranger_1',
+      category: 'alerts',
+      title: 'Spam',
+      body: 'Spam',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    strangerBatch.set(doc(stranger.firestore(), 'notificationRateLimits/stranger_1'), {
+      senderId: 'stranger_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: serverTimestamp(),
+      count: 1,
+    });
+    await assertFails(strangerBatch.commit());
+
+    // Client marks notification read, but cannot alter title
+    await assertSucceeds(updateDoc(doc(c1.firestore(), 'notifications/notif_1'), { read: true }));
+    await assertFails(
+      updateDoc(doc(c1.firestore(), 'notifications/notif_1'), { title: 'Tampered', read: true })
+    );
+  });
+
+  it('28. Allows active linked trainer to comment on shared mealLogs, workoutSessions, and check-ins', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'mealLogs/m_shared'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        logDate: '2026-12-02',
+        mealSlot: 'lunch',
+        foodName: 'Paneer Bhurji',
+        calories: 320,
+        protein: 22,
+        carbs: 8,
+        fat: 22,
+        source: 'manual',
+        status: 'logged',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'workoutSessions/ws_shared'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        title: 'Push Day',
+        sessionDate: '2026-12-02',
+        durationSec: 2400,
+        totalVolumeKg: 4200,
+        exercises: [{ name: 'Bench press', sets: [{ setNumber: 1, weightKg: 60, reps: 10, completed: true }] }],
+        createdAt: Timestamp.now(),
+      });
+    });
+
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    await assertSucceeds(
+      updateDoc(doc(t1.firestore(), 'mealLogs/m_shared'), {
+        trainerComment: 'Great protein choice!',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Trainer cannot mutate meal calories alongside comment
+    await assertFails(
+      updateDoc(doc(t1.firestore(), 'mealLogs/m_shared'), {
+        calories: 999,
+        trainerComment: 'Hacked',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      updateDoc(doc(t1.firestore(), 'workoutSessions/ws_shared'), {
+        trainerComment: 'Strong bench progression this week.',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+      })
+    );
+  });
+
+  it('29. Supports invite expiry, recipient acceptance, plan startDate, alert dismissals, and weekly_summary ai_scans', async () => {
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+
+    await assertSucceeds(
+      setDoc(doc(t1.firestore(), 'pendingInvites/inv_1'), {
+        trainerId: 'trainer_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        contact: 'aarav@example.com',
+        referralCode: 'COACHVIKRAM',
+        expiresAt: '2026-12-16',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Recipient can read invite metadata and accept it
+    await assertSucceeds(getDoc(doc(c1.firestore(), 'pendingInvites/inv_1')));
+    await assertSucceeds(
+      updateDoc(doc(c1.firestore(), 'pendingInvites/inv_1'), {
+        status: 'accepted',
+        acceptedBy: 'client_1',
+        acceptedAt: serverTimestamp(),
+      })
+    );
+
+    // Cannot accept twice or spoof another acceptedBy
+    await assertFails(
+      updateDoc(doc(c1.firestore(), 'pendingInvites/inv_1'), {
+        status: 'accepted',
+        acceptedBy: 'someone_else',
+        acceptedAt: serverTimestamp(),
+      })
+    );
+
+    // WorkoutPlan & DietPlan with startDate + ai_scans weekly_summary
+    await assertSucceeds(
+      setDoc(doc(t1.firestore(), 'workoutPlans/wp_start'), {
+        ownerId: 'trainer_1',
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        title: 'Hypertrophy Block',
+        weeksCount: 6,
+        startDate: '2026-12-07',
+        isTemplate: false,
+        days: [],
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'ai_scans/scan_weekly_1'), {
+        userId: 'client_1',
+        scanType: 'weekly_summary',
+        model: 'gemini-4-hydrogen',
+        itemCount: 1,
+        promptTokens: 310,
+        outputTokens: 180,
+        estimatedCostUsd: 0.00015,
+        estimatedCostInr: 0.0128,
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // --- Phase 4 Fixes & Phase 5 Admin RBAC Tests ---
+
+  it('30. Enforces max title (120) and body (400) lengths on notifications', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+
+    const longTitleBatch = writeBatch(u1.firestore());
+    longTitleBatch.set(doc(u1.firestore(), 'notifications/n_long_title'), {
+      userId: 'user_1',
+      senderId: 'user_1',
+      category: 'alerts',
+      title: 'T'.repeat(121),
+      body: 'Valid body',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    longTitleBatch.set(doc(u1.firestore(), 'notificationRateLimits/user_1'), {
+      senderId: 'user_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: serverTimestamp(),
+      count: 1,
+    });
+    await assertFails(longTitleBatch.commit());
+
+    const longBodyBatch = writeBatch(u1.firestore());
+    longBodyBatch.set(doc(u1.firestore(), 'notifications/n_long_body'), {
+      userId: 'user_1',
+      senderId: 'user_1',
+      category: 'alerts',
+      title: 'Valid title',
+      body: 'B'.repeat(401),
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    longBodyBatch.set(doc(u1.firestore(), 'notificationRateLimits/user_1'), {
+      senderId: 'user_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: serverTimestamp(),
+      count: 1,
+    });
+    await assertFails(longBodyBatch.commit());
+  });
+
+  it('31. Respects recipient notificationPrefs per category in rules', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'users/client_1'), {
+        uid: 'client_1',
+        displayName: 'Aarav',
+        role: 'client',
+        activeMode: 'client',
+        notificationPrefs: { plans: false, alerts: true },
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+
+    const mutedBatch = writeBatch(t1.firestore());
+    mutedBatch.set(doc(t1.firestore(), 'notifications/n_muted'), {
+      userId: 'client_1',
+      senderId: 'trainer_1',
+      category: 'plans',
+      title: 'New plan assigned',
+      body: 'Muted category',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    mutedBatch.set(doc(t1.firestore(), 'notificationRateLimits/trainer_1'), {
+      senderId: 'trainer_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: serverTimestamp(),
+      count: 1,
+    });
+    await assertFails(mutedBatch.commit());
+
+    const allowedBatch = writeBatch(t1.firestore());
+    allowedBatch.set(doc(t1.firestore(), 'notifications/n_allowed'), {
+      userId: 'client_1',
+      senderId: 'trainer_1',
+      category: 'alerts',
+      title: 'Check-in reminder',
+      body: 'Opted-in category',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    allowedBatch.set(doc(t1.firestore(), 'notificationRateLimits/trainer_1'), {
+      senderId: 'trainer_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: serverTimestamp(),
+      count: 1,
+    });
+    await assertSucceeds(allowedBatch.commit());
+  });
+
+  it('32. Enforces per-sender notification rate limit (atomic rate doc + max 15 per window)', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+
+    // Direct write without batching notificationRateLimits fails
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'notifications/n_no_rate'), {
+        userId: 'user_1',
+        senderId: 'user_1',
+        category: 'alerts',
+        title: 'Bypass attempt',
+        body: 'Should fail without rate-limit counter.',
+        read: false,
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    const nowTs = Timestamp.now();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'notificationRateLimits/user_1'), {
+        senderId: 'user_1',
+        lastSentAt: nowTs,
+        windowStart: nowTs,
+        count: 15,
+      });
+    });
+
+    const overLimitBatch = writeBatch(u1.firestore());
+    overLimitBatch.set(doc(u1.firestore(), 'notifications/n_over_limit'), {
+      userId: 'user_1',
+      senderId: 'user_1',
+      category: 'alerts',
+      title: '16th notification',
+      body: 'Exceeds window cap of 15.',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+    overLimitBatch.set(doc(u1.firestore(), 'notificationRateLimits/user_1'), {
+      senderId: 'user_1',
+      lastSentAt: serverTimestamp(),
+      windowStart: nowTs,
+      count: 16,
+    });
+    await assertFails(overLimitBatch.commit());
+  });
+
+  it('33. Strictly limits trainerComment updates across mealLogs, workoutSessions & weeklyCheckIns to active linked trainer + shared doc only', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_paused_client_1'), {
+        trainerId: 'trainer_paused',
+        clientId: 'client_1',
+        trainerName: 'Paused Coach',
+        clientName: 'Aarav',
+        status: 'paused',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'mealLogs/m_unshared'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: false,
+        logDate: '2026-12-02',
+        mealSlot: 'dinner',
+        foodName: 'Khichdi',
+        calories: 340,
+        protein: 12,
+        carbs: 55,
+        fat: 8,
+        source: 'manual',
+        status: 'logged',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'mealLogs/m_paused_coach'), {
+        userId: 'client_1',
+        trainerId: 'trainer_paused',
+        sharedWithTrainer: true,
+        logDate: '2026-12-02',
+        mealSlot: 'lunch',
+        foodName: 'Dal Chawal',
+        calories: 400,
+        protein: 14,
+        carbs: 70,
+        fat: 6,
+        source: 'manual',
+        status: 'logged',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'weeklyCheckIns/ci_shared_comment'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        weekNumber: 2,
+        weightKg: 71.2,
+        energyLevel: 8,
+        mood: 'Steady',
+        note: 'Good sleep this week',
+        reviewedByTrainer: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    const tPaused = testEnv.authenticatedContext('trainer_paused', { email_verified: true });
+    const tUnlinked = testEnv.authenticatedContext('trainer_stranger', { email_verified: true });
+
+    // Unshared meal comment denied
+    await assertFails(
+      updateDoc(doc(t1.firestore(), 'mealLogs/m_unshared'), {
+        trainerComment: 'Nice dinner',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Paused trainer link denied
+    await assertFails(
+      updateDoc(doc(tPaused.firestore(), 'mealLogs/m_paused_coach'), {
+        trainerComment: 'Still paused',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_paused',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Unlinked stranger trainer denied on check-in
+    await assertFails(
+      updateDoc(doc(tUnlinked.firestore(), 'weeklyCheckIns/ci_shared_comment'), {
+        reviewedByTrainer: true,
+        trainerComment: 'Stranger comment',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_stranger',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Active trainer comment on shared weekly check-in succeeds
+    await assertSucceeds(
+      updateDoc(doc(t1.firestore(), 'weeklyCheckIns/ci_shared_comment'), {
+        reviewedByTrainer: true,
+        trainerComment: 'Great trend! Keep protein steady.',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Active trainer CANNOT alter weightKg or client note on weeklyCheckIns
+    await assertFails(
+      updateDoc(doc(t1.firestore(), 'weeklyCheckIns/ci_shared_comment'), {
+        weightKg: 65,
+        trainerComment: 'Tampered weight',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('34. Enforces admins/{uid} self-read only (no client writes) and grants narrow admin reads', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins/admin_1'), {
+        uid: 'admin_1',
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'users/u_target'), {
+        uid: 'u_target',
+        displayName: 'Target User',
+        role: 'client',
+        activeMode: 'client',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/t1_u_target'), {
+        trainerId: 't1',
+        clientId: 'u_target',
+        trainerName: 'Coach',
+        clientName: 'Target User',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'ai_scans/scan_admin_1'), {
+        userId: 'u_target',
+        scanType: 'meal_photo',
+        model: 'gemini-4-hydrogen',
+        itemCount: 2,
+        estimatedCostUsd: 0.001,
+        estimatedCostInr: 0.085,
+        unmatchedFoods: ['Millet Dosa'],
+        createdAt: Timestamp.now(),
+      });
+    });
+
+    const admin = testEnv.authenticatedContext('admin_1', { email_verified: true });
+    const regular = testEnv.authenticatedContext('regular_1', { email_verified: true });
+
+    await assertSucceeds(getDoc(doc(admin.firestore(), 'admins/admin_1')));
+    await assertFails(getDoc(doc(regular.firestore(), 'admins/admin_1')));
+    await assertFails(setDoc(doc(regular.firestore(), 'admins/regular_1'), { uid: 'regular_1' }));
+    await assertFails(setDoc(doc(admin.firestore(), 'admins/another_admin'), { uid: 'another_admin' }));
+
+    // Admin can perform narrow reads on users, trainerLinks, ai_scans
+    await assertSucceeds(getDocs(collection(admin.firestore(), 'users')));
+    await assertSucceeds(getDocs(collection(admin.firestore(), 'trainerLinks')));
+    await assertSucceeds(getDocs(collection(admin.firestore(), 'ai_scans')));
+  });
+
+  it('35. Allows admins to verify foods and edit exercises while denying non-admins', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins/admin_1'), { uid: 'admin_1' });
+      await setDoc(doc(ctx.firestore(), 'foods/sys_idli'), {
+        ownerId: 'system',
+        name: 'Idli',
+        servingLabel: '2 pieces (120 g)',
+        servingGrams: 120,
+        calories: 156,
+        protein: 4.8,
+        carbs: 31,
+        fat: 0.8,
+        verified: false,
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'exercises/ex_squat'), {
+        ownerId: 'system',
+        name: 'Barbell Squat',
+        muscleGroup: 'Legs',
+        targetMuscles: ['Quads', 'Glutes'],
+        difficulty: 'Intermediate',
+        equipment: 'Barbell & Rack',
+      });
+    });
+
+    const admin = testEnv.authenticatedContext('admin_1', { email_verified: true });
+    const regular = testEnv.authenticatedContext('regular_1', { email_verified: true });
+
+    await assertSucceeds(updateDoc(doc(admin.firestore(), 'foods/sys_idli'), { verified: true }));
+    await assertSucceeds(
+      updateDoc(doc(admin.firestore(), 'exercises/ex_squat'), {
+        clipId: 'squat-barbell-v1',
+        targetMuscles: ['Quads', 'Glutes', 'Core'],
+      })
+    );
+
+    await assertFails(updateDoc(doc(regular.firestore(), 'foods/sys_idli'), { verified: false }));
+    await assertFails(updateDoc(doc(regular.firestore(), 'exercises/ex_squat'), { clipId: 'tampered' }));
+  });
+
+  it('36. Strictly blocks admins from reading private PII, progress photos, weekly check-ins, and chat threads/messages', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins/admin_1'), { uid: 'admin_1' });
+      await setDoc(doc(ctx.firestore(), 'users/u_secret/private/pii'), {
+        uid: 'u_secret',
+        email: 'secret@example.com',
+        phone: '+919999999999',
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'media/m_secret'), {
+        ownerId: 'u_secret',
+        trainerId: 't_1',
+        sharedWithTrainer: true,
+        category: 'checkin_front',
+        mimeType: 'image/jpeg',
+        dataUrl: 'data:image/jpeg;base64,AAAAAAAAAAAA',
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'weeklyCheckIns/ci_secret'), {
+        userId: 'u_secret',
+        trainerId: 't_1',
+        sharedWithTrainer: true,
+        weekNumber: 1,
+        weightKg: 70,
+        energyLevel: 7,
+        mood: 'Steady',
+        reviewedByTrainer: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'chatThreads/t_1_u_secret'), {
+        trainerId: 't_1',
+        clientId: 'u_secret',
+        trainerName: 'Coach',
+        clientName: 'User',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'chatThreads/t_1_u_secret/messages/msg_secret'), {
+        threadId: 't_1_u_secret',
+        trainerId: 't_1',
+        clientId: 'u_secret',
+        senderId: 'u_secret',
+        content: 'Private coaching message',
+        attachmentType: 'none',
+        createdAt: Timestamp.now(),
+      });
+    });
+
+    const admin = testEnv.authenticatedContext('admin_1', { email_verified: true });
+
+    await assertFails(getDoc(doc(admin.firestore(), 'users/u_secret/private/pii')));
+    await assertFails(getDoc(doc(admin.firestore(), 'media/m_secret')));
+    await assertFails(getDoc(doc(admin.firestore(), 'weeklyCheckIns/ci_secret')));
+    await assertFails(getDoc(doc(admin.firestore(), 'chatThreads/t_1_u_secret')));
+    await assertFails(getDoc(doc(admin.firestore(), 'chatThreads/t_1_u_secret/messages/msg_secret')));
+  });
 });
+
+
+

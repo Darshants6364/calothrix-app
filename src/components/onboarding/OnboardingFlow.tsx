@@ -1,14 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import { trackEvent } from '../../lib/analytics.ts';
 import { calculateAgeFromBirthYear, calculateMacroTargets } from '../../data/catalog.ts';
 import {
   connectClientToTrainerCode,
   createProgressLog,
+  fetchPendingInvite,
+  lookupTrainerByCode,
   publishTrainerCode,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
-import { BiologicalSex, FitnessGoal, UserRole } from '../../types/calotrix.ts';
+import {
+  BiologicalSex,
+  FitnessGoal,
+  PendingInvite,
+  TrainerCodeEntry,
+  UserRole,
+} from '../../types/calotrix.ts';
 import { todayDateIso } from '../../utils/image.ts';
 import { CalotrixLogo, Icon } from '../shared/CommonUI.tsx';
 
@@ -22,6 +30,10 @@ export const OnboardingFlow: React.FC = () => {
     openLegalView,
     preAuthConsentAccepted,
     setPreAuthConsentAccepted,
+    clientLinks,
+    pendingCoachParam,
+    pendingInviteId,
+    clearPendingInviteContext,
     signInWithGoogle,
     signInWithApple,
     signInWithEmail,
@@ -90,8 +102,73 @@ export const OnboardingFlow: React.FC = () => {
     fatTarget: customFat ?? computed.fatTarget,
   };
 
-  const [trainerCodeInput, setTrainerCodeInput] = useState('');
+  const [trainerCodeInput, setTrainerCodeInput] = useState(pendingCoachParam || '');
+  const [resolvedTrainer, setResolvedTrainer] = useState<TrainerCodeEntry | null>(null);
+  const [loadedInvite, setLoadedInvite] = useState<PendingInvite | null>(null);
+  const [inviteError, setInviteError] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [shareFood, setShareFood] = useState(true);
+  const [shareWorkouts, setShareWorkouts] = useState(true);
+  const [shareWeight, setShareWeight] = useState(true);
+  const [sharePhotos, setSharePhotos] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const activeLink = clientLinks.find((l) => l.status === 'active');
+
+  useEffect(() => {
+    if (pendingCoachParam && !trainerCodeInput) {
+      setTrainerCodeInput(pendingCoachParam);
+    }
+  }, [pendingCoachParam]);
+
+  useEffect(() => {
+    if (!pendingInviteId) {
+      setLoadedInvite(null);
+      return;
+    }
+    let active = true;
+    fetchPendingInvite(pendingInviteId).then((inv) => {
+      if (!active || !inv) return;
+      setLoadedInvite(inv);
+      if (inv.referralCode) setTrainerCodeInput(inv.referralCode);
+      const today = todayDateIso();
+      if (inv.status === 'accepted') {
+        setInviteError('This invite link has already been accepted.');
+      } else if (inv.status === 'cancelled') {
+        setInviteError('This invite link was cancelled by the trainer.');
+      } else if (inv.expiresAt && inv.expiresAt < today) {
+        setInviteError(`This invite expired on ${inv.expiresAt}. Ask your trainer for a fresh link.`);
+      } else {
+        setInviteError('');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [pendingInviteId]);
+
+  useEffect(() => {
+    const clean = trainerCodeInput.trim().toUpperCase();
+    if (clean.length < 3) {
+      setResolvedTrainer(null);
+      return;
+    }
+    let active = true;
+    setLookupLoading(true);
+    const timer = setTimeout(() => {
+      lookupTrainerByCode(clean)
+        .then((entry) => {
+          if (active) setResolvedTrainer(entry);
+        })
+        .finally(() => {
+          if (active) setLookupLoading(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [trainerCodeInput]);
 
   const bmi = useMemo(() => {
     const m = heightCm / 100;
@@ -132,7 +209,10 @@ export const OnboardingFlow: React.FC = () => {
           clientName: profile?.displayName || firebaseUser.displayName || 'Client',
           clientGoal: goal.replace('_', ' '),
           code: trainerCodeInput.trim(),
+          inviteId: pendingInviteId || undefined,
+          sharing: { shareFood, shareWorkouts, shareWeight, sharePhotos },
         });
+        clearPendingInviteContext();
         showToast('Connected to your trainer!', 'success');
       } else {
         showToast('Daily plan saved!', 'success');
@@ -1076,20 +1156,30 @@ export const OnboardingFlow: React.FC = () => {
   }
 
   // connect_trainer
+  const isSelfReferral = Boolean(resolvedTrainer && firebaseUser && resolvedTrainer.trainerUid === firebaseUser.uid);
+  const trainerDisplayName = resolvedTrainer?.trainerName || loadedInvite?.trainerName || 'this trainer';
+
   return (
     <div className="min-h-screen w-full max-w-[430px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin py-gutter-xl gap-6">
       <header className="flex flex-col gap-2">
         <button
           type="button"
-          onClick={() => setCurrentView(profile?.onboardingCompleted ? 'client_settings' : 'onboarding_daily_plan')}
+          onClick={() => {
+            clearPendingInviteContext();
+            setCurrentView(profile?.onboardingCompleted ? 'client_settings' : 'onboarding_daily_plan');
+          }}
           aria-label="Back"
           className="w-10 h-10 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised flex items-center justify-center"
         >
           <Icon name="arrow_back" />
         </button>
-        <h1 className="font-display text-display-lg mt-2">Connect a trainer</h1>
+        <h1 className="font-display text-display-lg mt-2">
+          {resolvedTrainer ? `Connect with ${trainerDisplayName}?` : 'Connect a trainer'}
+        </h1>
         <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary">
-          Enter your trainer&apos;s invite code (for example RAVI-FIT) to receive their workout & diet plans.
+          {resolvedTrainer
+            ? 'Review exactly what your coach will see before confirming.'
+            : "Enter your trainer's invite code (for example RAVI-FIT) to receive workout & diet plans."}
         </p>
       </header>
 
@@ -1105,18 +1195,122 @@ export const OnboardingFlow: React.FC = () => {
           />
         </label>
 
-        <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-start gap-3">
-          <Icon name="lock" className="text-light-primary-text dark:text-dark-primary-text mt-0.5" />
-          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-            Only your trainer sees what you share. You control food logs, workouts, weight, and progress photo permissions anytime in Settings.
+        {inviteError && (
+          <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-error dark:border-dark-error p-3 text-label-md text-light-error dark:text-dark-error">
+            {inviteError}
+          </div>
+        )}
+
+        {isSelfReferral && (
+          <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-error dark:border-dark-error p-3 text-label-md text-light-error dark:text-dark-error">
+            You cannot connect using your own trainer invite code.
+          </div>
+        )}
+
+        {activeLink && resolvedTrainer && activeLink.trainerId !== resolvedTrainer.trainerUid && (
+          <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-warning/60 dark:border-dark-warning/60 p-3 flex items-start gap-2.5">
+            <Icon name="swap_horiz" className="text-light-warning dark:text-dark-warning shrink-0 mt-0.5" />
+            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              You are currently connected to <strong>{activeLink.trainerName}</strong>. Switching trainers preserves all your meal, workout, and weight history.
+            </p>
+          </div>
+        )}
+
+        {lookupLoading && (
+          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+            Looking up trainer...
           </p>
-        </div>
+        )}
+
+        {resolvedTrainer && !isSelfReferral && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary/50 dark:border-dark-primary/50 p-4 flex flex-col gap-3">
+            <div>
+              <p className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text font-semibold">
+                Coach details
+              </p>
+              <p className="font-headline text-title-md">{trainerDisplayName}</p>
+              {resolvedTrainer.specialty && (
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  {resolvedTrainer.specialty}
+                </p>
+              )}
+              {loadedInvite?.expiresAt && (
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                  Invite valid until {loadedInvite.expiresAt}
+                </p>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-2">
+              <p className="text-label-md font-semibold">What {trainerDisplayName} will see:</p>
+              {(
+                [
+                  {
+                    key: 'food',
+                    label: 'Food logs & protein adherence',
+                    desc: 'Meals you log and whether daily targets were hit',
+                    val: shareFood,
+                    set: setShareFood,
+                  },
+                  {
+                    key: 'workouts',
+                    label: 'Completed workouts',
+                    desc: 'Exercise sets, volume, and completion status',
+                    val: shareWorkouts,
+                    set: setShareWorkouts,
+                  },
+                  {
+                    key: 'weight',
+                    label: 'Body weight & measurements',
+                    desc: 'Weight, waist, chest, and arms trend',
+                    val: shareWeight,
+                    set: setShareWeight,
+                  },
+                  {
+                    key: 'photos',
+                    label: 'Weekly check-in progress photos',
+                    desc: 'Off by default — opt in anytime',
+                    val: sharePhotos,
+                    set: setSharePhotos,
+                  },
+                ] as const
+              ).map((item) => (
+                <label
+                  key={item.key}
+                  className="flex items-start justify-between gap-3 py-1 cursor-pointer"
+                >
+                  <div>
+                    <p className="text-label-md font-medium">{item.label}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      {item.desc}
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={item.val}
+                    onChange={(e) => item.set(e.target.checked)}
+                    className="w-5 h-5 accent-[#C6F24E] mt-0.5 shrink-0"
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!resolvedTrainer && (
+          <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-start gap-3">
+            <Icon name="lock" className="text-light-primary-text dark:text-dark-primary-text mt-0.5" />
+            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+              Only your trainer sees what you share. Progress photos start OFF by default and can be toggled anytime in Settings.
+            </p>
+          </div>
+        )}
       </main>
 
       <div className="flex flex-col gap-2">
         <button
           type="button"
-          disabled={saving || !trainerCodeInput.trim()}
+          disabled={saving || !trainerCodeInput.trim() || Boolean(inviteError) || isSelfReferral}
           onClick={async () => {
             if (!profile?.onboardingCompleted) {
               await finishClientOnboarding(false);
@@ -1128,8 +1322,11 @@ export const OnboardingFlow: React.FC = () => {
                   clientName: profile.displayName,
                   clientGoal: profile.goal,
                   code: trainerCodeInput.trim(),
+                  inviteId: pendingInviteId || undefined,
+                  sharing: { shareFood, shareWorkouts, shareWeight, sharePhotos },
                 });
-                showToast('Connected to trainer!', 'success');
+                clearPendingInviteContext();
+                showToast(`Connected with ${trainerDisplayName}!`, 'success');
                 setCurrentView('client_settings');
               } catch (err) {
                 showToast(err instanceof Error ? err.message : 'Invalid trainer code.', 'error');
@@ -1140,14 +1337,17 @@ export const OnboardingFlow: React.FC = () => {
           }}
           className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md disabled:opacity-50"
         >
-          {saving ? 'Connecting...' : 'Connect trainer'}
+          {saving ? 'Connecting...' : resolvedTrainer ? `Connect with ${trainerDisplayName}` : 'Connect trainer'}
         </button>
 
         {!profile?.onboardingCompleted && (
           <button
             type="button"
             disabled={saving}
-            onClick={() => finishClientOnboarding(true)}
+            onClick={() => {
+              clearPendingInviteContext();
+              finishClientOnboarding(true);
+            }}
             className="w-full min-h-[48px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-body-md font-medium"
           >
             Skip for now

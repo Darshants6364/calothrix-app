@@ -3,12 +3,58 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'offline.html'],
+        manifest: {
+          name: 'Calotrix — Nutrition, Workouts & Coaching',
+          short_name: 'Calotrix',
+          description: 'Nutrition, workout tracking, and personal trainer coaching platform.',
+          theme_color: '#0E1116',
+          background_color: '#0E1116',
+          display: 'standalone',
+          orientation: 'portrait',
+          scope: '/',
+          start_url: '/',
+          icons: [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+        },
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/*.mp4'],
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          navigateFallback: '/offline.html',
+          navigateFallbackDenylist: [/^\/api\//],
+        },
+        devOptions: {
+          enabled: true,
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -24,6 +70,15 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          // Keep demo/reference MP4 clips out of the production dist bundle
+          const distAiStudioDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAiStudioDir)) {
+            for (const entry of fs.readdirSync(distAiStudioDir)) {
+              if (entry.toLowerCase().endsWith('.mp4')) {
+                fs.rmSync(path.join(distAiStudioDir, entry), {force: true});
+              }
+            }
           }
         },
       },

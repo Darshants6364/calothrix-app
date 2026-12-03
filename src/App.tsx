@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppErrorBoundary, AppProvider, useApp } from './context/AppContext.tsx';
 import { ClientHome } from './components/client/ClientHome.tsx';
 import {
@@ -59,11 +59,24 @@ import {
   TrainerClientsView,
   TrainerTodayView,
 } from './components/trainer/TrainerDashboardAndClients.tsx';
+import { AdminDashboard } from './components/admin/AdminDashboard.tsx';
+import { OfflineIndicator, PWAInstallBanner } from './components/shared/PWAComponents.tsx';
 
 const AppRouter: React.FC = () => {
-  const { authLoading, currentView } = useApp();
+  const { authLoading, currentView, setCurrentView, profile } = useApp();
   const [weightModalOpen, setWeightModalOpen] = useState(false);
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
+
+  useEffect(() => {
+    const handleHardwareBack = (e: Event) => {
+      if (currentView !== 'client_home' && currentView !== 'trainer_today' && currentView !== 'welcome') {
+        e.preventDefault();
+        setCurrentView(profile?.activeMode === 'trainer' ? 'trainer_today' : 'client_home');
+      }
+    };
+    window.addEventListener('calotrix:hardware-back', handleHardwareBack);
+    return () => window.removeEventListener('calotrix:hardware-back', handleHardwareBack);
+  }, [currentView, profile?.activeMode, setCurrentView]);
 
   if (authLoading) {
     return (
@@ -152,14 +165,18 @@ const AppRouter: React.FC = () => {
         return <TrainerInviteClientView />;
       case 'trainer_settings':
         return <TrainerSettingsView />;
+      case 'admin_dashboard':
+        return <AdminDashboard />;
       default:
         return <OnboardingFlow />;
     }
   };
 
   return (
-    <div className="min-h-screen w-full bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body">
+    <div className="min-h-screen w-full bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body safe-top">
+      <OfflineIndicator />
       <ToastBanner />
+      {currentView !== 'admin_dashboard' && <PWAInstallBanner />}
       {renderScreen()}
       <QuickAddSheet
         onOpenWeightModal={() => setWeightModalOpen(true)}

@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useApp } from '../../context/AppContext.tsx';
 import { calculateMacroTargets } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
+import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
 import { trackEvent } from '../../lib/analytics.ts';
+import { db } from '../../lib/firebase.ts';
+import { generateWeeklySummaryWithAI } from '../../services/aiService.ts';
 import {
   createProgressLog,
   createWeeklyCheckIn,
@@ -21,10 +25,13 @@ import {
   AppearanceMode,
   BiologicalSex,
   ChatMessage,
+  DEFAULT_NOTIFICATION_PREFS,
   FitnessGoal,
   GRIEVANCE_OFFICER,
+  NotificationPrefs,
+  WeeklyAiSummaryResult,
 } from '../../types/calotrix.ts';
-import { compressImageFile, dateOffsetIso, todayDateIso } from '../../utils/image.ts';
+import { compressImageFile, DEFAULT_TIMEZONE, dateOffsetIso, todayDateIso } from '../../utils/image.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, MediaImage } from '../shared/CommonUI.tsx';
 
 // 1. Client Progress View
@@ -49,7 +56,11 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
   const [waistInput, setWaistInput] = useState('');
   const [chestInput, setChestInput] = useState('');
   const [armsInput, setArmsInput] = useState('');
+  const [aiSummary, setAiSummary] = useState<WeeklyAiSummaryResult | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
   const activeLink = clientLinks.find((l) => l.status === 'active');
+
+  const userTz = profile?.timezone || 'Asia/Kolkata';
 
   const filteredWeight = useMemo(() => {
     const requestedDays = range === 'week' ? 7 : range === 'month' ? 30 : 90;
@@ -57,9 +68,9 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
       typeof limits.freeHistoryDays === 'number' && limits.freeHistoryDays > 0
         ? Math.min(requestedDays, limits.freeHistoryDays)
         : requestedDays;
-    const cutoff = dateOffsetIso(-days);
+    const cutoff = dateOffsetIso(-days, userTz);
     return progressLogs.filter((l) => l.logDate >= cutoff);
-  }, [progressLogs, range, limits.freeHistoryDays]);
+  }, [progressLogs, range, limits.freeHistoryDays, userTz]);
 
   const latestWeight =
     filteredWeight[filteredWeight.length - 1]?.weightKg ??
@@ -85,11 +96,11 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
       .join(' ');
   }, [filteredWeight]);
 
-  // 7-day calorie adherence bars
+  // 7-day calorie & protein adherence bars
   const calBars = useMemo(() => {
     const target = profile?.calorieTarget || 2200;
     return [-6, -5, -4, -3, -2, -1, 0].map((offset) => {
-      const iso = dateOffsetIso(offset);
+      const iso = dateOffsetIso(offset, userTz);
       const total = mealLogs
         .filter((m) => m.logDate === iso && m.status !== 'planned')
         .reduce((s, m) => s + m.calories, 0);
@@ -97,7 +108,81 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
       const d = new Date(`${iso}T12:00:00`);
       return { iso, label: d.toLocaleDateString('en-IN', { weekday: 'narrow' }), total, pct };
     });
-  }, [mealLogs, profile?.calorieTarget]);
+  }, [mealLogs, profile?.calorieTarget, userTz]);
+
+  const proteinBars = useMemo(() => {
+    const target = profile?.proteinTarget || 140;
+    return [-6, -5, -4, -3, -2, -1, 0].map((offset) => {
+      const iso = dateOffsetIso(offset, userTz);
+      const total = mealLogs
+        .filter((m) => m.logDate === iso && m.status !== 'planned')
+        .reduce((s, m) => s + m.protein, 0);
+      const pct = Math.min(100, Math.round((total / Math.max(1, target)) * 100));
+      const hit = total >= target * 0.9;
+      const d = new Date(`${iso}T12:00:00`);
+      return { iso, label: d.toLocaleDateString('en-IN', { weekday: 'narrow' }), total, pct, hit };
+    });
+  }, [mealLogs, profile?.proteinTarget, userTz]);
+
+  const weeklySummaryStats = useMemo(() => {
+    const weekStart = dateOffsetIso(-6, userTz);
+    const weekEnd = todayDateIso(userTz);
+    const foodDays = calBars.filter((b) => b.total > 0).length;
+    const avgCalories = foodDays > 0 ? Math.round(calBars.reduce((s, b) => s + b.total, 0) / foodDays) : 0;
+    const avgProtein = foodDays > 0 ? Math.round(proteinBars.reduce((s, b) => s + b.total, 0) / foodDays) : 0;
+    const proteinHitDays = proteinBars.filter((b) => b.hit).length;
+    const workoutsCompleted = workoutSessions.filter(
+      (s) => s.sessionDate >= weekStart && s.sessionDate <= weekEnd
+    ).length;
+    return { weekStart, weekEnd, foodDays, avgCalories, avgProtein, proteinHitDays, workoutsCompleted };
+  }, [calBars, proteinBars, workoutSessions, userTz]);
+
+  const handleGenerateAiWeeklySummary = async () => {
+    if (!firebaseUser) return;
+    setAiLoading(true);
+    try {
+      if (!profile?.isPro && typeof limits.freeAiScansPerWeek === 'number') {
+        const scansSnap = await getDocs(
+          query(collection(db, 'ai_scans'), where('userId', '==', firebaseUser.uid))
+        );
+        const weekCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        const recentCount = scansSnap.docs.filter((d) => {
+          const ts = d.data().createdAt as { toMillis?: () => number } | undefined;
+          return ts?.toMillis ? ts.toMillis() >= weekCutoffMs : true;
+        }).length;
+        if (recentCount >= limits.freeAiScansPerWeek) {
+          showToast(
+            `Weekly free AI limit reached (${limits.freeAiScansPerWeek}/week). Upgrade to Pro for unlimited AI insights.`,
+            'info'
+          );
+          setCurrentView('client_paywall');
+          return;
+        }
+      }
+
+      const res = await generateWeeklySummaryWithAI({
+        weekStart: weeklySummaryStats.weekStart,
+        weekEnd: weeklySummaryStats.weekEnd,
+        goal: profile?.goal,
+        calorieTarget: profile?.calorieTarget || 2200,
+        proteinTarget: profile?.proteinTarget || 140,
+        avgCalories: weeklySummaryStats.avgCalories,
+        avgProtein: weeklySummaryStats.avgProtein,
+        workoutsCompleted: weeklySummaryStats.workoutsCompleted,
+        foodDaysLogged: weeklySummaryStats.foodDays,
+        proteinHitDays: weeklySummaryStats.proteinHitDays,
+        latestWeightKg: latestWeight,
+        weightDeltaKg: weightDelta,
+        checkInNotes: weeklyCheckIns[0]?.note || '',
+      });
+      setAiSummary(res);
+      showToast('Weekly AI summary generated', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not generate weekly summary.', 'error');
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   // Personal records by exercise
   const personalRecords = useMemo(() => {
@@ -239,6 +324,114 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
           </div>
         </section>
 
+        {/* Protein Adherence */}
+        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-headline text-title-md">Protein adherence (7 days)</h2>
+            <span className="text-label-sm font-semibold text-light-protein dark:text-dark-protein tabular-nums">
+              {weeklySummaryStats.proteinHitDays}/7 hit
+            </span>
+          </div>
+          <div className="grid grid-cols-7 gap-2 items-end h-28 pt-2">
+            {proteinBars.map((b) => (
+              <div key={b.iso} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                <div className="w-full flex-1 bg-light-surface-raised dark:bg-dark-surface-raised rounded-sm flex items-end overflow-hidden">
+                  <div
+                    className={`w-full rounded-sm transition-all ${
+                      b.hit
+                        ? 'bg-light-success dark:bg-dark-success'
+                        : 'bg-light-protein dark:bg-dark-protein'
+                    }`}
+                    style={{ height: `${Math.max(b.total > 0 ? 10 : 0, b.pct)}%` }}
+                  />
+                </div>
+                <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  {b.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Weekly Summary + AI Weekly Check-in */}
+        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-headline text-title-md">Weekly summary</h2>
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                {weeklySummaryStats.weekStart} to {weeklySummaryStats.weekEnd}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={aiLoading}
+              onClick={handleGenerateAiWeeklySummary}
+              className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Icon name="auto_awesome" className="text-[16px]" />
+              <span>{aiLoading ? 'Summarizing...' : 'AI weekly summary'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Avg kcal</p>
+              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.avgCalories}</p>
+            </div>
+            <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Avg protein</p>
+              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.avgProtein}g</p>
+            </div>
+            <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Workouts</p>
+              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.workoutsCompleted}</p>
+            </div>
+            <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Protein hit</p>
+              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.proteinHitDays}/7d</p>
+            </div>
+          </div>
+
+          {aiSummary && (
+            <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/40 dark:border-dark-primary/40 p-3.5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="px-2 py-0.5 rounded-sm bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text text-label-sm font-semibold">
+                  {aiSummary.disclaimer || 'AI-generated, not medical advice'}
+                </span>
+                <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  Weekly check-in{aiSummary.calorieFloorApplied ? ` · Floor ${aiSummary.calorieFloorApplied} kcal` : ''}
+                </span>
+              </div>
+              <p className="text-body-md">{aiSummary.summary}</p>
+              {aiSummary.wins.length > 0 && (
+                <div>
+                  <p className="text-label-sm font-semibold text-light-success dark:text-dark-success">Wins</p>
+                  <ul className="list-disc pl-4 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                    {aiSummary.wins.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiSummary.focusAreas.length > 0 && (
+                <div>
+                  <p className="text-label-sm font-semibold text-light-warning dark:text-dark-warning">Next week focus</p>
+                  <ul className="list-disc pl-4 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                    {aiSummary.focusAreas.map((f, i) => (
+                      <li key={i}>{f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {aiSummary.coachTip && (
+                <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium">
+                  Tip: {aiSummary.coachTip}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+
         {/* Workouts & Personal Records */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between">
@@ -336,6 +529,40 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
             </form>
           )}
         </section>
+
+        {weeklyCheckIns.length > 0 && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2.5">
+            <h2 className="font-headline text-title-md">Recent check-ins</h2>
+            {weeklyCheckIns.slice(0, 4).map((ci) => (
+              <div
+                key={ci.id}
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-3 flex flex-col gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-label-md font-semibold">
+                    Week {ci.weekNumber} · {ci.weightKg} kg
+                  </p>
+                  <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                    Energy {ci.energyLevel}/10 · {ci.mood}
+                  </span>
+                </div>
+                {ci.note && (
+                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                    {ci.note}
+                  </p>
+                )}
+                {ci.trainerComment && (
+                  <p className="rounded-sm bg-light-surface dark:bg-dark-surface border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5 text-label-sm">
+                    <span className="font-semibold text-light-primary-text dark:text-dark-primary-text">
+                      Coach feedback:{' '}
+                    </span>
+                    {ci.trainerComment}
+                  </p>
+                )}
+              </div>
+            ))}
+          </section>
+        )}
       </main>
 
       <ClientBottomNav active="client_progress" />
@@ -789,6 +1016,7 @@ export const ClientSettingsView: React.FC = () => {
     profile,
     privateInfo,
     firebaseUser,
+    isAdmin,
     clientLinks,
     mealLogs,
     workoutSessions,
@@ -802,6 +1030,7 @@ export const ClientSettingsView: React.FC = () => {
     showToast,
   } = useApp();
 
+  const { canInstall, promptInstall } = usePWAInstall();
   const activeLink = clientLinks.find((l) => l.status === 'active');
   const [editGoalsOpen, setEditGoalsOpen] = useState(false);
   const [goal, setGoal] = useState<FitnessGoal>(profile?.goal || 'lose_fat');
@@ -1037,24 +1266,36 @@ export const ClientSettingsView: React.FC = () => {
           </div>
           {activeLink ? (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <p className="text-body-md font-medium">{activeLink.trainerName}</p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!firebaseUser) return;
-                    await updateTrainerLinkSharing({
-                      linkId: activeLink.id,
-                      clientId: firebaseUser.uid,
-                      updates: { status: 'disconnected' },
-                    });
-                    showToast('Disconnected from trainer', 'info');
-                  }}
-                  className="text-label-sm text-light-error dark:text-dark-error font-semibold"
-                >
-                  Disconnect
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentView('connect_trainer')}
+                    className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
+                  >
+                    Switch trainer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!firebaseUser) return;
+                      await updateTrainerLinkSharing({
+                        linkId: activeLink.id,
+                        clientId: firebaseUser.uid,
+                        updates: { status: 'disconnected' },
+                      });
+                      showToast('Disconnected from trainer', 'info');
+                    }}
+                    className="text-label-sm text-light-error dark:text-dark-error font-semibold"
+                  >
+                    Disconnect
+                  </button>
+                </div>
               </div>
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Switching trainers keeps all your food, workout, and weight logs intact.
+              </p>
               {[
                 { key: 'shareFood' as const, label: 'Share food logs', val: activeLink.shareFood },
                 { key: 'shareWorkouts' as const, label: 'Share workouts', val: activeLink.shareWorkouts },
@@ -1079,6 +1320,43 @@ export const ClientSettingsView: React.FC = () => {
           )}
         </section>
 
+        {/* In-App Notification Preferences */}
+        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
+          <div>
+            <h2 className="font-headline text-title-md">Notification preferences</h2>
+            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              In-app notifications per category (push delivery deferred).
+            </p>
+          </div>
+          {(
+            [
+              { key: 'plans', label: 'New or updated coach plans' },
+              { key: 'comments', label: 'Coach comments on meals, workouts & check-ins' },
+              { key: 'checkins', label: 'Weekly check-in updates' },
+              { key: 'alerts', label: 'Accountability & adherence reminders' },
+              { key: 'invites', label: 'Trainer connection updates' },
+            ] as Array<{ key: keyof NotificationPrefs; label: string }>
+          ).map((cat) => {
+            const prefs = { ...DEFAULT_NOTIFICATION_PREFS, ...(profile?.notificationPrefs || {}) };
+            return (
+              <label key={cat.key} className="flex items-center justify-between py-1 cursor-pointer">
+                <span className="text-body-md">{cat.label}</span>
+                <input
+                  type="checkbox"
+                  checked={prefs[cat.key]}
+                  onChange={async (e) => {
+                    if (!firebaseUser) return;
+                    const next = { ...prefs, [cat.key]: e.target.checked };
+                    await updateUserProfile(firebaseUser.uid, { notificationPrefs: next });
+                    showToast('Notification preferences updated', 'success');
+                  }}
+                  className="w-5 h-5 accent-[#C6F24E]"
+                />
+              </label>
+            );
+          })}
+        </section>
+
         {/* Appearance */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
           <h2 className="font-headline text-title-md">Appearance</h2>
@@ -1098,10 +1376,55 @@ export const ClientSettingsView: React.FC = () => {
               </button>
             ))}
           </div>
+          <label className="mt-2 flex flex-col gap-1 text-label-md">
+            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              Day rollover timezone
+            </span>
+            <select
+              value={profile?.timezone || DEFAULT_TIMEZONE}
+              onChange={async (e) => {
+                if (!firebaseUser) return;
+                await updateUserProfile(firebaseUser.uid, { timezone: e.target.value });
+                showToast('Timezone updated', 'success');
+              }}
+              className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
+            >
+              <option value="Asia/Kolkata">India Standard Time (Asia/Kolkata)</option>
+              <option value="Asia/Dubai">Gulf Standard Time (Asia/Dubai)</option>
+              <option value="Asia/Singapore">Singapore Time (Asia/Singapore)</option>
+              <option value="Europe/London">London (Europe/London)</option>
+              <option value="America/New_York">Eastern Time (America/New_York)</option>
+              <option value="UTC">UTC</option>
+            </select>
+          </label>
         </section>
 
         {/* Actions */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border divide-y divide-light-border dark:divide-dark-border">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setCurrentView('admin_dashboard')}
+              className="w-full p-4 flex items-center justify-between text-left"
+            >
+              <span className="font-medium text-body-md text-light-primary-text dark:text-dark-primary-text">
+                Open Admin Console
+              </span>
+              <Icon name="admin_panel_settings" className="text-light-primary-text dark:text-dark-primary-text" />
+            </button>
+          )}
+          {canInstall && (
+            <button
+              type="button"
+              onClick={() => {
+                promptInstall();
+              }}
+              className="w-full p-4 flex items-center justify-between text-left"
+            >
+              <span className="font-medium text-body-md">Install Calotrix app (PWA)</span>
+              <Icon name="install_mobile" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setCurrentView('client_paywall')}

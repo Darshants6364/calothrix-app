@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -17,17 +18,22 @@ import { trackEvent } from '../lib/analytics.ts';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
 import {
   AiScanLog,
+  AppNotification,
   BLUEPRINT_LIMITS,
   ChatMessage,
   ChatThread,
   CommissionEntry,
+  DEFAULT_NOTIFICATION_PREFS,
   DietPlan,
   DPDP_CONSENT_VERSION,
+  ExerciseDef,
   FoodItem,
   MealLog,
+  NotificationCategory,
   PendingInvite,
   ProgressLog,
   Recipe,
+  SavedMeal,
   TrainerCodeEntry,
   TrainerLink,
   TrainerNote,
@@ -38,6 +44,8 @@ import {
   WorkoutPlan,
   WorkoutSession,
 } from '../types/calotrix.ts';
+import { computeDailyAdherence, dailyAdherenceDocId } from '../utils/adherence.ts';
+import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
 import { deleteUserStorageMedia, syncStorageCheckInSharing } from './storageService.ts';
 
 const clamp = (val: string | undefined, max: number): string =>
@@ -103,6 +111,8 @@ export async function createUserDocumentsWithConsent(params: {
         proPlan: 'free' as const,
         coachAlerts: true,
         activeTrainerId: '',
+        notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
+        timezone: DEFAULT_TIMEZONE,
         dpdpConsentAt: serverTimestamp(),
         dpdpConsentVersion: consentVersion,
         createdAt: serverTimestamp(),
@@ -159,7 +169,8 @@ export async function updateUserProfile(
       'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
       'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
       'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'dpdpConsentAt', 'dpdpConsentVersion',
+      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+      'notificationPrefs', 'timezone', 'dpdpConsentAt', 'dpdpConsentVersion',
     ];
     for (const key of allowed) {
       if (key in updates && (updates as Record<string, unknown>)[key] !== undefined) {
@@ -241,11 +252,31 @@ export async function publishTrainerCode(entry: TrainerCodeEntry): Promise<void>
   }
 }
 
+export async function lookupTrainerByCode(code: string): Promise<TrainerCodeEntry | null> {
+  const normalized = code.trim().toUpperCase();
+  if (!BLUEPRINT_LIMITS.REFERRAL_CODE_REGEX.test(normalized)) {
+    return null;
+  }
+  try {
+    const snap = await getDoc(doc(db, 'trainerCodes', normalized));
+    return snap.exists() ? (snap.data() as TrainerCodeEntry) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function connectClientToTrainerCode(params: {
   clientUid: string;
   clientName: string;
   clientGoal?: string;
   code: string;
+  inviteId?: string;
+  sharing?: {
+    shareFood?: boolean;
+    shareWorkouts?: boolean;
+    shareWeight?: boolean;
+    sharePhotos?: boolean;
+  };
 }): Promise<TrainerLink> {
   const normalized = params.code.trim().toUpperCase();
   if (!BLUEPRINT_LIMITS.REFERRAL_CODE_REGEX.test(normalized)) {
@@ -271,9 +302,28 @@ export async function connectClientToTrainerCode(params: {
     throw new Error('You cannot accept your own trainer invite code.');
   }
 
+  const shareFood = params.sharing?.shareFood ?? true;
+  const shareWorkouts = params.sharing?.shareWorkouts ?? true;
+  const shareWeight = params.sharing?.shareWeight ?? true;
+  const sharePhotos = params.sharing?.sharePhotos ?? false; // Photos OFF by default
+
   const linkId = sanitizeId(`${codeData.trainerUid}_${params.clientUid}`);
   const linkPath = `trainerLinks/${linkId}`;
   try {
+    // Allow switching trainers cleanly without deleting any client history
+    const prevLinksSnap = await getDocs(
+      query(collection(db, 'trainerLinks'), where('clientId', '==', params.clientUid))
+    );
+    for (const prevDoc of prevLinksSnap.docs) {
+      const prevData = prevDoc.data() as TrainerLink;
+      if (prevDoc.id !== linkId && prevData.status === 'active') {
+        await updateDoc(prevDoc.ref, {
+          status: 'disconnected',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
+
     const linkRef = doc(db, 'trainerLinks', linkId);
     const existing = await getDoc(linkRef);
     const payload = {
@@ -283,10 +333,10 @@ export async function connectClientToTrainerCode(params: {
       trainerName: clamp(codeData.trainerName, 100),
       clientGoal: clamp(params.clientGoal || 'General fitness', 100),
       status: 'active' as const,
-      shareFood: true,
-      shareWorkouts: true,
-      shareWeight: true,
-      sharePhotos: false,
+      shareFood,
+      shareWorkouts,
+      shareWeight,
+      sharePhotos,
       attentionStatus: 'none' as const,
       attentionReason: '',
       updatedAt: serverTimestamp(),
@@ -295,10 +345,10 @@ export async function connectClientToTrainerCode(params: {
     if (existing.exists()) {
       await updateDoc(linkRef, {
         status: 'active',
-        shareFood: true,
-        shareWorkouts: true,
-        shareWeight: true,
-        sharePhotos: false,
+        shareFood,
+        shareWorkouts,
+        shareWeight,
+        sharePhotos,
         clientName: payload.clientName,
         clientGoal: payload.clientGoal,
         updatedAt: serverTimestamp(),
@@ -315,12 +365,38 @@ export async function connectClientToTrainerCode(params: {
       activeTrainerId: codeData.trainerUid,
       ...(existingReferralTrainerId ? {} : { referralTrainerId: codeData.trainerUid }),
     });
+
+    if (params.inviteId) {
+      await acceptPendingInvite(params.inviteId, params.clientUid).catch(() => {});
+    }
+
+    // Re-point existing client logs to new trainer with chosen sharing toggles (history preserved!)
+    await syncClientSharingFlags(
+      params.clientUid,
+      { shareFood, shareWorkouts, shareWeight, sharePhotos },
+      codeData.trainerUid
+    ).catch(() => {});
+
     await ensureChatThread({
       trainerId: codeData.trainerUid,
       clientId: params.clientUid,
       trainerName: codeData.trainerName,
       clientName: params.clientName,
     });
+
+    await createNotification({
+      userId: codeData.trainerUid,
+      senderId: params.clientUid,
+      category: 'invites',
+      title: `${payload.clientName} connected`,
+      body: `Connected using code ${normalized}. Sharing: ${
+        [shareFood && 'Food', shareWorkouts && 'Workouts', shareWeight && 'Weight', sharePhotos && 'Photos']
+          .filter(Boolean)
+          .join(', ') || 'Minimal'
+      }.`,
+      targetView: 'trainer_clients',
+      relatedId: params.clientUid,
+    }).catch(() => {});
 
     return { id: linkId, ...payload };
   } catch (error) {
@@ -369,6 +445,70 @@ export async function updateTrainerLinkAttention(
   }
 }
 
+export async function dismissTrainerAlert(linkId: string, alertId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'trainerLinks', linkId), {
+      dismissedAlerts: arrayUnion(alertId),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `trainerLinks/${linkId}`);
+  }
+}
+
+// --- Daily Adherence (precomputed client-side rollup; no scheduled job required) ---
+export async function syncDailyAdherence(userId: string, explicitDate?: string): Promise<void> {
+  if (!userId) return;
+  try {
+    const userSnap = await getDoc(doc(db, 'users', userId));
+    const userData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+    const date = explicitDate || todayDateIso(userData?.timezone || DEFAULT_TIMEZONE);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+
+    const [linksSnap, mealsSnap, workoutsSnap, progressSnap] = await Promise.all([
+      getDocs(query(collection(db, 'trainerLinks'), where('clientId', '==', userId))),
+      getDocs(query(collection(db, 'mealLogs'), where('userId', '==', userId), where('logDate', '==', date))),
+      getDocs(query(collection(db, 'workoutSessions'), where('userId', '==', userId), where('sessionDate', '==', date))),
+      getDocs(query(collection(db, 'progressLogs'), where('userId', '==', userId), where('logDate', '==', date))),
+    ]);
+    const activeLink = linksSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))
+      .find((l) => l.status === 'active');
+
+    const mealLogs = mealsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) }));
+    const workoutSessions = workoutsSnap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<WorkoutSession, 'id'>),
+    }));
+    const progressLogs = progressSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }));
+
+    const sharedWithTrainer = Boolean(
+      activeLink && (activeLink.shareFood || activeLink.shareWorkouts || activeLink.shareWeight)
+    );
+
+    const computed = computeDailyAdherence({
+      userId,
+      date,
+      mealLogs,
+      workoutSessions,
+      progressLogs,
+      calorieTarget: userData?.calorieTarget || 2000,
+      proteinTarget: userData?.proteinTarget || 120,
+      trainerId: activeLink?.trainerId || '',
+      sharedWithTrainer,
+    });
+
+    const docId = dailyAdherenceDocId(userId, date);
+    await setDoc(doc(db, 'dailyAdherence', docId), {
+      ...computed,
+      lastActive: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Adherence sync should never block primary logging UX
+  }
+}
+
 // --- Meal Logs & Water ---
 export async function createMealLog(
   input: Omit<MealLog, 'id' | 'createdAt' | 'updatedAt'>
@@ -376,7 +516,7 @@ export async function createMealLog(
   const col = collection(db, 'mealLogs');
   const newRef = doc(col);
   try {
-    await setDoc(newRef, {
+    const payload: Record<string, unknown> = {
       userId: input.userId,
       trainerId: input.trainerId || '',
       sharedWithTrainer: Boolean(input.sharedWithTrainer),
@@ -385,17 +525,25 @@ export async function createMealLog(
       foodName: clamp(input.foodName, BLUEPRINT_LIMITS.MEAL_FOOD_NAME_MAX),
       servingLabel: clamp(input.servingLabel || '1 serving', 80),
       quantity: Number(input.quantity ?? 1),
-      calories: Math.round(Number(input.calories) || 0),
-      protein: Math.round(Number(input.protein) || 0),
-      carbs: Math.round(Number(input.carbs) || 0),
-      fat: Math.round(Number(input.fat) || 0),
+      calories: Math.max(0, Math.round(Number(input.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(input.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(input.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(input.fat) || 0)),
       source: input.source,
       status: input.status,
       photoUrl: clamp(input.photoUrl, 2000),
       coachNote: clamp(input.coachNote, 500),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (input.slotLabel) payload.slotLabel = clamp(input.slotLabel, 60);
+    if (input.mealTime) payload.mealTime = clamp(input.mealTime, 30);
+    if (input.isEstimate !== undefined) payload.isEstimate = Boolean(input.isEstimate);
+    if (input.matchedFoodId) payload.matchedFoodId = clamp(input.matchedFoodId, 128);
+    if (input.replacedPlannedFood) payload.replacedPlannedFood = clamp(input.replacedPlannedFood, 150);
+
+    await setDoc(newRef, payload);
+    syncDailyAdherence(input.userId, input.logDate).catch(() => {});
     trackEvent('meal_logged', { source: input.source, calories: Math.round(Number(input.calories) || 0) });
     return newRef.id;
   } catch (error) {
@@ -406,16 +554,45 @@ export async function createMealLog(
 export async function updateMealLogStatus(
   logId: string,
   status: MealLog['status'],
-  foodOverride?: Partial<Pick<MealLog, 'foodName' | 'calories' | 'protein' | 'carbs' | 'fat'>>
+  foodOverride?: Partial<
+    Pick<
+      MealLog,
+      | 'foodName'
+      | 'servingLabel'
+      | 'calories'
+      | 'protein'
+      | 'carbs'
+      | 'fat'
+      | 'isEstimate'
+      | 'matchedFoodId'
+      | 'replacedPlannedFood'
+      | 'slotLabel'
+      | 'mealTime'
+    >
+  >
 ): Promise<void> {
   try {
     const clean: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
     if (foodOverride?.foodName !== undefined) clean.foodName = clamp(foodOverride.foodName, 150);
-    if (foodOverride?.calories !== undefined) clean.calories = Math.round(foodOverride.calories);
-    if (foodOverride?.protein !== undefined) clean.protein = Math.round(foodOverride.protein);
-    if (foodOverride?.carbs !== undefined) clean.carbs = Math.round(foodOverride.carbs);
-    if (foodOverride?.fat !== undefined) clean.fat = Math.round(foodOverride.fat);
-    await updateDoc(doc(db, 'mealLogs', logId), clean);
+    if (foodOverride?.servingLabel !== undefined) clean.servingLabel = clamp(foodOverride.servingLabel, 80);
+    if (foodOverride?.calories !== undefined) clean.calories = Math.max(0, Math.round(foodOverride.calories));
+    if (foodOverride?.protein !== undefined) clean.protein = Math.max(0, Math.round(foodOverride.protein));
+    if (foodOverride?.carbs !== undefined) clean.carbs = Math.max(0, Math.round(foodOverride.carbs));
+    if (foodOverride?.fat !== undefined) clean.fat = Math.max(0, Math.round(foodOverride.fat));
+    if (foodOverride?.isEstimate !== undefined) clean.isEstimate = Boolean(foodOverride.isEstimate);
+    if (foodOverride?.matchedFoodId !== undefined) clean.matchedFoodId = clamp(foodOverride.matchedFoodId, 128);
+    if (foodOverride?.replacedPlannedFood !== undefined) {
+      clean.replacedPlannedFood = clamp(foodOverride.replacedPlannedFood, 150);
+    }
+    if (foodOverride?.slotLabel !== undefined) clean.slotLabel = clamp(foodOverride.slotLabel, 60);
+    if (foodOverride?.mealTime !== undefined) clean.mealTime = clamp(foodOverride.mealTime, 30);
+    const ref = doc(db, 'mealLogs', logId);
+    await updateDoc(ref, clean);
+    const snap = await getDoc(ref).catch(() => null);
+    if (snap?.exists()) {
+      const d = snap.data() as MealLog;
+      syncDailyAdherence(d.userId, d.logDate).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `mealLogs/${logId}`);
   }
@@ -423,9 +600,58 @@ export async function updateMealLogStatus(
 
 export async function deleteMealLog(logId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'mealLogs', logId));
+    const ref = doc(db, 'mealLogs', logId);
+    const snap = await getDoc(ref).catch(() => null);
+    const existingData = snap?.exists() ? (snap.data() as MealLog) : null;
+    await deleteDoc(ref);
+    if (existingData) {
+      syncDailyAdherence(existingData.userId, existingData.logDate).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `mealLogs/${logId}`);
+  }
+}
+
+// --- Saved Meals ---
+export async function createSavedMeal(
+  input: Omit<SavedMeal, 'id' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const newRef = doc(collection(db, 'savedMeals'));
+  try {
+    const items = input.items.slice(0, 25).map((it) => ({
+      ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
+      foodName: clamp(it.foodName, 150),
+      servingLabel: clamp(it.servingLabel || '1 serving', 80),
+      ...(it.grams !== undefined ? { grams: Math.max(1, Math.round(it.grams)) } : {}),
+      quantity: Math.max(0.25, Number(it.quantity) || 1),
+      calories: Math.max(0, Math.round(Number(it.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(it.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(it.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(it.fat) || 0)),
+    }));
+    await setDoc(newRef, {
+      userId: input.userId,
+      name: clamp(input.name, 120),
+      defaultSlot: input.defaultSlot || 'lunch',
+      items,
+      totalCalories: Math.max(0, Math.round(Number(input.totalCalories) || 0)),
+      totalProtein: Math.max(0, Math.round(Number(input.totalProtein) || 0)),
+      totalCarbs: Math.max(0, Math.round(Number(input.totalCarbs) || 0)),
+      totalFat: Math.max(0, Math.round(Number(input.totalFat) || 0)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return newRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `savedMeals/${newRef.id}`);
+  }
+}
+
+export async function deleteSavedMeal(mealId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'savedMeals', mealId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `savedMeals/${mealId}`);
   }
 }
 
@@ -449,21 +675,38 @@ export async function setWaterLog(userId: string, logDate: string, glasses: numb
 export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<string> {
   const newRef = doc(collection(db, 'foods'));
   try {
-    await setDoc(newRef, {
+    const servingGrams = Math.max(1, Number(input.servingGrams || 100));
+    const calories = Math.max(0, Math.round(Number(input.calories) || 0));
+    const protein = Math.max(0, Math.round(Number(input.protein) || 0));
+    const carbs = Math.max(0, Math.round(Number(input.carbs) || 0));
+    const fat = Math.max(0, Math.round(Number(input.fat) || 0));
+    const factor = 100 / servingGrams;
+    const per100g = input.per100g || {
+      calories: Math.round(calories * factor),
+      protein: Number((protein * factor).toFixed(1)),
+      carbs: Number((carbs * factor).toFixed(1)),
+      fat: Number((fat * factor).toFixed(1)),
+    };
+    const payload: Record<string, unknown> = {
       ownerId: input.ownerId,
       name: clamp(input.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
       brand: clamp(input.brand || 'Custom', 100),
       servingLabel: clamp(input.servingLabel || '100 g', 60),
-      servingGrams: Number(input.servingGrams || 100),
-      calories: Math.round(Number(input.calories) || 0),
-      protein: Math.round(Number(input.protein) || 0),
-      carbs: Math.round(Number(input.carbs) || 0),
-      fat: Math.round(Number(input.fat) || 0),
+      servingGrams,
+      calories,
+      protein,
+      carbs,
+      fat,
+      per100g,
       category: clamp(input.category || 'Custom', 60),
       barcode: clamp(input.barcode, 64),
       isFavorite: Boolean(input.isFavorite),
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.householdMeasures?.length) {
+      payload.householdMeasures = input.householdMeasures.slice(0, 8);
+    }
+    await setDoc(newRef, payload);
     return newRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `foods/${newRef.id}`);
@@ -485,17 +728,18 @@ export async function saveRecipe(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'recipes', existingId) : doc(collection(db, 'recipes'));
   try {
-    const base = {
+    const base: Record<string, unknown> = {
       ownerId: input.ownerId,
       title: clamp(input.title, BLUEPRINT_LIMITS.RECIPE_TITLE_MAX),
       photoUrl: clamp(input.photoUrl, 2000),
       servings: Math.max(1, Number(input.servings) || 1),
       prepMin: Math.max(0, Number(input.prepMin) || 0),
       cookMin: Math.max(0, Number(input.cookMin) || 0),
-      calories: Math.round(Number(input.calories) || 0),
-      protein: Math.round(Number(input.protein) || 0),
-      carbs: Math.round(Number(input.carbs) || 0),
-      fat: Math.round(Number(input.fat) || 0),
+      mode: input.mode === 'calculated' ? 'calculated' : 'manual',
+      calories: Math.max(0, Math.round(Number(input.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(input.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(input.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(input.fat) || 0)),
       ingredients: input.ingredients.slice(0, 40).map((s) => s.slice(0, 200)),
       steps: input.steps.slice(0, 30).map((s) => s.slice(0, 400)),
       youtubeUrl: clamp(input.youtubeUrl, 500),
@@ -503,6 +747,9 @@ export async function saveRecipe(
       isPublic: Boolean(input.isPublic),
       updatedAt: serverTimestamp(),
     };
+    if (input.ingredientItems?.length) {
+      base.ingredientItems = input.ingredientItems.slice(0, 40);
+    }
     if (existingId) {
       await updateDoc(ref, base);
     } else {
@@ -543,7 +790,7 @@ export async function saveWorkoutPlan(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'workoutPlans', existingId) : doc(collection(db, 'workoutPlans'));
   try {
-    const payload = {
+    const payload: Record<string, unknown> = {
       ownerId: input.ownerId,
       trainerId: input.trainerId || '',
       clientId: input.clientId || '',
@@ -557,15 +804,73 @@ export async function saveWorkoutPlan(
       status: input.status,
       updatedAt: serverTimestamp(),
     };
+    if (input.startDate && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
+      payload.startDate = input.startDate;
+    }
     if (existingId) {
       await updateDoc(ref, payload);
     } else {
       await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+      if (!input.isTemplate && input.clientId && input.trainerId && input.clientId !== input.trainerId) {
+        createNotification({
+          userId: input.clientId,
+          senderId: input.trainerId,
+          category: 'plans',
+          title: `New workout plan: ${clamp(input.title, 60)}`,
+          body: input.startDate
+            ? `Starts ${input.startDate}. Open Workouts to review your schedule.`
+            : 'Your trainer assigned a new workout plan.',
+          targetView: 'client_workout',
+          relatedId: ref.id,
+        }).catch(() => {});
+      }
     }
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `workoutPlans/${ref.id}`);
   }
+}
+
+export async function bulkAssignWorkoutPlan(params: {
+  plan: Omit<WorkoutPlan, 'id' | 'clientId' | 'isTemplate'>;
+  clientIds: string[];
+  startDate?: string;
+}): Promise<string[]> {
+  const uniqueIds = Array.from(new Set(params.clientIds.filter(Boolean)));
+  const createdIds: string[] = [];
+  for (const clientId of uniqueIds) {
+    const id = await saveWorkoutPlan({
+      ...params.plan,
+      clientId,
+      isTemplate: false,
+      status: 'active',
+      startDate: params.startDate || params.plan.startDate,
+    });
+    createdIds.push(id);
+  }
+  return createdIds;
+}
+
+export async function copyWorkoutPlanToClient(params: {
+  sourcePlan: WorkoutPlan;
+  targetClientId: string;
+  trainerId: string;
+  startDate?: string;
+}): Promise<string> {
+  return saveWorkoutPlan({
+    ownerId: params.trainerId,
+    trainerId: params.trainerId,
+    clientId: params.targetClientId,
+    title: params.sourcePlan.title,
+    goalTag: params.sourcePlan.goalTag,
+    level: params.sourcePlan.level,
+    weeksCount: params.sourcePlan.weeksCount,
+    folder: params.sourcePlan.folder,
+    startDate: params.startDate || params.sourcePlan.startDate,
+    isTemplate: false,
+    status: 'active',
+    days: params.sourcePlan.days,
+  });
 }
 
 export async function deleteWorkoutPlan(planId: string): Promise<void> {
@@ -582,7 +887,7 @@ export async function saveDietPlan(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'dietPlans', existingId) : doc(collection(db, 'dietPlans'));
   try {
-    const payload = {
+    const payload: Record<string, unknown> = {
       ownerId: input.ownerId,
       trainerId: input.trainerId || '',
       clientId: input.clientId || '',
@@ -598,15 +903,75 @@ export async function saveDietPlan(
       status: input.status,
       updatedAt: serverTimestamp(),
     };
+    if (input.startDate && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
+      payload.startDate = input.startDate;
+    }
     if (existingId) {
       await updateDoc(ref, payload);
     } else {
       await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+      if (!input.isTemplate && input.clientId && input.trainerId && input.clientId !== input.trainerId) {
+        createNotification({
+          userId: input.clientId,
+          senderId: input.trainerId,
+          category: 'plans',
+          title: `New diet plan: ${clamp(input.title, 60)}`,
+          body: input.startDate
+            ? `Starts ${input.startDate} (${Math.round(Number(input.targetKcal) || 2000)} kcal/day).`
+            : 'Your trainer assigned a new nutrition plan.',
+          targetView: 'client_coach_meals',
+          relatedId: ref.id,
+        }).catch(() => {});
+      }
     }
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `dietPlans/${ref.id}`);
   }
+}
+
+export async function bulkAssignDietPlan(params: {
+  plan: Omit<DietPlan, 'id' | 'clientId' | 'isTemplate'>;
+  clientIds: string[];
+  startDate?: string;
+}): Promise<string[]> {
+  const uniqueIds = Array.from(new Set(params.clientIds.filter(Boolean)));
+  const createdIds: string[] = [];
+  for (const clientId of uniqueIds) {
+    const id = await saveDietPlan({
+      ...params.plan,
+      clientId,
+      isTemplate: false,
+      status: 'active',
+      startDate: params.startDate || params.plan.startDate,
+    });
+    createdIds.push(id);
+  }
+  return createdIds;
+}
+
+export async function copyDietPlanToClient(params: {
+  sourcePlan: DietPlan;
+  targetClientId: string;
+  trainerId: string;
+  startDate?: string;
+}): Promise<string> {
+  return saveDietPlan({
+    ownerId: params.trainerId,
+    trainerId: params.trainerId,
+    clientId: params.targetClientId,
+    title: params.sourcePlan.title,
+    targetKcal: params.sourcePlan.targetKcal,
+    targetProtein: params.sourcePlan.targetProtein,
+    targetCarbs: params.sourcePlan.targetCarbs,
+    targetFat: params.sourcePlan.targetFat,
+    isVegetarian: params.sourcePlan.isVegetarian,
+    folder: params.sourcePlan.folder,
+    startDate: params.startDate || params.sourcePlan.startDate,
+    isTemplate: false,
+    status: 'active',
+    days: params.sourcePlan.days,
+  });
 }
 
 export async function deleteDietPlan(planId: string): Promise<void> {
@@ -635,6 +1000,7 @@ export async function saveWorkoutSession(input: Omit<WorkoutSession, 'id' | 'cre
       notes: clamp(input.notes, 1000),
       createdAt: serverTimestamp(),
     });
+    syncDailyAdherence(input.userId, input.sessionDate).catch(() => {});
     trackEvent('workout_completed', {
       volumeKg: Math.round(input.totalVolumeKg),
       prsCount: Math.round(input.prsCount || 0),
@@ -661,6 +1027,7 @@ export async function createProgressLog(input: Omit<ProgressLog, 'id' | 'created
     if (input.chestCm !== undefined) payload.chestCm = Number(input.chestCm);
     if (input.armsCm !== undefined) payload.armsCm = Number(input.armsCm);
     await setDoc(newRef, payload);
+    syncDailyAdherence(input.userId, input.logDate).catch(() => {});
     return newRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `progressLogs/${newRef.id}`);
@@ -725,6 +1092,17 @@ export async function createWeeklyCheckIn(
     };
     if (input.waistCm !== undefined) payload.waistCm = Number(input.waistCm);
     await setDoc(newRef, payload);
+    if (input.trainerId && input.sharedWithTrainer) {
+      createNotification({
+        userId: input.trainerId,
+        senderId: input.userId,
+        category: 'checkins',
+        title: `Week ${Math.max(1, Math.round(input.weekNumber))} check-in submitted`,
+        body: `${Number(input.weightKg)} kg · Energy ${Math.max(1, Math.min(10, Math.round(input.energyLevel)))}/10 · ${clamp(input.mood, 40)}`,
+        targetView: 'trainer_client_detail',
+        relatedId: newRef.id,
+      }).catch(() => {});
+    }
     return newRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `weeklyCheckIns/${newRef.id}`);
@@ -739,6 +1117,57 @@ export async function markCheckInReviewed(checkInId: string): Promise<void> {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `weeklyCheckIns/${checkInId}`);
+  }
+}
+
+export async function commentOnClientLog(params: {
+  collection: 'mealLogs' | 'workoutSessions' | 'weeklyCheckIns';
+  docId: string;
+  trainerId: string;
+  clientId: string;
+  comment: string;
+}): Promise<void> {
+  const clean = clamp(params.comment, 500);
+  if (!clean) return;
+  const path = `${params.collection}/${params.docId}`;
+  try {
+    const updates: Record<string, unknown> = {
+      trainerComment: clean,
+      trainerCommentAt: serverTimestamp(),
+      trainerCommentBy: params.trainerId,
+    };
+    if (params.collection === 'mealLogs' || params.collection === 'weeklyCheckIns') {
+      updates.updatedAt = serverTimestamp();
+    }
+    if (params.collection === 'weeklyCheckIns') {
+      updates.reviewedByTrainer = true;
+    }
+    await updateDoc(doc(db, params.collection, params.docId), updates);
+
+    const targetView =
+      params.collection === 'mealLogs'
+        ? 'client_nutrition'
+        : params.collection === 'workoutSessions'
+        ? 'client_workout'
+        : 'client_progress';
+    const label =
+      params.collection === 'mealLogs'
+        ? 'meal log'
+        : params.collection === 'workoutSessions'
+        ? 'workout session'
+        : 'weekly check-in';
+
+    createNotification({
+      userId: params.clientId,
+      senderId: params.trainerId,
+      category: 'comments',
+      title: `Coach commented on your ${label}`,
+      body: clean,
+      targetView,
+      relatedId: params.docId,
+    }).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -845,7 +1274,8 @@ export async function markThreadRead(threadId: string, role: 'client' | 'trainer
 
 export async function syncClientSharingFlags(
   clientId: string,
-  flags: { shareFood?: boolean; shareWorkouts?: boolean; shareWeight?: boolean; sharePhotos?: boolean }
+  flags: { shareFood?: boolean; shareWorkouts?: boolean; shareWeight?: boolean; sharePhotos?: boolean },
+  newTrainerId?: string
 ): Promise<void> {
   const tasks: Array<{ col: string; value: boolean | undefined }> = [
     { col: 'mealLogs', value: flags.shareFood },
@@ -860,6 +1290,7 @@ export async function syncClientSharingFlags(
       const batch = writeBatch(db);
       snap.docs.forEach((d) => {
         batch.update(d.ref, {
+          ...(newTrainerId !== undefined ? { trainerId: newTrainerId } : {}),
           sharedWithTrainer: t.value,
           ...(t.col === 'mealLogs' || t.col === 'weeklyCheckIns' ? { updatedAt: serverTimestamp() } : {}),
         });
@@ -867,16 +1298,135 @@ export async function syncClientSharingFlags(
       await batch.commit();
     }
   }
+  const anyAdherenceShared = Boolean(flags.shareFood || flags.shareWorkouts || flags.shareWeight);
+  const adherenceSnap = await getDocs(query(collection(db, 'dailyAdherence'), where('userId', '==', clientId)));
+  if (!adherenceSnap.empty) {
+    const batch = writeBatch(db);
+    adherenceSnap.docs.forEach((d) => {
+      batch.update(d.ref, {
+        ...(newTrainerId !== undefined ? { trainerId: newTrainerId } : {}),
+        sharedWithTrainer: anyAdherenceShared,
+        lastActive: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit().catch(() => {});
+  }
   if (flags.sharePhotos !== undefined) {
     const mediaSnap = await getDocs(query(collection(db, 'media'), where('ownerId', '==', clientId)));
     if (!mediaSnap.empty) {
       const batch = writeBatch(db);
       mediaSnap.docs.forEach((d) => {
-        batch.update(d.ref, { sharedWithTrainer: flags.sharePhotos });
+        batch.update(d.ref, {
+          ...(newTrainerId !== undefined ? { trainerId: newTrainerId } : {}),
+          sharedWithTrainer: flags.sharePhotos,
+        });
       });
       await batch.commit().catch(() => {});
     }
     await syncStorageCheckInSharing(clientId, flags.sharePhotos).catch(() => {});
+  }
+}
+
+// --- In-App Notifications (No FCM push registration/sending yet) ---
+export async function createNotification(input: {
+  userId: string;
+  senderId: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  targetView?: string;
+  relatedId?: string;
+}): Promise<string> {
+  if (!input.userId || !input.senderId) return '';
+  const cleanTitle = clamp(input.title, 120);
+  const cleanBody = clamp(input.body, 400);
+  if (!cleanTitle || !cleanBody) return '';
+
+  const ref = doc(collection(db, 'notifications'));
+  const rateRef = doc(db, 'notificationRateLimits', input.senderId);
+  try {
+    // Respect recipient preferences directly when self-notifying
+    if (input.userId === input.senderId && input.category !== 'system') {
+      const userSnap = await getDoc(doc(db, 'users', input.userId)).catch(() => null);
+      const prefs = userSnap?.exists() ? (userSnap.data() as UserProfile).notificationPrefs : undefined;
+      if (prefs && prefs[input.category as keyof typeof prefs] === false) {
+        return '';
+      }
+    }
+
+    const rateSnap = await getDoc(rateRef).catch(() => null);
+    let nextCount = 1;
+    let resetWindow = true;
+    let existingWindowStart: unknown = null;
+    if (rateSnap?.exists()) {
+      const data = rateSnap.data() as {
+        windowStart?: { toMillis?: () => number; seconds?: number };
+        count?: number;
+      };
+      const wsMs =
+        data.windowStart?.toMillis?.() ??
+        (typeof data.windowStart?.seconds === 'number' ? data.windowStart.seconds * 1000 : 0);
+      if (wsMs > 0 && Date.now() - wsMs < 55_000) {
+        resetWindow = false;
+        existingWindowStart = data.windowStart;
+        nextCount = Number(data.count || 0) + 1;
+      }
+    }
+    if (nextCount > 15) {
+      return '';
+    }
+
+    const payload: Record<string, unknown> = {
+      userId: input.userId,
+      senderId: input.senderId,
+      category: input.category,
+      title: cleanTitle,
+      body: cleanBody,
+      read: false,
+      createdAt: serverTimestamp(),
+    };
+    if (input.targetView) payload.targetView = clamp(input.targetView, 60);
+    if (input.relatedId) payload.relatedId = clamp(input.relatedId, 128);
+
+    const batch = writeBatch(db);
+    batch.set(ref, payload);
+    batch.set(rateRef, {
+      senderId: input.senderId,
+      lastSentAt: serverTimestamp(),
+      windowStart: resetWindow ? serverTimestamp() : existingWindowStart,
+      count: nextCount,
+    });
+    await batch.commit();
+    // TODO(fcm-push): Trigger Cloud Function / FCM push dispatch here once Firebase Blaze & IAM are provisioned.
+    return ref.id;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      return '';
+    }
+    handleFirestoreError(error, OperationType.CREATE, `notifications/${ref.id}`);
+  }
+}
+
+export async function markNotificationRead(notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', notificationId), { read: true });
+  } catch {
+    // non-critical
+  }
+}
+
+export async function markAllNotificationsRead(userId: string, notificationIds: string[]): Promise<void> {
+  if (!userId || notificationIds.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    notificationIds.slice(0, 100).forEach((nid) => {
+      batch.update(doc(db, 'notifications', nid), { read: true });
+    });
+    await batch.commit();
+  } catch {
+    // non-critical
   }
 }
 
@@ -912,17 +1462,83 @@ export async function deleteTrainerNote(noteId: string): Promise<void> {
 export async function createPendingInvite(input: Omit<PendingInvite, 'id' | 'createdAt'>): Promise<string> {
   const ref = doc(collection(db, 'pendingInvites'));
   try {
-    await setDoc(ref, {
+    const token =
+      input.inviteToken ||
+      `${ref.id.slice(0, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const payload: Record<string, unknown> = {
       trainerId: input.trainerId,
+      trainerName: clamp(input.trainerName || '', 100),
       clientName: clamp(input.clientName, 100),
       contact: clamp(input.contact, 150),
       referralCode: clamp(input.referralCode, 32),
-      status: input.status,
+      inviteToken: clamp(token, 64),
+      status: 'pending',
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt)) {
+      payload.expiresAt = input.expiresAt;
+    }
+    await setDoc(ref, payload);
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `pendingInvites/${ref.id}`);
+  }
+}
+
+export async function fetchPendingInvite(inviteId: string): Promise<PendingInvite | null> {
+  if (!inviteId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'pendingInvites', inviteId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Omit<PendingInvite, 'id'>;
+    return { id: snap.id, ...data };
+  } catch {
+    return null;
+  }
+}
+
+export async function acceptPendingInvite(inviteId: string, clientUid: string): Promise<void> {
+  if (!inviteId || !clientUid) return;
+  const ref = doc(db, 'pendingInvites', inviteId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const inv = snap.data() as Omit<PendingInvite, 'id'>;
+    if (inv.trainerId === clientUid) {
+      throw new Error('You cannot accept your own trainer invite.');
+    }
+    if (inv.expiresAt && inv.expiresAt < todayDateIso()) {
+      throw new Error('This invite has expired. Ask your trainer for a fresh invite link.');
+    }
+    if (inv.status !== 'pending') {
+      return;
+    }
+    await updateDoc(ref, {
+      status: 'accepted',
+      acceptedBy: clientUid,
+      acceptedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('expired') || error.message.includes('own trainer'))) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `pendingInvites/${inviteId}`);
+  }
+}
+
+export async function updatePendingInviteStatus(
+  inviteId: string,
+  status: 'pending' | 'expired' | 'cancelled',
+  expiresAt?: string
+): Promise<void> {
+  try {
+    const updates: Record<string, unknown> = { status };
+    if (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
+      updates.expiresAt = expiresAt;
+    }
+    await updateDoc(doc(db, 'pendingInvites', inviteId), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `pendingInvites/${inviteId}`);
   }
 }
 
@@ -952,7 +1568,7 @@ export async function recordAiScanLog(
 ): Promise<string> {
   const ref = doc(collection(db, 'ai_scans'));
   try {
-    await setDoc(ref, {
+    const payload: Record<string, unknown> = {
       userId: input.userId,
       scanType: input.scanType,
       model: clamp(input.model, 80),
@@ -962,11 +1578,146 @@ export async function recordAiScanLog(
       estimatedCostUsd: Number(input.estimatedCostUsd) || 0,
       estimatedCostInr: Number(input.estimatedCostInr) || 0,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.unmatchedFoods && input.unmatchedFoods.length > 0) {
+      payload.unmatchedFoods = input.unmatchedFoods
+        .slice(0, 20)
+        .map((s) => clamp(s, 100))
+        .filter(Boolean);
+    }
+    await setDoc(ref, payload);
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `ai_scans/${ref.id}`);
   }
+}
+
+// --- Narrow Admin RBAC Queries & Catalog Mutations ---
+// Note: Admins are strictly barred by rules & client queries from reading progress photos (media),
+// check-ins (weeklyCheckIns), chat threads/messages, or users/*/private/pii.
+export async function checkIsAdmin(uid: string): Promise<boolean> {
+  if (!uid) return false;
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchAdminDashboardData(): Promise<{
+  users: UserProfile[];
+  trainerLinks: TrainerLink[];
+  foods: FoodItem[];
+  exercises: ExerciseDef[];
+  aiScans: AiScanLog[];
+}> {
+  const [usersSnap, linksSnap, foodsSnap, exercisesSnap, scansSnap] = await Promise.all([
+    getDocs(collection(db, 'users')),
+    getDocs(collection(db, 'trainerLinks')),
+    getDocs(collection(db, 'foods')),
+    getDocs(collection(db, 'exercises')),
+    getDocs(collection(db, 'ai_scans')),
+  ]);
+
+  return {
+    users: usersSnap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id })),
+    trainerLinks: linksSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) })),
+    foods: foodsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) })),
+    exercises: exercisesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExerciseDef, 'id'>) })),
+    aiScans: scansSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AiScanLog, 'id'>) })),
+  };
+}
+
+export async function adminSaveFood(food: FoodItem): Promise<void> {
+  const ref = doc(db, 'foods', food.id);
+  const snap = await getDoc(ref);
+  const servingGrams = Math.max(1, Number(food.servingGrams) || 100);
+  const calories = Math.max(0, Math.round(Number(food.calories) || 0));
+  const protein = Math.max(0, Number(Number(food.protein || 0).toFixed(1)));
+  const carbs = Math.max(0, Number(Number(food.carbs || 0).toFixed(1)));
+  const fat = Math.max(0, Number(Number(food.fat || 0).toFixed(1)));
+  const factor = 100 / servingGrams;
+  const payload: Record<string, unknown> = {
+    ownerId: food.ownerId || 'system',
+    name: clamp(food.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
+    brand: clamp(food.brand || 'Calotrix', 100),
+    servingLabel: clamp(food.servingLabel || '100 g', 60),
+    servingGrams,
+    calories,
+    protein,
+    carbs,
+    fat,
+    per100g: food.per100g || {
+      calories: Math.round(calories * factor),
+      protein: Number((protein * factor).toFixed(1)),
+      carbs: Number((carbs * factor).toFixed(1)),
+      fat: Number((fat * factor).toFixed(1)),
+    },
+    verified: Boolean(food.verified),
+    category: clamp(food.category || 'Indian Staples', 60),
+    barcode: clamp(food.barcode, 64),
+  };
+  if (food.householdMeasures?.length) {
+    payload.householdMeasures = food.householdMeasures.slice(0, 10);
+  }
+  if (snap.exists()) {
+    await updateDoc(ref, payload);
+  } else {
+    await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+  }
+}
+
+export async function adminBulkVerifyFoods(foods: FoodItem[], verified: boolean): Promise<number> {
+  let updated = 0;
+  for (let i = 0; i < foods.length; i += 200) {
+    const slice = foods.slice(i, i + 200);
+    const batch = writeBatch(db);
+    for (const food of slice) {
+      const ref = doc(db, 'foods', food.id);
+      batch.set(
+        ref,
+        {
+          ownerId: food.ownerId || 'system',
+          name: clamp(food.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
+          brand: clamp(food.brand || 'Calotrix', 100),
+          servingLabel: clamp(food.servingLabel || '100 g', 60),
+          servingGrams: Math.max(1, Number(food.servingGrams) || 100),
+          calories: Math.max(0, Math.round(Number(food.calories) || 0)),
+          protein: Math.max(0, Number(food.protein) || 0),
+          carbs: Math.max(0, Number(food.carbs) || 0),
+          fat: Math.max(0, Number(food.fat) || 0),
+          ...(food.per100g ? { per100g: food.per100g } : {}),
+          ...(food.householdMeasures ? { householdMeasures: food.householdMeasures.slice(0, 10) } : {}),
+          ...(food.category ? { category: clamp(food.category, 60) } : {}),
+          ...(food.barcode ? { barcode: clamp(food.barcode, 64) } : {}),
+          verified,
+          createdAt: food.createdAt || serverTimestamp(),
+        },
+        { merge: true }
+      );
+      updated += 1;
+    }
+    await batch.commit();
+  }
+  return updated;
+}
+
+export async function adminSaveExercise(ex: ExerciseDef): Promise<void> {
+  const ref = doc(db, 'exercises', ex.id);
+  const payload: Record<string, unknown> = {
+    ownerId: 'system',
+    name: clamp(ex.name, 140),
+    muscleGroup: clamp(ex.muscleGroup || 'Full Body', 40),
+    targetMuscles: (ex.targetMuscles || []).slice(0, 8).map((m) => clamp(m, 50)).filter(Boolean),
+    difficulty: ex.difficulty || 'Intermediate',
+    secondaryMuscles: clamp(ex.secondaryMuscles, 120),
+    equipment: clamp(ex.equipment || 'Bodyweight', 80),
+    instructions: (ex.instructions || []).slice(0, 12).map((s) => clamp(s, 300)),
+    commonMistakes: (ex.commonMistakes || []).slice(0, 8).map((s) => clamp(s, 200)),
+    clipId: clamp(ex.clipId, 80),
+  };
+  await setDoc(ref, payload, { merge: true });
 }
 
 // --- Account Export & Cascade Deletion ---
@@ -981,6 +1732,7 @@ async function commitDeleteDocsInChunks(refs: Array<ReturnType<typeof doc>>): Pr
 export async function deleteAllUserAccountData(uid: string): Promise<void> {
   const ownedCollections: Array<{ name: string; field: string }> = [
     { name: 'mealLogs', field: 'userId' },
+    { name: 'savedMeals', field: 'userId' },
     { name: 'waterLogs', field: 'userId' },
     { name: 'foods', field: 'ownerId' },
     { name: 'recipes', field: 'ownerId' },
@@ -995,6 +1747,8 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
     { name: 'commissionLedger', field: 'trainerId' },
     { name: 'media', field: 'ownerId' },
     { name: 'ai_scans', field: 'userId' },
+    { name: 'dailyAdherence', field: 'userId' },
+    { name: 'notifications', field: 'userId' },
     { name: 'trainerLinks', field: 'clientId' },
     { name: 'trainerLinks', field: 'trainerId' },
     { name: 'trainerCodes', field: 'trainerUid' },
