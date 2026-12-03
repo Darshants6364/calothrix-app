@@ -292,7 +292,9 @@ export const ClientNutritionView: React.FC<{
           <div className="flex items-baseline justify-between">
             <div>
               <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary uppercase tracking-wider">
-                {mode === 'plan' ? 'Planned total' : 'Logged today'}
+                {mode === 'plan'
+                  ? `Planned total${assignedDiet?.startDate ? ` · Starts ${assignedDiet.startDate}` : ''}`
+                  : 'Logged today'}
               </span>
               <p className="font-display text-display-lg tabular-nums">
                 {shownTotals.calories.toLocaleString()}{' '}
@@ -594,36 +596,44 @@ export const ClientNutritionView: React.FC<{
               ) : (
                 <ul className="divide-y divide-light-border dark:divide-dark-border">
                   {items.map((item) => (
-                    <li key={item.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {item.photoUrl && (
-                          <div className="w-10 h-10 rounded-sm overflow-hidden shrink-0 border border-light-border dark:border-dark-border">
-                            <MediaImage src={item.photoUrl} alt={item.foodName} />
+                    <li key={item.id} className="py-2.5 first:pt-0 last:pb-0 flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.photoUrl && (
+                            <div className="w-10 h-10 rounded-sm overflow-hidden shrink-0 border border-light-border dark:border-dark-border">
+                              <MediaImage src={item.photoUrl} alt={item.foodName} />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-body-md font-medium truncate">{item.foodName}</p>
+                              {item.isEstimate && (
+                                <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold shrink-0">
+                                  Estimate-quality
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums truncate">
+                              {item.servingLabel || '1 serving'} · {item.calories} kcal · P {item.protein}g
+                              {item.replacedPlannedFood ? ` · Replaced: ${item.replacedPlannedFood}` : ''}
+                            </p>
                           </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <p className="text-body-md font-medium truncate">{item.foodName}</p>
-                            {item.isEstimate && (
-                              <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold shrink-0">
-                                Estimate
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums truncate">
-                            {item.servingLabel || '1 serving'} · {item.calories} kcal · P {item.protein}g
-                            {item.replacedPlannedFood ? ` · Replaced: ${item.replacedPlannedFood}` : ''}
-                          </p>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLog(item)}
+                          aria-label={`Remove ${item.foodName}`}
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error shrink-0"
+                        >
+                          <Icon name="delete_outline" className="text-[20px]" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteLog(item)}
-                        aria-label={`Remove ${item.foodName}`}
-                        className="w-9 h-9 rounded-full flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error shrink-0"
-                      >
-                        <Icon name="delete_outline" className="text-[20px]" />
-                      </button>
+                      {item.trainerComment && (
+                        <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5 text-label-sm">
+                          <span className="font-semibold text-light-primary-text dark:text-dark-primary-text">Coach comment: </span>
+                          {item.trainerComment}
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1346,11 +1356,15 @@ export const ClientFoodSearchView: React.FC<{
           </div>
         ) : (
           <>
-            {filteredFoods.length > displayedFoods.length && (
-              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary px-1">
-                Showing {displayedFoods.length} of {filteredFoods.length} foods — type to filter
-              </p>
-            )}
+            <div className="flex items-center justify-between gap-2 px-1 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              <span>
+                Showing {displayedFoods.length} of {filteredFoods.length} foods
+              </span>
+              <span className="tabular-nums">
+                Verified: {allFoods.filter((f) => f.verified === true).length} · Estimate:{' '}
+                {allFoods.filter((f) => f.verified !== true).length}
+              </span>
+            </div>
             {displayedFoods.map((food) => {
               const starred =
                 food.isFavorite ||
@@ -1383,7 +1397,18 @@ export const ClientFoodSearchView: React.FC<{
                       }}
                       className="min-w-0 flex-1 text-left"
                     >
-                      <p className="text-body-md font-medium truncate">{food.name}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-body-md font-medium truncate">{food.name}</p>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-sm text-label-sm font-semibold shrink-0 ${
+                            food.verified
+                              ? 'bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success'
+                              : 'bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning'
+                          }`}
+                        >
+                          {food.verified ? 'Verified' : 'Estimate-quality'}
+                        </span>
+                      </div>
                       <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
                         {food.servingLabel} · {food.calories} kcal · P {food.protein}g · C {food.carbs}g · F {food.fat}g
                       </p>
@@ -1407,7 +1432,7 @@ export const ClientFoodSearchView: React.FC<{
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleLogFood({ ...food, isEstimate: false })}
+                      onClick={() => handleLogFood({ ...food, isEstimate: !food.verified })}
                       className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
                     >
                       Log
@@ -1462,7 +1487,7 @@ export const ClientFoodSearchView: React.FC<{
                               protein: scaled.protein,
                               carbs: scaled.carbs,
                               fat: scaled.fat,
-                              isEstimate: false,
+                              isEstimate: !food.verified,
                             })
                           }
                           className="ml-auto px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold tabular-nums"
@@ -1728,11 +1753,11 @@ export const ClientAiMealPhotoView: React.FC = () => {
                             <p className="text-body-md font-medium truncate">{it.name}</p>
                             {it.isEstimate ? (
                               <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
-                                Estimate
+                                Estimate-quality
                               </span>
                             ) : (
                               <span className="px-1.5 py-0.5 rounded-sm bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success text-label-sm font-semibold">
-                                Matched
+                                Verified match
                               </span>
                             )}
                           </div>
@@ -1838,7 +1863,7 @@ export const ClientAiMealPhotoView: React.FC = () => {
                                             fat: f.fat,
                                             matchedFoodId: f.id,
                                             matchedFoodName: f.name,
-                                            isEstimate: false,
+                                            isEstimate: !f.verified,
                                           }
                                         : p
                                     )

@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext.tsx';
 import { createMealLog, setWaterLog, updateMealLogStatus } from '../../services/firestoreService.ts';
 import { MealLog, MealSlot } from '../../types/calotrix.ts';
 import { formatReadableDate, todayDateIso } from '../../utils/image.ts';
-import { Avatar, CalotrixLogo, ClientBottomNav, Icon } from '../shared/CommonUI.tsx';
+import { Avatar, CalotrixLogo, ClientBottomNav, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
 
 export const ClientHome: React.FC = () => {
   const {
@@ -110,27 +110,29 @@ export const ClientHome: React.FC = () => {
             className="h-6 sm:h-7"
             wrapperClassName="px-3 py-2 min-h-[44px]"
           />
-          <div className="flex items-center gap-gutter-sm shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setCurrentView('client_progress')}
-              className="min-h-[36px] px-3 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md inline-flex items-center gap-1.5"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md inline-flex items-center gap-1"
             >
               <Icon
                 name="local_fire_department"
                 className="text-[18px] text-light-warning dark:text-dark-warning"
                 filled
               />
-              <span className="tabular-nums">{profile?.streakDays ?? 1} days</span>
+              <span className="tabular-nums">{profile?.streakDays ?? 1}d</span>
             </button>
+
+            <NotificationBellButton settingsView="client_settings" />
 
             <button
               type="button"
               onClick={() => setCurrentView('client_coach_chat')}
               aria-label="Coach messages"
-              className="relative w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+              className="relative w-10 h-10 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
             >
-              <Icon name="chat_bubble_outline" className="text-[22px]" />
+              <Icon name="chat_bubble_outline" className="text-[20px]" />
               {unreadCount > 0 && (
                 <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-light-primary dark:bg-dark-primary ring-2 ring-light-surface-raised dark:ring-dark-surface-raised" />
               )}

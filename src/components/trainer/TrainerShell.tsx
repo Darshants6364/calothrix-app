@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { EXERCISE_LIBRARY } from '../../data/catalog.ts';
 import { AppView } from '../../types/calotrix.ts';
-import { Avatar, CalotrixLogo, Icon } from '../shared/CommonUI.tsx';
+import { Avatar, CalotrixLogo, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
 
 export const TrainerShell: React.FC<{
   activeView: AppView;
@@ -13,6 +12,7 @@ export const TrainerShell: React.FC<{
     profile,
     chatThreads,
     trainerClientLinks,
+    allExercises,
     recipes,
     workoutPlans,
     dietPlans,
@@ -68,12 +68,12 @@ export const TrainerShell: React.FC<{
     return {
       clients: trainerClientLinks.filter((c) => c.clientName.toLowerCase().includes(q)).slice(0, 4),
       recipes: recipes.filter((r) => r.title.toLowerCase().includes(q)).slice(0, 4),
-      exercises: EXERCISE_LIBRARY.filter((e) => e.name.toLowerCase().includes(q)).slice(0, 4),
+      exercises: allExercises.filter((e) => e.name.toLowerCase().includes(q)).slice(0, 4),
       templates: [...workoutPlans, ...dietPlans]
         .filter((p) => p.isTemplate && p.title.toLowerCase().includes(q))
         .slice(0, 4),
     };
-  }, [searchQuery, trainerClientLinks, recipes, workoutPlans, dietPlans]);
+  }, [searchQuery, trainerClientLinks, recipes, allExercises, workoutPlans, dietPlans]);
 
   const copyReferralCode = async () => {
     if (!profile?.referralCode) return;
@@ -167,6 +167,8 @@ export const TrainerShell: React.FC<{
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <NotificationBellButton settingsView="trainer_settings" />
+
             <button
               type="button"
               onClick={() => setSearchOpen(true)}

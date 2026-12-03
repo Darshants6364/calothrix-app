@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { ALL_TARGET_MUSCLES, EXERCISE_LIBRARY } from '../../data/catalog.ts';
+import { ALL_TARGET_MUSCLES } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
 import {
   deleteWorkoutPlan,
@@ -82,9 +82,24 @@ function playRestCompleteSoundAndVibrate() {
 const ExerciseVideoPanel: React.FC<{
   exerciseId?: string;
   clipId?: string;
+  exerciseName?: string;
+  muscleGroup?: string;
+  targetMuscles?: string[];
+  difficulty?: string;
+  equipment?: string;
   trainerVideoUrl?: string;
   defaultSource?: 'calotrix_3d' | 'trainer';
-}> = ({ exerciseId, clipId, trainerVideoUrl, defaultSource }) => {
+}> = ({
+  exerciseId,
+  clipId,
+  exerciseName,
+  muscleGroup,
+  targetMuscles = [],
+  difficulty,
+  equipment,
+  trainerVideoUrl,
+  defaultSource,
+}) => {
   const clipUrl = getExerciseClipUrl(clipId || exerciseId);
   const resolvedTrainerUrl = (trainerVideoUrl || '').trim();
   const [source, setSource] = useState<'calotrix_3d' | 'trainer'>(
@@ -97,6 +112,46 @@ const ExerciseVideoPanel: React.FC<{
 
   const ytEmbed = resolvedTrainerUrl && isYouTubeUrl(resolvedTrainerUrl) ? toYouTubeEmbedUrl(resolvedTrainerUrl) : null;
   const directVideo = resolvedTrainerUrl ? isDirectVideoFileUrl(resolvedTrainerUrl) : false;
+
+  const renderNoClipPlaceholder = (message: string, showTrainerSwitch: boolean) => (
+    <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2.5">
+      <div className="w-12 h-12 rounded-full bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center">
+        <Icon name="fitness_center" className="text-[26px]" />
+      </div>
+      <div>
+        {exerciseName && <p className="font-headline text-title-md">{exerciseName}</p>}
+        <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+          {message}
+        </p>
+      </div>
+      {(muscleGroup || difficulty || equipment) && (
+        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+          {[muscleGroup, difficulty, equipment].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      {targetMuscles.length > 0 && (
+        <div className="flex flex-wrap justify-center gap-1.5">
+          {targetMuscles.map((tm) => (
+            <span
+              key={tm}
+              className="px-2.5 py-0.5 rounded-sm bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text text-label-sm font-medium"
+            >
+              {tm}
+            </span>
+          ))}
+        </div>
+      )}
+      {showTrainerSwitch && resolvedTrainerUrl && (
+        <button
+          type="button"
+          onClick={() => setSource('trainer')}
+          className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+        >
+          Switch to Trainer video
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="w-full flex flex-col gap-3">
@@ -155,21 +210,7 @@ const ExerciseVideoPanel: React.FC<{
             </div>
           </div>
         ) : (
-          <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2">
-            <Icon name="3d_rotation" className="text-[28px] text-light-text-secondary dark:text-dark-text-secondary" />
-            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-              3D animation clip is not available for this exercise yet.
-            </p>
-            {resolvedTrainerUrl && (
-              <button
-                type="button"
-                onClick={() => setSource('trainer')}
-                className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-              >
-                Switch to Trainer video
-              </button>
-            )}
-          </div>
+          renderNoClipPlaceholder('3D animation clip coming soon — target muscle guide below.', true)
         )
       ) : resolvedTrainerUrl ? (
         <div className="flex flex-col gap-2">
@@ -217,12 +258,7 @@ const ExerciseVideoPanel: React.FC<{
           </div>
         </div>
       ) : (
-        <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2">
-          <Icon name="videocam_off" className="text-[28px] text-light-text-secondary dark:text-dark-text-secondary" />
-          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-            No trainer video URL set for this exercise yet. Add a link in Plan Builder.
-          </p>
-        </div>
+        renderNoClipPlaceholder('No trainer video URL set for this exercise yet.', false)
       )}
     </div>
   );
@@ -235,6 +271,7 @@ export const ClientWorkoutView: React.FC = () => {
     activeWorkoutPlan,
     workoutPlans,
     workoutSessions,
+    allExercises,
     setSelectedExercise,
     setCurrentView,
     showToast,
@@ -276,7 +313,7 @@ export const ClientWorkoutView: React.FC = () => {
 
   const filteredExercises = useMemo(() => {
     const q = libSearch.trim().toLowerCase();
-    return EXERCISE_LIBRARY.filter((ex) => {
+    return allExercises.filter((ex) => {
       const matchGroup = muscleFilter === 'All' || ex.muscleGroup === muscleFilter;
       const matchTarget = targetMuscleFilter === 'All' || ex.targetMuscles.includes(targetMuscleFilter);
       const matchDiff = difficultyFilter === 'All' || ex.difficulty === difficultyFilter;
@@ -288,7 +325,7 @@ export const ClientWorkoutView: React.FC = () => {
         ex.targetMuscles.some((t) => t.toLowerCase().includes(q));
       return matchGroup && matchTarget && matchDiff && matchQuery;
     });
-  }, [libSearch, muscleFilter, targetMuscleFilter, difficultyFilter]);
+  }, [allExercises, libSearch, muscleFilter, targetMuscleFilter, difficultyFilter]);
 
   const handleActivatePlan = async (plan: WorkoutPlan) => {
     if (!firebaseUser) return;
@@ -411,9 +448,9 @@ export const ClientWorkoutView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         const found =
-                          EXERCISE_LIBRARY.find(
+                          allExercises.find(
                             (e) => (ex.exerciseId && e.id === ex.exerciseId) || e.name.toLowerCase() === ex.name.toLowerCase()
-                          ) || EXERCISE_LIBRARY[0];
+                          ) || allExercises[0];
                         setSelectedExercise(
                           ex.videoUrl ? { ...found, trainerVideoUrl: ex.videoUrl } : found
                         );
@@ -439,17 +476,25 @@ export const ClientWorkoutView: React.FC = () => {
             {workoutSessions.length > 0 && (
               <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
                 <h2 className="font-headline text-title-md">Recent sessions</h2>
-                {workoutSessions.slice(0, 3).map((s) => (
-                  <div key={s.id} className="flex items-center justify-between py-2 border-t border-light-border dark:border-dark-border first:border-t-0">
-                    <div>
-                      <p className="text-body-md font-medium">{s.title}</p>
-                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                        {s.sessionDate} · {Math.round(s.durationSec / 60)} min
-                      </p>
+                {workoutSessions.slice(0, 5).map((s) => (
+                  <div key={s.id} className="flex flex-col gap-1.5 py-2 border-t border-light-border dark:border-dark-border first:border-t-0">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-body-md font-medium">{s.title}</p>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                          {s.sessionDate} · {Math.round(s.durationSec / 60)} min
+                        </p>
+                      </div>
+                      <span className="font-headline text-label-md tabular-nums text-light-success dark:text-dark-success">
+                        {s.totalVolumeKg.toLocaleString()} kg
+                      </span>
                     </div>
-                    <span className="font-headline text-label-md tabular-nums text-light-success dark:text-dark-success">
-                      {s.totalVolumeKg.toLocaleString()} kg
-                    </span>
+                    {s.trainerComment && (
+                      <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5 text-label-sm">
+                        <span className="font-semibold text-light-primary-text dark:text-dark-primary-text">Coach feedback: </span>
+                        {s.trainerComment}
+                      </p>
+                    )}
                   </div>
                 ))}
               </section>
@@ -486,6 +531,7 @@ export const ClientWorkoutView: React.FC = () => {
                         <h2 className="font-headline text-title-md">{plan.title}</h2>
                         <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
                           {plan.days.length} training days · {plan.weeksCount} weeks
+                          {plan.startDate ? ` · Starts ${plan.startDate}` : ''}
                         </p>
                       </div>
                       {plan.ownerId === firebaseUser?.uid && (
@@ -530,7 +576,7 @@ export const ClientWorkoutView: React.FC = () => {
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                {filteredExercises.length} of {EXERCISE_LIBRARY.length} exercises
+                {filteredExercises.length} of {allExercises.length} exercises
               </span>
               {(muscleFilter !== 'All' || targetMuscleFilter !== 'All' || difficultyFilter !== 'All' || libSearch) && (
                 <button
@@ -663,6 +709,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
     profile,
     activeWorkoutPlan,
     workoutSessions,
+    allExercises,
     clientLinks,
     setSelectedExercise,
     setCurrentView,
@@ -787,12 +834,12 @@ export const ClientWorkoutPlayerView: React.FC = () => {
     planExercises.find((pe) => currentEx && pe.name.toLowerCase() === currentEx.name.toLowerCase());
   const matchedLibEx =
     (currentEx &&
-      EXERCISE_LIBRARY.find(
+      allExercises.find(
         (e) =>
           (matchedPlanEx?.exerciseId && e.id === matchedPlanEx.exerciseId) ||
           e.name.toLowerCase() === currentEx.name.toLowerCase()
       )) ||
-    EXERCISE_LIBRARY[0];
+    allExercises[0];
 
   const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const secs = String(elapsedSec % 60).padStart(2, '0');
@@ -980,6 +1027,11 @@ export const ClientWorkoutPlayerView: React.FC = () => {
             <ExerciseVideoPanel
               exerciseId={matchedLibEx.id}
               clipId={matchedLibEx.clipId}
+              exerciseName={matchedLibEx.name}
+              muscleGroup={matchedLibEx.muscleGroup}
+              targetMuscles={matchedLibEx.targetMuscles}
+              difficulty={matchedLibEx.difficulty}
+              equipment={matchedLibEx.equipment}
               trainerVideoUrl={matchedPlanEx?.videoUrl || matchedLibEx.trainerVideoUrl}
               defaultSource={matchedPlanEx?.videoSource}
             />
@@ -1031,7 +1083,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
         {showSwap && (
           <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
             <span className="text-label-sm font-semibold">Swap exercise with:</span>
-            {EXERCISE_LIBRARY.filter(
+            {allExercises.filter(
               (e) => e.name !== currentEx.name && (e.muscleGroup === currentEx.muscleGroup || true)
             )
               .slice(0, 6)
@@ -1256,8 +1308,8 @@ export const ClientWorkoutPlayerView: React.FC = () => {
 
 // 3. Exercise Detail Screen
 export const ClientExerciseDetailView: React.FC = () => {
-  const { firebaseUser, selectedExercise, activeWorkoutPlan, setCurrentView, showToast } = useApp();
-  const ex = selectedExercise || EXERCISE_LIBRARY[0];
+  const { firebaseUser, selectedExercise, activeWorkoutPlan, allExercises, setCurrentView, showToast } = useApp();
+  const ex = selectedExercise || allExercises[0];
 
   const matchedPlanExercise = useMemo(() => {
     if (!activeWorkoutPlan) return undefined;
@@ -1319,6 +1371,11 @@ export const ClientExerciseDetailView: React.FC = () => {
             <ExerciseVideoPanel
               exerciseId={ex.id}
               clipId={ex.clipId}
+              exerciseName={ex.name}
+              muscleGroup={ex.muscleGroup}
+              targetMuscles={ex.targetMuscles}
+              difficulty={ex.difficulty}
+              equipment={ex.equipment}
               trainerVideoUrl={resolvedTrainerUrl}
               defaultSource={matchedPlanExercise?.videoSource}
             />
@@ -1422,7 +1479,7 @@ export const ClientExerciseDetailView: React.FC = () => {
 
 // 4. Client Plan Builder
 export const ClientPlanBuilderView: React.FC = () => {
-  const { firebaseUser, setCurrentView, showToast } = useApp();
+  const { firebaseUser, allExercises, setCurrentView, showToast } = useApp();
   const [title, setTitle] = useState('4-Day Upper / Lower Split');
   const [days, setDays] = useState<WorkoutPlanDay[]>([
     { dayIndex: 0, label: 'Mon · Upper Push', focus: 'Chest & Shoulders', durationMin: 45, exercises: [...DEFAULT_DAY_EXERCISES] },
@@ -1438,7 +1495,7 @@ export const ClientPlanBuilderView: React.FC = () => {
 
   const pickerExercises = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
-    return EXERCISE_LIBRARY.filter((ex) => {
+    return allExercises.filter((ex) => {
       const okDiff = pickerDifficulty === 'All' || ex.difficulty === pickerDifficulty;
       const okMuscle = pickerMuscle === 'All' || ex.targetMuscles.includes(pickerMuscle) || ex.muscleGroup === pickerMuscle;
       const okQuery =
@@ -1448,7 +1505,7 @@ export const ClientPlanBuilderView: React.FC = () => {
         ex.targetMuscles.some((tm) => tm.toLowerCase().includes(q));
       return okDiff && okMuscle && okQuery;
     });
-  }, [pickerSearch, pickerDifficulty, pickerMuscle]);
+  }, [allExercises, pickerSearch, pickerDifficulty, pickerMuscle]);
 
   const handleAddDay = () => {
     const idx = days.length;

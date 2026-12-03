@@ -25,6 +25,7 @@ function buildExercise([
   const secondary = targetMuscles.slice(1).join(', ') || 'Core stabilizers';
   return {
     id,
+    ownerId: 'system',
     name,
     muscleGroup,
     targetMuscles,

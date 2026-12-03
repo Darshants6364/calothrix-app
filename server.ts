@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { VERIFIED_INDIAN_FOODS, matchFoodInCatalog } from './src/data/catalog.ts';
+import { SAFETY_CALORIE_FLOORS, type BiologicalSex } from './src/types/calotrix.ts';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 
 dotenv.config();
@@ -44,11 +45,25 @@ function parseFirestoreInt(field: Record<string, unknown> | undefined): number |
   return null;
 }
 
+function parseFirestoreBool(field: Record<string, unknown> | undefined): boolean | null {
+  if (!field) return null;
+  if (typeof field.booleanValue === 'boolean') return field.booleanValue;
+  return null;
+}
+
+function parseFirestoreString(field: Record<string, unknown> | undefined): string {
+  if (!field) return '';
+  return typeof field.stringValue === 'string' ? field.stringValue : '';
+}
+
+function firestoreDocBase(): string {
+  return `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIREBASE_DATABASE_ID}/documents`;
+}
+
 async function readAppLimitsWithCallerToken(authHeader?: string): Promise<AppLimitsPayload> {
   if (!authHeader) return DEFAULT_LIMITS;
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIREBASE_DATABASE_ID}/documents/appConfig/limits`;
-    const res = await fetch(url, {
+    const res = await fetch(`${firestoreDocBase()}/appConfig/limits`, {
       headers: { Authorization: authHeader },
     });
     if (!res.ok) return DEFAULT_LIMITS;
@@ -62,6 +77,133 @@ async function readAppLimitsWithCallerToken(authHeader?: string): Promise<AppLim
   } catch {
     return DEFAULT_LIMITS;
   }
+}
+
+async function readCallerSafetyProfile(uid: string, authHeader?: string): Promise<{
+  isPro: boolean;
+  sex: BiologicalSex;
+  birthYear: number | null;
+  calorieTarget: number | null;
+  timezone: string;
+}> {
+  const defaults = {
+    isPro: false,
+    sex: 'other' as BiologicalSex,
+    birthYear: null,
+    calorieTarget: null,
+    timezone: 'Asia/Kolkata',
+  };
+  if (!authHeader || !uid) return defaults;
+  try {
+    const res = await fetch(`${firestoreDocBase()}/users/${encodeURIComponent(uid)}`, {
+      headers: { Authorization: authHeader },
+    });
+    if (!res.ok) return defaults;
+    const body = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+    const f = body.fields || {};
+    const rawSex = parseFirestoreString(f.sex);
+    const sex: BiologicalSex =
+      rawSex === 'male' || rawSex === 'female' || rawSex === 'other' ? rawSex : 'other';
+    return {
+      isPro: parseFirestoreBool(f.isPro) === true,
+      sex,
+      birthYear: parseFirestoreInt(f.birthYear),
+      calorieTarget: parseFirestoreInt(f.calorieTarget),
+      timezone: parseFirestoreString(f.timezone) || 'Asia/Kolkata',
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+async function countRecentWeeklyAiScans(uid: string, authHeader?: string): Promise<number> {
+  if (!authHeader || !uid) return 0;
+  try {
+    const cutoffIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await fetch(`${firestoreDocBase()}:runQuery`, {
+      method: 'POST',
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'ai_scans' }],
+          where: {
+            compositeFilter: {
+              op: 'AND',
+              filters: [
+                {
+                  fieldFilter: {
+                    field: { fieldPath: 'userId' },
+                    op: 'EQUAL',
+                    value: { stringValue: uid },
+                  },
+                },
+                {
+                  fieldFilter: {
+                    field: { fieldPath: 'createdAt' },
+                    op: 'GREATER_THAN_OR_EQUAL',
+                    value: { timestampValue: cutoffIso },
+                  },
+                },
+              ],
+            },
+          },
+          limit: 50,
+        },
+      }),
+    });
+    if (!res.ok) return 0;
+    const rows = (await res.json()) as Array<{ document?: unknown }>;
+    return rows.filter((r) => Boolean(r.document)).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function enforceFreeAiQuota(
+  uid: string,
+  authHeader: string | undefined,
+  limits: AppLimitsPayload,
+  isPro: boolean
+): Promise<{ allowed: boolean; used: number; limit: number | null }> {
+  const limit = limits.freeAiScansPerWeek;
+  if (isPro || typeof limit !== 'number' || limit <= 0) {
+    return { allowed: true, used: 0, limit };
+  }
+  const used = await countRecentWeeklyAiScans(uid, authHeader);
+  return { allowed: used < limit, used, limit };
+}
+
+async function checkAdminDocWithCallerToken(uid: string, authHeader?: string): Promise<boolean> {
+  if (!uid || !authHeader) return false;
+  try {
+    const res = await fetch(`${firestoreDocBase()}/admins/${encodeURIComponent(uid)}`, {
+      headers: { Authorization: authHeader },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function requireAdmin(
+  req: AuthRequest,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const uid = req.user?.uid;
+  if (!uid) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const isAdmin = await checkAdminDocWithCallerToken(uid, req.headers.authorization);
+  if (!isAdmin) {
+    res.status(403).json({ error: 'Admin access denied. Requires an admins/{uid} document.' });
+    return;
+  }
+  next();
 }
 
 function estimateGeminiCost(usageMeta?: { promptTokenCount?: number; candidatesTokenCount?: number }) {
@@ -84,11 +226,52 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+// Sliding-window in-memory rate limiters per authenticated uid
+const rateBuckets = new Map<string, number[]>();
+
+function checkUserRateLimit(
+  bucketKey: string,
+  maxRequests: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const existing = (rateBuckets.get(bucketKey) || []).filter((ts) => ts > cutoff);
+  if (existing.length >= maxRequests) {
+    const oldest = existing[0] || now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    rateBuckets.set(bucketKey, existing);
+    return { allowed: false, retryAfterSec };
+  }
+  existing.push(now);
+  rateBuckets.set(bucketKey, existing);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'calotrix-api' });
 });
 
-app.get('/api/barcode/:code', async (req, res) => {
+app.get('/api/admin/session', requireAuth, requireAdmin, (req: AuthRequest, res) => {
+  res.json({
+    ok: true,
+    isAdmin: true,
+    uid: req.user?.uid,
+  });
+});
+
+app.get('/api/barcode/:code', requireAuth, async (req: AuthRequest, res) => {
+  const uid = req.user?.uid || 'anon';
+  const rate = checkUserRateLimit(`barcode:${uid}`, 25, 60_000);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    res.status(429).json({
+      found: false,
+      error: `Rate limit reached. Try again in ${rate.retryAfterSec}s.`,
+    });
+    return;
+  }
+
   const rawCode = String(req.params.code || '').trim();
   const cleanCode = rawCode.replace(/[^0-9]/g, '');
   if (!/^[0-9]{6,14}$/.test(cleanCode)) {
@@ -159,6 +342,7 @@ app.get('/api/barcode/:code', async (req, res) => {
       found: true,
       product: {
         barcode: cleanCode,
+        verified: false,
         name: rawName.slice(0, 120),
         brand: (p.brands || 'Packaged Food').split(',')[0].trim().slice(0, 100),
         servingLabel,
@@ -205,7 +389,23 @@ app.post('/api/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res
       return;
     }
 
-    const limits = await readAppLimitsWithCallerToken(req.headers.authorization);
+    const [limits, callerProfile] = await Promise.all([
+      readAppLimitsWithCallerToken(req.headers.authorization),
+      readCallerSafetyProfile(req.user?.uid || '', req.headers.authorization),
+    ]);
+    const quota = await enforceFreeAiQuota(
+      req.user?.uid || '',
+      req.headers.authorization,
+      limits,
+      callerProfile.isPro
+    );
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: `Weekly free AI limit reached (${quota.limit}/week). Upgrade to Pro for unlimited scans.`,
+      });
+      return;
+    }
+
     const ai = getGeminiClient();
     const model = 'gemini-4-hydrogen';
     const response = await ai.models.generateContent({
@@ -264,27 +464,35 @@ app.post('/api/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res
 
     const usage = { model, ...estimateGeminiCost(response.usageMetadata) };
 
+    const mappedItems = parsed.items.slice(0, 12).map((item: Record<string, unknown>, idx: number) => {
+      const rawName = String(item.name || `Food ${idx + 1}`).slice(0, 120);
+      const match = matchFoodInCatalog(rawName, VERIFIED_INDIAN_FOODS);
+      const isMatched = Boolean(match.food && match.confidence >= 0.7);
+      return {
+        id: `ai-${Date.now()}-${idx}`,
+        name: rawName,
+        servingLabel: String(item.servingLabel || '1 serving').slice(0, 60),
+        quantity: Math.max(1, Math.min(10, Math.round(Number(item.quantity) || 1))),
+        calories: Math.max(0, Math.round(Number(item.calories) || 0)),
+        protein: Math.max(0, Math.round(Number(item.protein) || 0)),
+        carbs: Math.max(0, Math.round(Number(item.carbs) || 0)),
+        fat: Math.max(0, Math.round(Number(item.fat) || 0)),
+        xPercent: Math.max(12, Math.min(88, Math.round(Number(item.xPercent) || 25 + idx * 15))),
+        yPercent: Math.max(12, Math.min(88, Math.round(Number(item.yPercent) || 30 + (idx % 2) * 28))),
+        ...(match.food ? { matchedFoodId: match.food.id, matchedFoodName: match.food.name } : {}),
+        isEstimate: !isMatched,
+      };
+    });
+
+    const unmatchedFoods = mappedItems
+      .filter((it: { matchedFoodId?: string; name: string }) => !it.matchedFoodId)
+      .map((it: { name: string }) => it.name)
+      .slice(0, 20);
+
     res.json({
       mealSummary: String(parsed.mealSummary || 'Analyzed meal'),
-      items: parsed.items.slice(0, 12).map((item: Record<string, unknown>, idx: number) => {
-        const rawName = String(item.name || `Food ${idx + 1}`).slice(0, 120);
-        const match = matchFoodInCatalog(rawName, VERIFIED_INDIAN_FOODS);
-        const isMatched = Boolean(match.food && match.confidence >= 0.7);
-        return {
-          id: `ai-${Date.now()}-${idx}`,
-          name: rawName,
-          servingLabel: String(item.servingLabel || '1 serving').slice(0, 60),
-          quantity: Math.max(1, Math.min(10, Math.round(Number(item.quantity) || 1))),
-          calories: Math.max(0, Math.round(Number(item.calories) || 0)),
-          protein: Math.max(0, Math.round(Number(item.protein) || 0)),
-          carbs: Math.max(0, Math.round(Number(item.carbs) || 0)),
-          fat: Math.max(0, Math.round(Number(item.fat) || 0)),
-          xPercent: Math.max(12, Math.min(88, Math.round(Number(item.xPercent) || 25 + idx * 15))),
-          yPercent: Math.max(12, Math.min(88, Math.round(Number(item.yPercent) || 30 + (idx % 2) * 28))),
-          ...(match.food ? { matchedFoodId: match.food.id, matchedFoodName: match.food.name } : {}),
-          isEstimate: !isMatched,
-        };
-      }),
+      items: mappedItems,
+      unmatchedFoods,
       usage,
       limits,
     });
@@ -407,6 +615,145 @@ ${rawText ? `\nPlan text:\n${rawText.slice(0, 12000)}` : ''}`,
   } catch (error) {
     console.error('AI import plan error:', error);
     const message = error instanceof Error ? error.message : 'Failed to parse plan.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/ai/weekly-summary', requireAuth, async (req: AuthRequest, res) => {
+  const uid = req.user?.uid || 'anon';
+  const rate = checkUserRateLimit(`weekly_ai:${uid}`, 10, 60_000);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSec));
+    res.status(429).json({
+      error: `Please wait ${rate.retryAfterSec}s before requesting another weekly summary.`,
+    });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as {
+      weekStart?: string;
+      weekEnd?: string;
+      goal?: string;
+      calorieTarget?: number;
+      proteinTarget?: number;
+      avgCalories?: number;
+      avgProtein?: number;
+      workoutsCompleted?: number;
+      foodDaysLogged?: number;
+      proteinHitDays?: number;
+      latestWeightKg?: number;
+      weightDeltaKg?: number;
+      checkInNotes?: string;
+    };
+
+    const weekStart = String(body.weekStart || '').slice(0, 20);
+    const weekEnd = String(body.weekEnd || '').slice(0, 20);
+    const [limits, callerProfile] = await Promise.all([
+      readAppLimitsWithCallerToken(req.headers.authorization),
+      readCallerSafetyProfile(uid, req.headers.authorization),
+    ]);
+
+    const quota = await enforceFreeAiQuota(
+      uid,
+      req.headers.authorization,
+      limits,
+      callerProfile.isPro
+    );
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: `Weekly free AI limit reached (${quota.limit}/week). Upgrade to Pro for unlimited weekly summaries.`,
+      });
+      return;
+    }
+
+    const currentYear = new Date().getFullYear();
+    const age = callerProfile.birthYear ? currentYear - callerProfile.birthYear : null;
+    const isMinor = age !== null && age < 18;
+    const baseFloor = SAFETY_CALORIE_FLOORS[callerProfile.sex] ?? SAFETY_CALORIE_FLOORS.other;
+    const calorieFloorApplied = isMinor ? Math.max(baseFloor, 1600) : baseFloor;
+    const requestedCalTarget = Math.round(
+      Number(body.calorieTarget) || callerProfile.calorieTarget || 2000
+    );
+    const safeCalorieTarget = Math.max(calorieFloorApplied, requestedCalTarget);
+
+    const ai = getGeminiClient();
+    const model = 'gemini-4-hydrogen';
+
+    const safetyRules = isMinor
+      ? `IMPORTANT SAFETY RULES (UNDER-18 USER):
+- Do NOT suggest weight loss, calorie deficits, skipping meals, fasting, or targets below ${calorieFloorApplied} kcal/day.
+- Focus exclusively on balanced nutrition, adequate protein, energy for sports/growth, and regular meal habits.
+- Never make medical claims, diagnose conditions, or prescribe supplements/medications.`
+      : `IMPORTANT SAFETY RULES:
+- Never suggest targets below the safe daily floor of ${calorieFloorApplied} kcal/day or rapid/extreme weight loss.
+- Never make medical claims, diagnose any health condition, or recommend prescription drugs/supplements.
+- Keep recommendations general-wellness only ("AI-generated, not medical advice").`;
+
+    const prompt = `You are a concise, practical Indian fitness & nutrition progress summarizer.
+${safetyRules}
+
+Summarize this user's last 7 days (${weekStart} to ${weekEnd}) honestly and constructively:
+- Goal: ${isMinor && body.goal === 'lose_fat' ? 'healthy strength & energy (under-18 deficit blocked)' : String(body.goal || 'fitness').slice(0, 40)}
+- Safe calorie floor / target: ${safeCalorieTarget} kcal/day (minimum safe floor: ${calorieFloorApplied} kcal/day), ${Math.round(Number(body.proteinTarget) || 120)}g protein/day
+- 7-day averages (logged days): ${Math.round(Number(body.avgCalories) || 0)} kcal/day, ${Math.round(Number(body.avgProtein) || 0)}g protein/day
+- Food logged on ${Math.round(Number(body.foodDaysLogged) || 0)}/7 days; protein goal hit on ${Math.round(Number(body.proteinHitDays) || 0)}/7 days
+- Workouts completed: ${Math.round(Number(body.workoutsCompleted) || 0)}
+- Latest weight: ${body.latestWeightKg ?? 'not logged'} kg (change: ${body.weightDeltaKg ?? 0} kg)
+- Client check-in note: ${String(body.checkInNotes || 'None').slice(0, 400)}
+
+Return JSON with:
+1) summary: 2-3 clear sentences reviewing consistency and nutrition habits without medical claims.
+2) wins: 2-3 short specific wins based only on the numbers above.
+3) focusAreas: 2 practical improvements for next week (e.g. protein swaps like paneer/eggs/dal/curd, or logging consistency; never below ${calorieFloorApplied} kcal/day).
+4) coachTip: 1 crisp check-in question or habit action for the coming week.`;
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            wins: { type: Type.ARRAY, items: { type: Type.STRING } },
+            focusAreas: { type: Type.ARRAY, items: { type: Type.STRING } },
+            coachTip: { type: Type.STRING },
+          },
+          required: ['summary', 'wins', 'focusAreas', 'coachTip'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(response.text || '{}') as {
+      summary?: string;
+      wins?: string[];
+      focusAreas?: string[];
+      coachTip?: string;
+    };
+    const usage = { model, ...estimateGeminiCost(response.usageMetadata) };
+
+    res.json({
+      isAiGenerated: true,
+      disclaimer: 'AI-generated, not medical advice',
+      calorieFloorApplied,
+      isMinor,
+      weekStart,
+      weekEnd,
+      summary: String(parsed.summary || 'Weekly metrics summarized.').slice(0, 800),
+      wins: Array.isArray(parsed.wins) ? parsed.wins.slice(0, 4).map((s) => String(s).slice(0, 200)) : [],
+      focusAreas: Array.isArray(parsed.focusAreas)
+        ? parsed.focusAreas.slice(0, 4).map((s) => String(s).slice(0, 200))
+        : [],
+      coachTip: String(parsed.coachTip || '').slice(0, 300),
+      generatedAt: new Date().toISOString(),
+      usage,
+      limits,
+    });
+  } catch (error) {
+    console.error('AI weekly summary error:', error);
+    const message = error instanceof Error ? error.message : 'Failed to generate weekly summary.';
     res.status(500).json({ error: message });
   }
 });

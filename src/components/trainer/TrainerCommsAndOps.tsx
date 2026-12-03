@@ -8,12 +8,19 @@ import {
   publishTrainerCode,
   sendChatMessage,
   subscribeChatMessages,
+  updatePendingInviteStatus,
   updatePrivateInfo,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
 import { uploadMediaFile } from '../../services/storageService.ts';
-import { AppearanceMode, ChatMessage, GRIEVANCE_OFFICER } from '../../types/calotrix.ts';
-import { compressImageFile, todayDateIso } from '../../utils/image.ts';
+import {
+  AppearanceMode,
+  ChatMessage,
+  DEFAULT_NOTIFICATION_PREFS,
+  GRIEVANCE_OFFICER,
+  NotificationPrefs,
+} from '../../types/calotrix.ts';
+import { compressImageFile, dateOffsetIso, todayDateIso } from '../../utils/image.ts';
 import { Avatar, CalotrixLogo, Icon, MediaImage } from '../shared/CommonUI.tsx';
 import { TrainerShell } from './TrainerShell.tsx';
 
@@ -457,9 +464,13 @@ export const TrainerInviteClientView: React.FC = () => {
   const { firebaseUser, profile, pendingInvites, showToast } = useApp();
   const [clientName, setClientName] = useState('');
   const [contact, setContact] = useState('');
+  const [expiresAt, setExpiresAt] = useState(dateOffsetIso(14));
 
   const code = profile?.referralCode || 'COACH-FIT';
+  const coachDisplayName = profile?.displayName || 'your coach';
   const inviteLink = `${window.location.origin}/?coach=${encodeURIComponent(code)}`;
+  const generalWaText = `Hey! Join me on Calotrix as your coach (${coachDisplayName}). Use invite code ${code} or open ${inviteLink}`;
+  const todayIso = todayDateIso();
 
   return (
     <TrainerShell activeView="trainer_invite_client" title="Invite client">
@@ -499,7 +510,16 @@ export const TrainerInviteClientView: React.FC = () => {
               Copy invite link
             </button>
             <a
-              href={`mailto:?subject=Join%20me%20on%20Calotrix&body=Use%20my%20trainer%20code%20${encodeURIComponent(code)}%20at%20${encodeURIComponent(inviteLink)}`}
+              href={`https://wa.me/?text=${encodeURIComponent(generalWaText)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-md bg-light-success/15 dark:bg-dark-success/15 border border-light-success/40 dark:border-dark-success/40 text-light-success dark:text-dark-success font-semibold text-label-md inline-flex items-center gap-1.5"
+            >
+              <Icon name="chat" className="text-[18px]" />
+              Share via WhatsApp
+            </a>
+            <a
+              href={`mailto:?subject=Join%20me%20on%20Calotrix&body=${encodeURIComponent(generalWaText)}`}
               className="px-4 py-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-medium text-label-md"
             >
               Send via Email
@@ -513,19 +533,22 @@ export const TrainerInviteClientView: React.FC = () => {
             if (!firebaseUser || !clientName.trim() || !contact.trim()) return;
             await createPendingInvite({
               trainerId: firebaseUser.uid,
+              trainerName: coachDisplayName,
               clientName: clientName.trim(),
               contact: contact.trim(),
               referralCode: code,
               status: 'pending',
+              expiresAt,
             });
             setClientName('');
             setContact('');
-            showToast('Invite logged!', 'success');
+            setExpiresAt(dateOffsetIso(14));
+            showToast('Invite created with WhatsApp share link!', 'success');
           }}
           className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-3"
         >
-          <h2 className="font-headline text-title-md">Log manual client invite</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <h2 className="font-headline text-title-md">Create personalised client invite</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <input
               type="text"
               required
@@ -542,24 +565,98 @@ export const TrainerInviteClientView: React.FC = () => {
               placeholder="Email or phone"
               className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2"
             />
+            <label className="flex flex-col gap-1 text-label-sm">
+              Expires on
+              <input
+                type="date"
+                min={todayIso}
+                value={expiresAt}
+                onChange={(e) => setExpiresAt(e.target.value)}
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2"
+              />
+            </label>
           </div>
           <button
             type="submit"
             className="min-h-[44px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
           >
-            Save pending invite
+            Create invite
           </button>
         </form>
 
         {pendingInvites.length > 0 && (
           <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
-            <h2 className="font-headline text-title-md">Pending invites ({pendingInvites.length})</h2>
-            {pendingInvites.map((inv) => (
-              <div key={inv.id} className="flex justify-between py-2 border-t border-light-border dark:border-dark-border first:border-t-0">
-                <span>{inv.clientName} ({inv.contact})</span>
-                <span className="text-label-sm capitalize text-light-warning dark:text-dark-warning">{inv.status}</span>
-              </div>
-            ))}
+            <h2 className="font-headline text-title-md">Client invites ({pendingInvites.length})</h2>
+            {pendingInvites.map((inv) => {
+              const isExpired = inv.status === 'pending' && Boolean(inv.expiresAt && inv.expiresAt < todayIso);
+              const displayStatus = isExpired ? 'expired' : inv.status;
+              const directUrl = `${window.location.origin}/?invite=${encodeURIComponent(inv.id)}&coach=${encodeURIComponent(inv.referralCode || code)}`;
+              const waMsg = `Hi ${inv.clientName}, join me on Calotrix! Open this link to review sharing permissions and connect with ${coachDisplayName}: ${directUrl}`;
+              return (
+                <div
+                  key={inv.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 border-t border-light-border dark:border-dark-border first:border-t-0"
+                >
+                  <div>
+                    <p className="font-medium text-body-md">
+                      {inv.clientName}{' '}
+                      <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        ({inv.contact})
+                      </span>
+                    </p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      {inv.expiresAt ? `Expires ${inv.expiresAt}` : 'No expiry'}
+                      {inv.acceptedBy ? ` · Accepted by ${inv.acceptedBy.slice(0, 8)}…` : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-sm text-label-sm capitalize font-medium ${
+                        displayStatus === 'accepted'
+                          ? 'bg-light-success/15 text-light-success dark:bg-dark-success/15 dark:text-dark-success'
+                          : displayStatus === 'expired' || displayStatus === 'cancelled'
+                            ? 'bg-light-surface-raised text-light-text-secondary dark:bg-dark-surface-raised dark:text-dark-text-secondary'
+                            : 'bg-light-warning/15 text-light-warning dark:bg-dark-warning/15 dark:text-dark-warning'
+                      }`}
+                    >
+                      {displayStatus}
+                    </span>
+                    {displayStatus === 'pending' && (
+                      <>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(waMsg)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 rounded-sm bg-light-success/15 text-light-success dark:bg-dark-success/15 dark:text-dark-success text-label-sm font-semibold"
+                        >
+                          WhatsApp
+                        </a>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(directUrl).catch(() => {});
+                            showToast('Copied personalised invite link', 'success');
+                          }}
+                          className="px-2.5 py-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm"
+                        >
+                          Copy link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await updatePendingInviteStatus(inv.id, 'cancelled');
+                            showToast('Invite cancelled', 'info');
+                          }}
+                          className="px-2.5 py-1 rounded-sm text-label-sm text-light-error dark:text-dark-error"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </section>
         )}
       </div>
@@ -571,9 +668,11 @@ export const TrainerInviteClientView: React.FC = () => {
 export const TrainerSettingsView: React.FC = () => {
   const {
     firebaseUser,
+    isAdmin,
     profile,
     privateInfo,
     trainerClientLinks,
+    setCurrentView,
     openLegalView,
     setAppearance,
     switchWorkspaceMode,
@@ -689,7 +788,55 @@ export const TrainerSettingsView: React.FC = () => {
           </div>
         </section>
 
+        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-3">
+          <div>
+            <h2 className="font-headline text-title-md">In-app notification preferences</h2>
+            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              Controls which categories appear in your notification bell (in-app only).
+            </p>
+          </div>
+          {(
+            [
+              { key: 'alerts', label: 'Client missed-workout & adherence alerts' },
+              { key: 'checkins', label: 'Client check-in submissions' },
+              { key: 'invites', label: 'Client invite acceptances' },
+              { key: 'comments', label: 'Log comment replies' },
+              { key: 'plans', label: 'Plan updates' },
+            ] as Array<{ key: keyof NotificationPrefs; label: string }>
+          ).map((cat) => {
+            const prefs = { ...DEFAULT_NOTIFICATION_PREFS, ...(profile?.notificationPrefs || {}) };
+            return (
+              <label key={cat.key} className="flex items-center justify-between py-1 cursor-pointer">
+                <span className="text-body-md">{cat.label}</span>
+                <input
+                  type="checkbox"
+                  checked={prefs[cat.key]}
+                  onChange={async (e) => {
+                    if (!firebaseUser) return;
+                    const next = { ...prefs, [cat.key]: e.target.checked };
+                    await updateUserProfile(firebaseUser.uid, { notificationPrefs: next });
+                    showToast('Notification preferences updated', 'success');
+                  }}
+                  className="w-5 h-5 accent-[#C6F24E]"
+                />
+              </label>
+            );
+          })}
+        </section>
+
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border divide-y divide-light-border dark:divide-dark-border">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setCurrentView('admin_dashboard')}
+              className="w-full p-4 flex items-center justify-between text-left"
+            >
+              <span className="font-medium text-light-primary-text dark:text-dark-primary-text">
+                Open Admin Console
+              </span>
+              <Icon name="admin_panel_settings" className="text-light-primary-text dark:text-dark-primary-text" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => switchWorkspaceMode('client')}

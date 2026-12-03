@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { ALL_TARGET_MUSCLES, EXERCISE_LIBRARY } from '../../data/catalog.ts';
+import { ALL_TARGET_MUSCLES } from '../../data/catalog.ts';
 import { importPlanWithAI } from '../../services/aiService.ts';
 import {
+  bulkAssignDietPlan,
+  bulkAssignWorkoutPlan,
   deleteDietPlan,
   deleteRecipe,
   deleteWorkoutPlan,
@@ -16,12 +18,14 @@ import {
   DietMealSlotItem,
   DietPlanDay,
   EXTRA_MEAL_SLOT_PRESETS,
+  ExerciseDef,
   ExerciseDifficulty,
   MealSlotConfig,
   PlanExercise,
   WorkoutPlanDay,
 } from '../../types/calotrix.ts';
-import { compressImageFile } from '../../utils/image.ts';
+import { compressImageFile, todayDateIso } from '../../utils/image.ts';
+import { exportPlanAsPdf, exportPlanAsPng } from '../../utils/planExport.ts';
 import { Icon, MediaImage } from '../shared/CommonUI.tsx';
 import { TrainerShell } from './TrainerShell.tsx';
 
@@ -31,6 +35,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
     firebaseUser,
     trainerClientLinks,
     selectedClientLink,
+    allExercises,
     setCurrentView,
     showToast,
   } = useApp();
@@ -38,7 +43,10 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
   const activeClients = trainerClientLinks.filter((l) => l.status === 'active');
   const [title, setTitle] = useState('Hypertrophy Upper / Lower');
   const [goalTag, setGoalTag] = useState('Muscle gain');
-  const [targetClientId, setTargetClientId] = useState(selectedClientLink?.clientId || '');
+  const [startDate, setStartDate] = useState(todayDateIso());
+  const [selectedClientIds, setSelectedClientIds] = useState<string[]>(
+    selectedClientLink?.clientId ? [selectedClientLink.clientId] : []
+  );
   const [days, setDays] = useState<WorkoutPlanDay[]>([
     {
       dayIndex: 0,
@@ -63,7 +71,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
     setDays(next);
   };
 
-  const addExerciseToActiveDay = (ex: typeof EXERCISE_LIBRARY[number]) => {
+  const addExerciseToActiveDay = (ex: ExerciseDef) => {
     const newItem: PlanExercise = {
       exerciseId: ex.id,
       name: ex.name,
@@ -80,7 +88,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
 
   const filteredLibrary = useMemo(() => {
     const q = libSearch.trim().toLowerCase();
-    return EXERCISE_LIBRARY.filter((e) => {
+    return allExercises.filter((e) => {
       const okGroup = muscleFilter === 'All' || e.muscleGroup === muscleFilter;
       const okTarget = targetMuscleFilter === 'All' || e.targetMuscles.includes(targetMuscleFilter);
       const okDiff = difficultyFilter === 'All' || e.difficulty === difficultyFilter;
@@ -91,7 +99,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
         e.targetMuscles.some((tm) => tm.toLowerCase().includes(q));
       return okGroup && okTarget && okDiff && okQuery;
     });
-  }, [libSearch, muscleFilter, targetMuscleFilter, difficultyFilter]);
+  }, [allExercises, libSearch, muscleFilter, targetMuscleFilter, difficultyFilter]);
 
   const muscleSummary = useMemo(() => {
     const counts = new Map<string, number>();
@@ -101,25 +109,72 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
     return Array.from(counts.entries());
   }, [days]);
 
+  const toggleClientSelection = (cid: string) => {
+    setSelectedClientIds((prev) =>
+      prev.includes(cid) ? prev.filter((id) => id !== cid) : [...prev, cid]
+    );
+  };
+
+  const draftWorkoutPlan = {
+    id: 'draft-workout',
+    ownerId: firebaseUser?.uid || '',
+    trainerId: firebaseUser?.uid || '',
+    clientId: selectedClientIds[0] || '',
+    title: title.trim() || 'Workout plan',
+    goalTag,
+    level: 'Intermediate',
+    weeksCount: 4,
+    folder: goalTag,
+    isTemplate: false,
+    status: 'active' as const,
+    startDate,
+    days,
+  };
+
   const handleSave = async (asTemplate: boolean) => {
     if (!firebaseUser || !title.trim()) return;
+    if (!asTemplate && selectedClientIds.length === 0) return;
     setSaving(true);
     try {
-      await saveWorkoutPlan({
-        ownerId: firebaseUser.uid,
-        trainerId: firebaseUser.uid,
-        clientId: asTemplate ? '' : targetClientId,
-        title: title.trim(),
-        goalTag,
-        level: 'Intermediate',
-        weeksCount: 4,
-        folder: goalTag,
-        isTemplate: asTemplate,
-        status: 'active',
-        days,
-      });
-      showToast(asTemplate ? 'Saved to workout templates' : 'Assigned workout plan to client!', 'success');
-      if (asTemplate) setCurrentView('trainer_templates');
+      if (asTemplate) {
+        await saveWorkoutPlan({
+          ownerId: firebaseUser.uid,
+          trainerId: firebaseUser.uid,
+          clientId: '',
+          title: title.trim(),
+          goalTag,
+          level: 'Intermediate',
+          weeksCount: 4,
+          folder: goalTag,
+          isTemplate: true,
+          status: 'active',
+          startDate,
+          days,
+        });
+        showToast('Saved to workout templates', 'success');
+        setCurrentView('trainer_templates');
+      } else {
+        await bulkAssignWorkoutPlan({
+          plan: {
+            ownerId: firebaseUser.uid,
+            trainerId: firebaseUser.uid,
+            title: title.trim(),
+            goalTag,
+            level: 'Intermediate',
+            weeksCount: 4,
+            folder: goalTag,
+            status: 'active',
+            startDate,
+            days,
+          },
+          clientIds: selectedClientIds,
+          startDate,
+        });
+        showToast(
+          `Assigned workout plan to ${selectedClientIds.length} client${selectedClientIds.length > 1 ? 's' : ''}!`,
+          'success'
+        );
+      }
     } catch {
       showToast('Could not save workout plan.', 'error');
     } finally {
@@ -218,7 +273,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
           onDrop={(ev) => {
             ev.preventDefault();
             const exId = ev.dataTransfer.getData('text/plain');
-            const found = EXERCISE_LIBRARY.find((e) => e.id === exId);
+            const found = allExercises.find((e) => e.id === exId);
             if (found) addExerciseToActiveDay(found);
           }}
           className="lg:col-span-6 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-4"
@@ -478,28 +533,64 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
           </label>
 
           <label className="flex flex-col gap-1 text-label-sm">
-            Assign to client
-            <select
-              value={targetClientId}
-              onChange={(e) => setTargetClientId(e.target.value)}
+            Start date
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
               className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-            >
-              <option value="">Select client...</option>
-              {activeClients.map((c) => (
-                <option key={c.id} value={c.clientId}>
-                  {c.clientName}
-                </option>
-              ))}
-            </select>
+            />
           </label>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm">Assign to clients ({selectedClientIds.length})</span>
+              {activeClients.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedClientIds(
+                      selectedClientIds.length === activeClients.length
+                        ? []
+                        : activeClients.map((c) => c.clientId)
+                    )
+                  }
+                  className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
+                >
+                  {selectedClientIds.length === activeClients.length ? 'Clear' : 'Select all'}
+                </button>
+              )}
+            </div>
+            <div className="max-h-36 overflow-y-auto flex flex-col gap-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-2">
+              {activeClients.length === 0 ? (
+                <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  No active clients yet
+                </span>
+              ) : (
+                activeClients.map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-label-md py-0.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedClientIds.includes(c.clientId)}
+                      onChange={() => toggleClientSelection(c.clientId)}
+                      className="w-4 h-4 accent-[#C6F24E]"
+                    />
+                    <span className="truncate">{c.clientName}</span>
+                  </label>
+                ))
+              )}
+            </div>
+          </div>
 
           <button
             type="button"
-            disabled={saving || !targetClientId}
+            disabled={saving || selectedClientIds.length === 0}
             onClick={() => handleSave(false)}
             className="w-full min-h-[44px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md disabled:opacity-50"
           >
-            Assign to client
+            {selectedClientIds.length > 1
+              ? `Bulk assign (${selectedClientIds.length})`
+              : 'Assign to client'}
           </button>
           <button
             type="button"
@@ -509,6 +600,22 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
           >
             Save as template
           </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => exportPlanAsPng(draftWorkoutPlan, 'workout')}
+              className="min-h-[38px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
+            >
+              Export PNG
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPlanAsPdf(draftWorkoutPlan, 'workout')}
+              className="min-h-[38px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
+            >
+              Export PDF
+            </button>
+          </div>
         </aside>
       </div>
     </TrainerShell>
@@ -530,7 +637,10 @@ export const TrainerDietBuilderView: React.FC = () => {
   const activeClients = trainerClientLinks.filter((l) => l.status === 'active');
   const [title, setTitle] = useState('1,800 kcal High-Protein Indian Plan');
   const [targetKcal, setTargetKcal] = useState(1800);
-  const [targetClientId, setTargetClientId] = useState(selectedClientLink?.clientId || '');
+  const [startDate, setStartDate] = useState(todayDateIso());
+  const [selectedClientIds, setSelectedClientIds] = useState<string[]>(
+    selectedClientLink?.clientId ? [selectedClientLink.clientId] : []
+  );
   const [slotConfigs, setSlotConfigs] = useState<MealSlotConfig[]>(DEFAULT_MEAL_SLOTS);
   const [activeSlot, setActiveSlot] = useState<string>('lunch');
   const [newSlotOpen, setNewSlotOpen] = useState(false);
@@ -613,27 +723,78 @@ export const TrainerDietBuilderView: React.FC = () => {
     setAltDrafts((prev) => ({ ...prev, [mealIdx]: '' }));
   };
 
+  const toggleDietClient = (cid: string) => {
+    setSelectedClientIds((prev) =>
+      prev.includes(cid) ? prev.filter((id) => id !== cid) : [...prev, cid]
+    );
+  };
+
+  const draftDietPlan = {
+    id: 'draft-diet',
+    ownerId: firebaseUser?.uid || '',
+    trainerId: firebaseUser?.uid || '',
+    clientId: selectedClientIds[0] || '',
+    title: title.trim() || 'Diet plan',
+    targetKcal,
+    targetProtein: 140,
+    targetCarbs: 190,
+    targetFat: 55,
+    isVegetarian: true,
+    folder: 'Fat loss',
+    isTemplate: false,
+    status: 'active' as const,
+    startDate,
+    days,
+  };
+
   const handleSave = async (asTemplate: boolean) => {
     if (!firebaseUser || !title.trim()) return;
+    if (!asTemplate && selectedClientIds.length === 0) return;
     setSaving(true);
     try {
-      await saveDietPlan({
-        ownerId: firebaseUser.uid,
-        trainerId: firebaseUser.uid,
-        clientId: asTemplate ? '' : targetClientId,
-        title: title.trim(),
-        targetKcal,
-        targetProtein: 140,
-        targetCarbs: 190,
-        targetFat: 55,
-        isVegetarian: true,
-        folder: 'Fat loss',
-        isTemplate: asTemplate,
-        status: 'active',
-        days,
-      });
-      showToast(asTemplate ? 'Saved diet template' : 'Sent diet plan to client!', 'success');
-      if (asTemplate) setCurrentView('trainer_templates');
+      if (asTemplate) {
+        await saveDietPlan({
+          ownerId: firebaseUser.uid,
+          trainerId: firebaseUser.uid,
+          clientId: '',
+          title: title.trim(),
+          targetKcal,
+          targetProtein: 140,
+          targetCarbs: 190,
+          targetFat: 55,
+          isVegetarian: true,
+          folder: 'Fat loss',
+          isTemplate: true,
+          status: 'active',
+          startDate,
+          days,
+        });
+        showToast('Saved diet template', 'success');
+        setCurrentView('trainer_templates');
+      } else {
+        await bulkAssignDietPlan({
+          plan: {
+            ownerId: firebaseUser.uid,
+            trainerId: firebaseUser.uid,
+            title: title.trim(),
+            targetKcal,
+            targetProtein: 140,
+            targetCarbs: 190,
+            targetFat: 55,
+            isVegetarian: true,
+            folder: 'Fat loss',
+            status: 'active',
+            startDate,
+            days,
+          },
+          clientIds: selectedClientIds,
+          startDate,
+        });
+        showToast(
+          `Sent diet plan to ${selectedClientIds.length} client${selectedClientIds.length > 1 ? 's' : ''}!`,
+          'success'
+        );
+      }
     } catch {
       showToast('Could not save diet plan.', 'error');
     } finally {
@@ -945,28 +1106,64 @@ export const TrainerDietBuilderView: React.FC = () => {
           </label>
 
           <label className="text-label-sm flex flex-col gap-1">
-            Assign to client
-            <select
-              value={targetClientId}
-              onChange={(e) => setTargetClientId(e.target.value)}
+            Start date
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
               className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-            >
-              <option value="">Select client...</option>
-              {activeClients.map((c) => (
-                <option key={c.id} value={c.clientId}>
-                  {c.clientName}
-                </option>
-              ))}
-            </select>
+            />
           </label>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-label-sm">Assign to clients ({selectedClientIds.length})</span>
+              {activeClients.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedClientIds(
+                      selectedClientIds.length === activeClients.length
+                        ? []
+                        : activeClients.map((c) => c.clientId)
+                    )
+                  }
+                  className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
+                >
+                  {selectedClientIds.length === activeClients.length ? 'Clear' : 'Select all'}
+                </button>
+              )}
+            </div>
+            <div className="max-h-36 overflow-y-auto flex flex-col gap-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-2">
+              {activeClients.length === 0 ? (
+                <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  No active clients yet
+                </span>
+              ) : (
+                activeClients.map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-label-md py-0.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedClientIds.includes(c.clientId)}
+                      onChange={() => toggleDietClient(c.clientId)}
+                      className="w-4 h-4 accent-[#C6F24E]"
+                    />
+                    <span className="truncate">{c.clientName}</span>
+                  </label>
+                ))
+              )}
+            </div>
+          </div>
 
           <button
             type="button"
-            disabled={saving || !targetClientId}
+            disabled={saving || selectedClientIds.length === 0}
             onClick={() => handleSave(false)}
             className="w-full min-h-[44px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md disabled:opacity-50"
           >
-            Send to client
+            {selectedClientIds.length > 1
+              ? `Bulk assign (${selectedClientIds.length})`
+              : 'Send to client'}
           </button>
           <button
             type="button"
@@ -976,6 +1173,22 @@ export const TrainerDietBuilderView: React.FC = () => {
           >
             Save as template
           </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => exportPlanAsPng(draftDietPlan, 'diet')}
+              className="min-h-[38px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
+            >
+              Export PNG
+            </button>
+            <button
+              type="button"
+              onClick={() => exportPlanAsPdf(draftDietPlan, 'diet')}
+              className="min-h-[38px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
+            >
+              Export PDF
+            </button>
+          </div>
         </aside>
       </div>
     </TrainerShell>
@@ -1348,7 +1561,8 @@ export const TrainerImportReviewView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [targetClientId, setTargetClientId] = useState('');
+  const [startDate, setStartDate] = useState(todayDateIso());
+  const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
   if (!importedPlanDraft) {
@@ -1371,58 +1585,100 @@ export const TrainerImportReviewView: React.FC = () => {
 
   const handlePersist = async (asTemplate: boolean) => {
     if (!firebaseUser) return;
+    if (!asTemplate && selectedClientIds.length === 0) return;
     setSaving(true);
     try {
       if (importedPlanDraft.detectedType === 'workout') {
-        await saveWorkoutPlan({
-          ownerId: firebaseUser.uid,
-          trainerId: firebaseUser.uid,
-          clientId: asTemplate ? '' : targetClientId,
-          title: importedPlanDraft.title,
-          weeksCount: 4,
-          isTemplate: asTemplate,
-          status: 'active',
-          days: importedPlanDraft.workoutDays.map((d, i) => ({
-            dayIndex: i,
-            label: d.dayLabel,
-            focus: d.focus,
-            durationMin: d.durationMin,
-            exercises: d.exercises.map((e) => ({
-              name: e.name,
-              muscleGroup: d.focus || 'General',
-              sets: e.sets,
-              reps: e.reps,
-              restSec: e.restSec,
-            })),
+        const mappedDays = importedPlanDraft.workoutDays.map((d, i) => ({
+          dayIndex: i,
+          label: d.dayLabel,
+          focus: d.focus,
+          durationMin: d.durationMin,
+          exercises: d.exercises.map((e) => ({
+            name: e.name,
+            muscleGroup: d.focus || 'General',
+            sets: e.sets,
+            reps: e.reps,
+            restSec: e.restSec,
           })),
-        });
-      } else {
-        await saveDietPlan({
-          ownerId: firebaseUser.uid,
-          trainerId: firebaseUser.uid,
-          clientId: asTemplate ? '' : targetClientId,
-          title: importedPlanDraft.title,
-          targetKcal: importedPlanDraft.targetKcal,
-          isTemplate: asTemplate,
-          status: 'active',
-          days: [
-            {
-              dayIndex: 0,
-              label: 'Day 1',
-              meals: importedPlanDraft.meals.map((m) => ({
-                slot: m.slot,
-                timeLabel: m.timeLabel,
-                summary: m.summary,
-                calories: m.calories,
-                protein: m.protein,
-                carbs: m.carbs,
-                fat: m.fat,
-              })),
+        }));
+        if (asTemplate) {
+          await saveWorkoutPlan({
+            ownerId: firebaseUser.uid,
+            trainerId: firebaseUser.uid,
+            clientId: '',
+            title: importedPlanDraft.title,
+            weeksCount: 4,
+            isTemplate: true,
+            status: 'active',
+            startDate,
+            days: mappedDays,
+          });
+        } else {
+          await bulkAssignWorkoutPlan({
+            plan: {
+              ownerId: firebaseUser.uid,
+              trainerId: firebaseUser.uid,
+              title: importedPlanDraft.title,
+              weeksCount: 4,
+              status: 'active',
+              startDate,
+              days: mappedDays,
             },
-          ],
-        });
+            clientIds: selectedClientIds,
+            startDate,
+          });
+        }
+      } else {
+        const mappedDays = [
+          {
+            dayIndex: 0,
+            label: 'Day 1',
+            meals: importedPlanDraft.meals.map((m) => ({
+              slot: m.slot,
+              timeLabel: m.timeLabel,
+              summary: m.summary,
+              calories: m.calories,
+              protein: m.protein,
+              carbs: m.carbs,
+              fat: m.fat,
+            })),
+          },
+        ];
+        if (asTemplate) {
+          await saveDietPlan({
+            ownerId: firebaseUser.uid,
+            trainerId: firebaseUser.uid,
+            clientId: '',
+            title: importedPlanDraft.title,
+            targetKcal: importedPlanDraft.targetKcal,
+            isTemplate: true,
+            status: 'active',
+            startDate,
+            days: mappedDays,
+          });
+        } else {
+          await bulkAssignDietPlan({
+            plan: {
+              ownerId: firebaseUser.uid,
+              trainerId: firebaseUser.uid,
+              title: importedPlanDraft.title,
+              targetKcal: importedPlanDraft.targetKcal,
+              status: 'active',
+              startDate,
+              days: mappedDays,
+            },
+            clientIds: selectedClientIds,
+            startDate,
+          });
+        }
       }
-      showToast(asTemplate ? 'Saved to Templates' : 'Assigned imported plan to client!', 'success');
+      showToast(
+        asTemplate
+          ? 'Saved to Templates'
+          : `Assigned imported plan to ${selectedClientIds.length} client${selectedClientIds.length > 1 ? 's' : ''}!`,
+        'success'
+      );
       setCurrentView(asTemplate ? 'trainer_templates' : 'trainer_clients');
     } catch {
       showToast('Could not save imported plan.', 'error');
@@ -1490,35 +1746,56 @@ export const TrainerImportReviewView: React.FC = () => {
                 </div>
               ))}
 
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-light-border dark:border-dark-border">
-            <select
-              value={targetClientId}
-              onChange={(e) => setTargetClientId(e.target.value)}
-              className="flex-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
-            >
-              <option value="">Assign to client...</option>
-              {activeClients.map((c) => (
-                <option key={c.id} value={c.clientId}>
-                  {c.clientName}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={saving || !targetClientId}
-              onClick={() => handlePersist(false)}
-              className="px-4 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md disabled:opacity-50"
-            >
-              Assign
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handlePersist(true)}
-              className="px-4 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-medium text-label-md"
-            >
-              Save template
-            </button>
+          <div className="flex flex-col gap-3 pt-2 border-t border-light-border dark:border-dark-border">
+            <label className="flex flex-col gap-1 text-label-sm">
+              Start date
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
+              />
+            </label>
+            <div className="flex flex-col gap-1">
+              <span className="text-label-sm">Assign to clients ({selectedClientIds.length})</span>
+              <div className="max-h-32 overflow-y-auto flex flex-col gap-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-2">
+                {activeClients.map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-label-md cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedClientIds.includes(c.clientId)}
+                      onChange={() =>
+                        setSelectedClientIds((prev) =>
+                          prev.includes(c.clientId)
+                            ? prev.filter((id) => id !== c.clientId)
+                            : [...prev, c.clientId]
+                        )
+                      }
+                      className="w-4 h-4 accent-[#C6F24E]"
+                    />
+                    <span className="truncate">{c.clientName}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={saving || selectedClientIds.length === 0}
+                onClick={() => handlePersist(false)}
+                className="px-4 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md disabled:opacity-50"
+              >
+                {selectedClientIds.length > 1 ? `Bulk assign (${selectedClientIds.length})` : 'Assign'}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handlePersist(true)}
+                className="px-4 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-medium text-label-md"
+              >
+                Save template
+              </button>
+            </div>
           </div>
         </section>
       </div>

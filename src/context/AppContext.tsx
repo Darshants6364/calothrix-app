@@ -26,15 +26,19 @@ import {
 import { captureError, identifyUser, resetAnalyticsUser, trackEvent } from '../lib/analytics.ts';
 import {
   AppearanceMode,
+  AppNotification,
   AppView,
   ChatThread,
   CommissionEntry,
+  DailyAdherence,
   DEFAULT_MEAL_SLOTS,
+  DEFAULT_NOTIFICATION_PREFS,
   DietPlan,
   ExerciseDef,
   FoodItem,
   MealLog,
   MealSlotConfig,
+  NotificationCategory,
   PendingInvite,
   ProgressLog,
   Recipe,
@@ -50,6 +54,7 @@ import {
 } from '../types/calotrix.ts';
 import {
   acceptDpdpConsent,
+  checkIsAdmin,
   createUserDocumentsWithConsent,
   deleteAllUserAccountData,
   fetchUserDocuments,
@@ -59,7 +64,7 @@ import {
 } from '../services/firestoreService.ts';
 import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
 import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
-import { todayDateIso } from '../utils/image.ts';
+import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
 
 interface ToastState {
   id: string;
@@ -74,6 +79,7 @@ interface AppContextValue {
   emailVerificationPending: boolean;
   profile: UserProfile | null;
   privateInfo: UserPrivateInfo | null;
+  isAdmin: boolean;
   currentView: AppView;
   setCurrentView: (view: AppView) => void;
   openLegalView: (view: 'privacy_policy' | 'terms_of_service', returnTo?: AppView) => void;
@@ -124,6 +130,7 @@ interface AppContextValue {
   waterLogs: WaterLog[];
   customFoods: FoodItem[];
   allFoods: FoodItem[];
+  allExercises: ExerciseDef[];
   recipes: Recipe[];
   bookmarkedRecipeIds: string[];
   workoutPlans: WorkoutPlan[];
@@ -131,6 +138,7 @@ interface AppContextValue {
   workoutSessions: WorkoutSession[];
   progressLogs: ProgressLog[];
   weeklyCheckIns: WeeklyCheckIn[];
+  dailyAdherenceLogs: DailyAdherence[];
   clientLinks: TrainerLink[];
   trainerClientLinks: TrainerLink[];
   trainerNotes: TrainerNote[];
@@ -141,6 +149,12 @@ interface AppContextValue {
   trainerSharedWorkouts: WorkoutSession[];
   trainerSharedProgress: ProgressLog[];
   trainerSharedCheckIns: WeeklyCheckIn[];
+  trainerSharedAdherence: DailyAdherence[];
+  notifications: AppNotification[];
+  unreadNotificationCount: number;
+  pendingCoachParam: string;
+  pendingInviteId: string;
+  clearPendingInviteContext: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -189,9 +203,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [verifiedTick, setVerifiedTick] = useState(0);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [privateInfo, setPrivateInfo] = useState<UserPrivateInfo | null>(null);
-  const [currentView, setCurrentView] = useState<AppView>('welcome');
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [currentView, setCurrentView] = useState<AppView>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      return 'admin_dashboard';
+    }
+    return 'welcome';
+  });
   const [legalReturnView, setLegalReturnView] = useState<AppView>('welcome');
-  const [selectedDate, setSelectedDate] = useState<string>(todayDateIso());
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateIso(DEFAULT_TIMEZONE));
   const [selectedMealSlot, setSelectedMealSlot] = useState<string>('lunch');
   const [mealSwapContext, setMealSwapContext] = useState<{ slot: string; plannedFood: string } | null>(null);
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
@@ -229,6 +249,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [waterLogs, setWaterLogs] = useState<WaterLog[]>([]);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>([]);
   const [firestoreSystemFoods, setFirestoreSystemFoods] = useState<FoodItem[]>([]);
+  const [firestoreSystemExercises, setFirestoreSystemExercises] = useState<ExerciseDef[]>([]);
   const [userRecipes, setUserRecipes] = useState<Recipe[]>([]);
   const [bookmarkedRecipeIds, setBookmarkedRecipeIds] = useState<string[]>([]);
   const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([]);
@@ -236,6 +257,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [workoutSessions, setWorkoutSessions] = useState<WorkoutSession[]>([]);
   const [progressLogs, setProgressLogs] = useState<ProgressLog[]>([]);
   const [weeklyCheckIns, setWeeklyCheckIns] = useState<WeeklyCheckIn[]>([]);
+  const [dailyAdherenceLogs, setDailyAdherenceLogs] = useState<DailyAdherence[]>([]);
   const [clientLinks, setClientLinks] = useState<TrainerLink[]>([]);
   const [trainerClientLinks, setTrainerClientLinks] = useState<TrainerLink[]>([]);
   const [trainerNotes, setTrainerNotes] = useState<TrainerNote[]>([]);
@@ -246,6 +268,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [trainerSharedWorkouts, setTrainerSharedWorkouts] = useState<WorkoutSession[]>([]);
   const [trainerSharedProgress, setTrainerSharedProgress] = useState<ProgressLog[]>([]);
   const [trainerSharedCheckIns, setTrainerSharedCheckIns] = useState<WeeklyCheckIn[]>([]);
+  const [trainerSharedAdherence, setTrainerSharedAdherence] = useState<DailyAdherence[]>([]);
+  const [rawNotifications, setRawNotifications] = useState<AppNotification[]>([]);
+
+  const [pendingCoachParam, setPendingCoachParam] = useState<string>(() => {
+    try {
+      if (typeof window === 'undefined') return '';
+      const sp = new URLSearchParams(window.location.search);
+      return (sp.get('coach') || '').trim().toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [pendingInviteId, setPendingInviteId] = useState<string>(() => {
+    try {
+      if (typeof window === 'undefined') return '';
+      const sp = new URLSearchParams(window.location.search);
+      return (sp.get('invite') || '').trim();
+    } catch {
+      return '';
+    }
+  });
+  const clearPendingInviteContext = () => {
+    setPendingCoachParam('');
+    setPendingInviteId('');
+    try {
+      if (typeof window !== 'undefined' && window.location.search) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('coach');
+        url.searchParams.delete('invite');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch {
+      // Ignore history errors
+    }
+  };
 
   const showToast = (
     message: string,
@@ -284,13 +341,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentView(legalReturnView || (firebaseUser ? 'client_settings' : 'welcome'));
   };
 
-  const routeAfterProfileLoad = (p: UserProfile) => {
-    if (!p.dpdpConsentAt) {
+  const isAdminPathRequested = (): boolean =>
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
+
+  const routeAfterProfileLoad = (p: UserProfile, adminFlag = isAdmin) => {
+    if (isAdminPathRequested()) {
+      setCurrentView('admin_dashboard');
+    } else if (!p.dpdpConsentAt) {
       setCurrentView('dpdp_consent');
     } else if (!p.onboardingCompleted) {
       setCurrentView('role_choice');
+    } else if (pendingInviteId || pendingCoachParam) {
+      setCurrentView('connect_trainer');
     } else if (p.activeMode === 'trainer') {
       setCurrentView('trainer_today');
+    } else if (adminFlag && window.location.pathname === '/admin') {
+      setCurrentView('admin_dashboard');
     } else {
       setCurrentView('client_home');
     }
@@ -300,7 +366,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     Boolean(user && user.providerData.some((p) => p.providerId === 'password') && !user.emailVerified);
 
   const bootstrapAuthenticatedUser = async (user: User) => {
-    const existing = await fetchUserDocuments(user.uid);
+    const [existing, adminStatus] = await Promise.all([
+      fetchUserDocuments(user.uid),
+      checkIsAdmin(user.uid),
+    ]);
+    setIsAdmin(adminStatus);
     const consentInSession =
       preAuthConsentAccepted ||
       (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('calotrix_preauth_consent') === '1');
@@ -309,7 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProfile(existing.profile);
       setPrivateInfo(existing.privateInfo);
       identifyUser(user.uid, { role: existing.profile.role });
-      routeAfterProfileLoad(existing.profile);
+      routeAfterProfileLoad(existing.profile, adminStatus);
       return;
     }
 
@@ -328,14 +398,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           provider: user.providerData?.[0]?.providerId || 'unknown',
         });
       }
-      routeAfterProfileLoad(created.profile);
+      routeAfterProfileLoad(created.profile, adminStatus);
       return;
     }
 
     // Do NOT create users/{uid} or users/{uid}/private/pii until consent is accepted
     setProfile(existing.profile);
     setPrivateInfo(existing.privateInfo);
-    setCurrentView('dpdp_consent');
+    if (isAdminPathRequested()) {
+      setCurrentView('admin_dashboard');
+    } else {
+      setCurrentView('dpdp_consent');
+    }
   };
 
   // Listen to Firebase Auth state
@@ -346,11 +420,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setEmailVerificationPending(false);
         setProfile(null);
         setPrivateInfo(null);
+        setIsAdmin(false);
         setMealLogs([]);
         setSavedMeals([]);
         setWaterLogs([]);
         setCustomFoods([]);
         setFirestoreSystemFoods([]);
+        setFirestoreSystemExercises([]);
         setUserRecipes([]);
         setBookmarkedRecipeIds([]);
         setWorkoutPlans([]);
@@ -358,6 +434,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setWorkoutSessions([]);
         setProgressLogs([]);
         setWeeklyCheckIns([]);
+        setDailyAdherenceLogs([]);
         setClientLinks([]);
         setTrainerClientLinks([]);
         setTrainerNotes([]);
@@ -368,8 +445,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTrainerSharedWorkouts([]);
         setTrainerSharedProgress([]);
         setTrainerSharedCheckIns([]);
+        setTrainerSharedAdherence([]);
+        setRawNotifications([]);
         resetAnalyticsUser();
-        setCurrentView('welcome');
+        setCurrentView(isAdminPathRequested() ? 'admin_dashboard' : 'welcome');
         setAuthLoading(false);
         return;
       }
@@ -473,6 +552,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onSnapshot(
         query(collection(db, 'foods'), where('ownerId', '==', 'system')),
         (snap) => setFirestoreSystemFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'exercises'), where('ownerId', '==', 'system')),
+        (snap) => setFirestoreSystemExercises(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExerciseDef, 'id'>) }))),
         () => {}
       ),
       onSnapshot(
@@ -630,6 +714,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
         (snap) => setTrainerSharedCheckIns(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
+      ),
+      onSnapshot(
+        query(collection(db, 'dailyAdherence'), where('userId', '==', uid)),
+        (snap) => setDailyAdherenceLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'dailyAdherence'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) => setTrainerSharedAdherence(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'notifications'), where('userId', '==', uid)),
+        (snap) =>
+          setRawNotifications(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) })).sort(bySecDesc)
+          ),
+        () => {}
       ),
     ];
 
@@ -876,6 +978,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [...customFoods, ...Array.from(byId.values()).filter((f) => f.ownerId === 'system')];
   }, [customFoods, firestoreSystemFoods]);
 
+  const allExercises = useMemo(() => {
+    const byId = new Map<string, ExerciseDef>();
+    EXERCISE_LIBRARY.forEach((ex) => byId.set(ex.id, ex));
+    firestoreSystemExercises.forEach((ex) => byId.set(ex.id, ex));
+    return Array.from(byId.values());
+  }, [firestoreSystemExercises]);
+
+  const notifications = useMemo(() => {
+    const prefs = { ...DEFAULT_NOTIFICATION_PREFS, ...(profile?.notificationPrefs || {}) };
+    return rawNotifications.filter((n) => {
+      if (n.category === 'system') return true;
+      return prefs[n.category as keyof typeof prefs] !== false;
+    });
+  }, [rawNotifications, profile?.notificationPrefs]);
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
   const mealSlotConfigs = useMemo<MealSlotConfig[]>(() => {
     if (profile?.mealSlots && profile.mealSlots.length > 0) {
       return profile.mealSlots;
@@ -904,6 +1026,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     emailVerificationPending,
     profile,
     privateInfo,
+    isAdmin,
     currentView,
     setCurrentView,
     openLegalView,
@@ -952,6 +1075,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     waterLogs,
     customFoods,
     allFoods,
+    allExercises,
     recipes,
     bookmarkedRecipeIds,
     workoutPlans,
@@ -959,6 +1083,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     workoutSessions,
     progressLogs,
     weeklyCheckIns,
+    dailyAdherenceLogs,
     clientLinks,
     trainerClientLinks,
     trainerNotes,
@@ -969,6 +1094,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     trainerSharedWorkouts,
     trainerSharedProgress,
     trainerSharedCheckIns,
+    trainerSharedAdherence,
+    notifications,
+    unreadNotificationCount,
+    pendingCoachParam,
+    pendingInviteId,
+    clearPendingInviteContext,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

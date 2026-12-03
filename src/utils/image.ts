@@ -41,21 +41,45 @@ export async function compressImageFile(
   });
 }
 
-export function todayDateIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+export const DEFAULT_TIMEZONE = 'Asia/Kolkata';
+
+export function formatDateInTimeZone(date: Date, timeZone: string = DEFAULT_TIMEZONE): string {
+  const tz = (timeZone || DEFAULT_TIMEZONE).trim() || DEFAULT_TIMEZONE;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) {
+      return `${y}-${m}-${d}`;
+    }
+  } catch {
+    // Invalid timeZone string falls back to Asia/Kolkata
+    if (tz !== DEFAULT_TIMEZONE) {
+      return formatDateInTimeZone(date, DEFAULT_TIMEZONE);
+    }
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
-export function dateOffsetIso(offsetDays: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+export function todayDateIso(timeZone: string = DEFAULT_TIMEZONE): string {
+  return formatDateInTimeZone(new Date(), timeZone);
+}
+
+export function dateOffsetIso(offsetDays: number, timeZone: string = DEFAULT_TIMEZONE): string {
+  const baseIso = todayDateIso(timeZone);
+  const [y, m, d] = baseIso.split('-').map((n) => Number(n));
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0));
+  dt.setUTCDate(dt.getUTCDate() + offsetDays);
+  return dt.toISOString().slice(0, 10);
 }
 
 export function formatReadableDate(iso: string): string {

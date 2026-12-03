@@ -57,6 +57,10 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.status == 'active';
     }
 
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
     // 3. Connection health check (read-only specific doc)
     match /test/connection {
       allow get: if true;
@@ -71,7 +75,7 @@ service cloud.firestore {
           'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
           'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
           'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
-          'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
+          'timezone', 'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -107,15 +111,22 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'activeTrainerId', 128)
         && (!('mealSlots' in data) || (data.mealSlots is list && data.mealSlots.size() <= 12 && (data.mealSlots.size() == 0 || data.mealSlots[0] is map)))
         && isOptionalBool(data, 'restTimerMuted')
+        && isOptionalBoundedString(data, 'timezone', 64)
+        && (!('notificationPrefs' in data) || data.notificationPrefs is map)
         && (!('dpdpConsentAt' in data) || data.dpdpConsentAt is timestamp)
         && isOptionalBoundedString(data, 'dpdpConsentVersion', 32)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId) && isVerified() && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
@@ -131,7 +142,7 @@ service cloud.firestore {
           'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
           'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
           'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
-          'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
+          'timezone', 'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerified() && isOwner(userId);
 
@@ -175,7 +186,7 @@ service cloud.firestore {
 
     match /trainerCodes/{code} {
       allow get: if isValidId(code) && isSignedIn();
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isValidId(code) && isVerified()
         && isValidTrainerCode(incoming(), code)
         && incoming().updatedAt == request.time;
@@ -197,7 +208,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'trainerId', 'clientId', 'clientName', 'trainerName', 'clientGoal', 'status',
           'shareFood', 'shareWorkouts', 'shareWeight', 'sharePhotos',
-          'attentionStatus', 'attentionReason', 'createdAt', 'updatedAt'
+          'dismissedAlerts', 'attentionStatus', 'attentionReason', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.trainerId)
         && isValidId(data.clientId)
@@ -205,11 +216,12 @@ service cloud.firestore {
         && isBoundedString(data.clientName, 1, 100)
         && isBoundedString(data.trainerName, 1, 100)
         && isOptionalBoundedString(data, 'clientGoal', 100)
-        && data.status in ['active', 'disconnected']
+        && data.status in ['active', 'disconnected', 'paused', 'ended']
         && data.shareFood is bool
         && data.shareWorkouts is bool
         && data.shareWeight is bool
         && data.sharePhotos is bool
+        && (!('dismissedAlerts' in data) || (data.dismissedAlerts is list && data.dismissedAlerts.size() <= 100 && (data.dismissedAlerts.size() == 0 || data.dismissedAlerts[0] is string)))
         && (!('attentionStatus' in data) || data.attentionStatus in ['none', 'needs_attention', 'done'])
         && isOptionalBoundedString(data, 'attentionReason', 200)
         && data.createdAt is timestamp
@@ -218,9 +230,9 @@ service cloud.firestore {
 
     match /trainerLinks/{linkId} {
       allow get: if isValidId(linkId) && isSignedIn()
-        && (existing().clientId == request.auth.uid || existing().trainerId == request.auth.uid);
+        && (existing().clientId == request.auth.uid || existing().trainerId == request.auth.uid || isAdmin());
       allow list: if isSignedIn()
-        && (existing().clientId == request.auth.uid || existing().trainerId == request.auth.uid);
+        && (existing().clientId == request.auth.uid || existing().trainerId == request.auth.uid || isAdmin());
       allow create: if isValidId(linkId) && isVerified()
         && isValidTrainerLink(incoming())
         && (incoming().clientId == request.auth.uid || incoming().trainerId == request.auth.uid)
@@ -236,7 +248,7 @@ service cloud.firestore {
           (existing().clientId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'shareFood', 'shareWorkouts', 'shareWeight', 'sharePhotos', 'clientName', 'clientGoal', 'updatedAt'])) ||
           (existing().trainerId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attentionStatus', 'attentionReason', 'clientName', 'clientGoal', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dismissedAlerts', 'attentionStatus', 'attentionReason', 'clientName', 'clientGoal', 'updatedAt']))
         );
       allow delete: if isValidId(linkId) && isVerified()
         && (existing().clientId == request.auth.uid || existing().trainerId == request.auth.uid);
@@ -268,15 +280,14 @@ service cloud.firestore {
       allow delete: if isValidId(noteId) && isVerified() && existing().trainerId == request.auth.uid;
     }
 
-    // 8. Foods (Custom User Foods + Read-Only System Catalog)
-    function isValidFood(data) {
+    // 8. Foods (Custom User Foods + Admin-Editable System Catalog)
+    function isValidFoodShape(data) {
       return data.keys().hasAll(['ownerId', 'name', 'servingLabel', 'calories', 'protein', 'carbs', 'fat', 'createdAt'])
         && data.keys().hasOnly([
           'ownerId', 'name', 'brand', 'servingLabel', 'servingGrams',
           'calories', 'protein', 'carbs', 'fat', 'per100g', 'householdMeasures',
-          'category', 'barcode', 'isFavorite', 'createdAt'
+          'verified', 'category', 'barcode', 'isFavorite', 'createdAt'
         ])
-        && data.ownerId == request.auth.uid
         && isBoundedString(data.name, 1, 120)
         && isOptionalBoundedString(data, 'brand', 100)
         && isBoundedString(data.servingLabel, 1, 60)
@@ -293,31 +304,88 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    match /foods/{foodId} {
-      allow get: if isValidId(foodId) && isSignedIn() && (existing().ownerId == request.auth.uid || existing().ownerId == 'system');
-      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || existing().ownerId == 'system');
-      allow create: if isValidId(foodId) && isVerified() && isValidFood(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(foodId) && isVerified() && existing().ownerId == request.auth.uid
-        && isValidFood(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat',
-          'per100g', 'householdMeasures', 'category', 'barcode', 'isFavorite'
-        ]);
-      allow delete: if isValidId(foodId) && isVerified() && existing().ownerId == request.auth.uid;
+    function isValidFood(data) {
+      return isValidFoodShape(data)
+        && data.ownerId == request.auth.uid
+        && (!('verified' in data) || data.verified == false);
     }
 
-    // 9. Meal Logs (with Trainer Sharing Guard, Extra Slots/Times & Estimate Metadata)
+    function isValidAdminFood(data) {
+      return isValidFoodShape(data)
+        && (data.ownerId == 'system' || isValidId(data.ownerId))
+        && isOptionalBool(data, 'verified');
+    }
+
+    match /foods/{foodId} {
+      allow get: if isValidId(foodId) && isSignedIn() && (existing().ownerId == request.auth.uid || existing().ownerId == 'system' || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || existing().ownerId == 'system' || isAdmin());
+      allow create: if isValidId(foodId) && isVerified()
+        && incoming().createdAt == request.time
+        && (
+          isValidFood(incoming()) ||
+          (isAdmin() && isValidAdminFood(incoming()))
+        );
+      allow update: if isValidId(foodId) && isVerified()
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (existing().ownerId == request.auth.uid
+            && isValidFood(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat',
+              'per100g', 'householdMeasures', 'verified', 'category', 'barcode', 'isFavorite'
+            ])) ||
+          (isAdmin()
+            && isValidAdminFood(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat',
+              'per100g', 'householdMeasures', 'verified', 'category', 'barcode', 'isFavorite'
+            ]))
+        );
+      allow delete: if isValidId(foodId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 8b. Exercises Catalog (System Read-Only for users, Admin-Editable)
+    function isValidExercise(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'muscleGroup', 'targetMuscles', 'difficulty', 'equipment'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'muscleGroup', 'targetMuscles', 'difficulty',
+          'secondaryMuscles', 'equipment', 'instructions', 'commonMistakes', 'clipId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == 'system'
+        && isBoundedString(data.name, 1, 140)
+        && isBoundedString(data.muscleGroup, 1, 40)
+        && data.targetMuscles is list && data.targetMuscles.size() <= 10
+        && (data.targetMuscles.size() == 0 || data.targetMuscles[0] is string)
+        && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && isOptionalBoundedString(data, 'secondaryMuscles', 120)
+        && isBoundedString(data.equipment, 1, 80)
+        && (!('instructions' in data) || (data.instructions is list && data.instructions.size() <= 20))
+        && (!('commonMistakes' in data) || (data.commonMistakes is list && data.commonMistakes.size() <= 15))
+        && isOptionalBoundedString(data, 'clipId', 80)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    match /exercises/{exerciseId} {
+      allow get: if isValidId(exerciseId) && isSignedIn() && (existing().ownerId == 'system' || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == 'system' || isAdmin());
+      allow create, update: if isValidId(exerciseId) && isVerified() && isAdmin() && isValidExercise(incoming());
+      allow delete: if isValidId(exerciseId) && isVerified() && isAdmin();
+    }
+
+    // 9. Meal Logs (with Trainer Sharing Guard, Extra Slots/Times, Estimate & Trainer Comment)
     function isValidMealLog(data) {
       return data.keys().hasAll(['userId', 'logDate', 'mealSlot', 'foodName', 'calories', 'protein', 'carbs', 'fat', 'source', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'userId', 'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
           'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
           'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
-          'photoUrl', 'coachNote', 'createdAt', 'updatedAt'
+          'photoUrl', 'coachNote', 'trainerComment', 'trainerCommentAt', 'trainerCommentBy',
+          'createdAt', 'updatedAt'
         ])
-        && data.userId == request.auth.uid
+        && isValidId(data.userId)
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBool(data, 'sharedWithTrainer')
         && data.logDate is string && data.logDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -338,6 +406,9 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'replacedPlannedFood', 150)
         && isOptionalBoundedString(data, 'photoUrl', 2000)
         && isOptionalBoundedString(data, 'coachNote', 500)
+        && isOptionalBoundedString(data, 'trainerComment', 500)
+        && (!('trainerCommentAt' in data) || data.trainerCommentAt is timestamp)
+        && isOptionalBoundedString(data, 'trainerCommentBy', 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -348,21 +419,33 @@ service cloud.firestore {
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow create: if isValidId(logId) && isVerified()
+        && incoming().userId == request.auth.uid
         && isValidMealLog(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(logId) && isVerified()
-        && existing().userId == request.auth.uid
         && isValidMealLog(incoming())
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
-          'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
-          'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
-          'photoUrl', 'coachNote', 'updatedAt'
-        ]);
+        && (
+          (existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
+              'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
+              'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
+              'photoUrl', 'coachNote', 'updatedAt'
+            ])) ||
+          (existing().trainerId == request.auth.uid
+            && existing().sharedWithTrainer == true
+            && hasActiveTrainerLink(request.auth.uid, existing().userId)
+            && incoming().trainerCommentBy == request.auth.uid
+            && incoming().trainerCommentAt == request.time
+            && isBoundedString(incoming().trainerComment, 1, 500)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'trainerComment', 'trainerCommentAt', 'trainerCommentBy', 'updatedAt'
+            ]))
+        );
       allow delete: if isValidId(logId) && isVerified() && existing().userId == request.auth.uid;
     }
 
@@ -497,7 +580,7 @@ service cloud.firestore {
     // 12. Workout Plans & Diet Plans
     function isValidWorkoutPlan(data) {
       return data.keys().hasAll(['ownerId', 'title', 'weeksCount', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'folder', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBoundedString(data, 'clientId', 128)
@@ -505,6 +588,7 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'goalTag', 60)
         && isOptionalBoundedString(data, 'level', 40)
         && (data.weeksCount is int || data.weeksCount is float)
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && isOptionalBoundedString(data, 'folder', 60)
         && data.isTemplate is bool
         && data.days is list && data.days.size() <= 14
@@ -528,13 +612,13 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'folder', 'isTemplate', 'days', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'updatedAt']);
       allow delete: if isValidId(planId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
     function isValidDietPlan(data) {
       return data.keys().hasAll(['ownerId', 'title', 'targetKcal', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBoundedString(data, 'clientId', 128)
@@ -543,6 +627,7 @@ service cloud.firestore {
         && isOptionalNumber(data, 'targetProtein')
         && isOptionalNumber(data, 'targetCarbs')
         && isOptionalNumber(data, 'targetFat')
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && isOptionalBool(data, 'isVegetarian')
         && isOptionalBoundedString(data, 'folder', 60)
         && data.isTemplate is bool
@@ -567,15 +652,19 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'updatedAt']);
       allow delete: if isValidId(planId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
     // 13. Workout Sessions
     function isValidWorkoutSession(data) {
       return data.keys().hasAll(['userId', 'title', 'sessionDate', 'durationSec', 'totalVolumeKg', 'exercises', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'trainerId', 'sharedWithTrainer', 'planId', 'title', 'sessionDate', 'durationSec', 'totalVolumeKg', 'prsCount', 'exercises', 'notes', 'createdAt'])
-        && data.userId == request.auth.uid
+        && data.keys().hasOnly([
+          'userId', 'trainerId', 'sharedWithTrainer', 'planId', 'title', 'sessionDate',
+          'durationSec', 'totalVolumeKg', 'prsCount', 'exercises', 'notes',
+          'trainerComment', 'trainerCommentAt', 'trainerCommentBy', 'createdAt'
+        ])
+        && isValidId(data.userId)
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBool(data, 'sharedWithTrainer')
         && isOptionalBoundedString(data, 'planId', 128)
@@ -587,6 +676,9 @@ service cloud.firestore {
         && data.exercises is list && data.exercises.size() <= 30
         && (data.exercises.size() == 0 || data.exercises[0] is map)
         && isOptionalBoundedString(data, 'notes', 1000)
+        && isOptionalBoundedString(data, 'trainerComment', 500)
+        && (!('trainerCommentAt' in data) || data.trainerCommentAt is timestamp)
+        && isOptionalBoundedString(data, 'trainerCommentBy', 128)
         && data.createdAt is timestamp;
     }
 
@@ -595,12 +687,25 @@ service cloud.firestore {
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
-      allow create: if isValidId(sessionId) && isVerified() && isValidWorkoutSession(incoming()) && incoming().createdAt == request.time;
-      allow update: if isValidId(sessionId) && isVerified() && existing().userId == request.auth.uid
+      allow create: if isValidId(sessionId) && isVerified()
+        && incoming().userId == request.auth.uid
+        && isValidWorkoutSession(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(sessionId) && isVerified()
         && isValidWorkoutSession(incoming())
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'sharedWithTrainer', 'notes', 'durationSec', 'totalVolumeKg', 'prsCount', 'exercises']);
+        && (
+          (existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'sharedWithTrainer', 'notes', 'durationSec', 'totalVolumeKg', 'prsCount', 'exercises'])) ||
+          (existing().trainerId == request.auth.uid
+            && existing().sharedWithTrainer == true
+            && hasActiveTrainerLink(request.auth.uid, existing().userId)
+            && incoming().trainerCommentBy == request.auth.uid
+            && incoming().trainerCommentAt == request.time
+            && isBoundedString(incoming().trainerComment, 1, 500)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['trainerComment', 'trainerCommentAt', 'trainerCommentBy']))
+        );
       allow delete: if isValidId(sessionId) && isVerified() && existing().userId == request.auth.uid;
     }
 
@@ -634,7 +739,12 @@ service cloud.firestore {
 
     function isValidWeeklyCheckIn(data) {
       return data.keys().hasAll(['userId', 'weekNumber', 'weightKg', 'energyLevel', 'mood', 'reviewedByTrainer', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'trainerId', 'sharedWithTrainer', 'weekNumber', 'weightKg', 'waistCm', 'energyLevel', 'mood', 'frontPhotoId', 'sidePhotoId', 'backPhotoId', 'note', 'reviewedByTrainer', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'trainerId', 'sharedWithTrainer', 'weekNumber', 'weightKg', 'waistCm',
+          'energyLevel', 'mood', 'frontPhotoId', 'sidePhotoId', 'backPhotoId', 'note',
+          'reviewedByTrainer', 'trainerComment', 'trainerCommentAt', 'trainerCommentBy',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(data.userId)
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBool(data, 'sharedWithTrainer')
@@ -648,6 +758,9 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'backPhotoId', 500)
         && isOptionalBoundedString(data, 'note', 1000)
         && data.reviewedByTrainer is bool
+        && isOptionalBoundedString(data, 'trainerComment', 500)
+        && (!('trainerCommentAt' in data) || data.trainerCommentAt is timestamp)
+        && isOptionalBoundedString(data, 'trainerCommentBy', 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -671,7 +784,9 @@ service cloud.firestore {
           (existing().userId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['sharedWithTrainer', 'weightKg', 'waistCm', 'energyLevel', 'mood', 'frontPhotoId', 'sidePhotoId', 'backPhotoId', 'note', 'updatedAt'])) ||
           (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['reviewedByTrainer', 'updatedAt']))
+            && hasActiveTrainerLink(request.auth.uid, existing().userId)
+            && (!('trainerComment' in incoming()) || (incoming().trainerCommentBy == request.auth.uid && incoming().trainerCommentAt == request.time))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reviewedByTrainer', 'trainerComment', 'trainerCommentAt', 'trainerCommentBy', 'updatedAt']))
         );
       allow delete: if isValidId(checkInId) && isVerified() && existing().userId == request.auth.uid;
     }
@@ -739,19 +854,51 @@ service cloud.firestore {
       }
     }
 
-    // 16. Pending Invites
+    // 16. Pending Invites (with expiry, acceptedBy, consent token)
+    function isValidPendingInvite(data) {
+      return data.keys().hasAll(['trainerId', 'clientName', 'contact', 'referralCode', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'trainerId', 'trainerName', 'clientName', 'contact', 'referralCode',
+          'inviteToken', 'expiresAt', 'acceptedBy', 'acceptedAt', 'status', 'createdAt'
+        ])
+        && isValidId(data.trainerId)
+        && isOptionalBoundedString(data, 'trainerName', 100)
+        && isBoundedString(data.clientName, 1, 100)
+        && isBoundedString(data.contact, 1, 150)
+        && isBoundedString(data.referralCode, 3, 32)
+        && isOptionalBoundedString(data, 'inviteToken', 64)
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && isOptionalBoundedString(data, 'acceptedBy', 128)
+        && (!('acceptedAt' in data) || data.acceptedAt is timestamp)
+        && data.status in ['pending', 'accepted', 'expired', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
     match /pendingInvites/{inviteId} {
-      allow get: if isValidId(inviteId) && isSignedIn() && existing().trainerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().trainerId == request.auth.uid;
+      allow get: if isValidId(inviteId) && isSignedIn();
+      allow list: if isSignedIn()
+        && (existing().trainerId == request.auth.uid || existing().acceptedBy == request.auth.uid);
       allow create: if isValidId(inviteId) && isVerified()
-        && incoming().keys().hasAll(['trainerId', 'clientName', 'contact', 'referralCode', 'status', 'createdAt'])
-        && incoming().keys().hasOnly(['trainerId', 'clientName', 'contact', 'referralCode', 'status', 'createdAt'])
+        && isValidPendingInvite(incoming())
         && incoming().trainerId == request.auth.uid
-        && isBoundedString(incoming().clientName, 1, 100)
-        && isBoundedString(incoming().contact, 1, 150)
-        && isBoundedString(incoming().referralCode, 3, 32)
-        && incoming().status in ['pending', 'accepted']
+        && incoming().status == 'pending'
         && incoming().createdAt == request.time;
+      allow update: if isValidId(inviteId) && isVerified()
+        && isValidPendingInvite(incoming())
+        && incoming().trainerId == existing().trainerId
+        && incoming().referralCode == existing().referralCode
+        && incoming().createdAt == existing().createdAt
+        && (
+          (existing().status == 'pending'
+            && existing().trainerId != request.auth.uid
+            && incoming().status == 'accepted'
+            && incoming().acceptedBy == request.auth.uid
+            && incoming().acceptedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedBy', 'acceptedAt'])) ||
+          (existing().trainerId == request.auth.uid
+            && incoming().status in ['pending', 'expired', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiresAt']))
+        );
       allow delete: if isValidId(inviteId) && isVerified() && existing().trainerId == request.auth.uid;
     }
 
@@ -805,15 +952,15 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
-    // 20. AI Scan Cost & Usage Audit Logs
+    // 20. AI Scan Cost & Usage Audit Logs (narrow read for Admin analytics)
     match /ai_scans/{scanId} {
-      allow get: if isValidId(scanId) && isSignedIn() && existing().userId == request.auth.uid;
-      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow get: if isValidId(scanId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(scanId) && isVerified()
         && incoming().keys().hasAll(['userId', 'scanType', 'model', 'itemCount', 'estimatedCostUsd', 'estimatedCostInr', 'createdAt'])
-        && incoming().keys().hasOnly(['userId', 'scanType', 'model', 'itemCount', 'promptTokens', 'outputTokens', 'estimatedCostUsd', 'estimatedCostInr', 'createdAt'])
+        && incoming().keys().hasOnly(['userId', 'scanType', 'model', 'itemCount', 'promptTokens', 'outputTokens', 'estimatedCostUsd', 'estimatedCostInr', 'unmatchedFoods', 'createdAt'])
         && incoming().userId == request.auth.uid
-        && incoming().scanType in ['meal_photo', 'import_plan']
+        && incoming().scanType in ['meal_photo', 'import_plan', 'weekly_summary']
         && isBoundedString(incoming().model, 2, 80)
         && (incoming().itemCount is int && incoming().itemCount >= 0 && incoming().itemCount <= 100)
         && isOptionalNumber(incoming(), 'promptTokens')
@@ -822,9 +969,138 @@ service cloud.firestore {
         && incoming().estimatedCostUsd >= 0
         && (incoming().estimatedCostInr is int || incoming().estimatedCostInr is float)
         && incoming().estimatedCostInr >= 0
+        && (!('unmatchedFoods' in incoming()) || (incoming().unmatchedFoods is list && incoming().unmatchedFoods.size() <= 20 && (incoming().unmatchedFoods.size() == 0 || incoming().unmatchedFoods[0] is string)))
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(scanId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    // 21. Daily Adherence Precomputed Rollups (Client-written per activity, Trainer-read)
+    function isValidDailyAdherence(data) {
+      return data.keys().hasAll([
+          'userId', 'date', 'workoutDone', 'calorieHit', 'proteinHit', 'foodLogged',
+          'trainerId', 'sharedWithTrainer', 'lastActive', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'date', 'workoutDone', 'calorieHit', 'proteinHit', 'foodLogged',
+          'weightLogged', 'caloriesConsumed', 'proteinConsumed',
+          'trainerId', 'sharedWithTrainer', 'lastActive', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.workoutDone is bool
+        && data.calorieHit is bool
+        && data.proteinHit is bool
+        && data.foodLogged is bool
+        && isOptionalBool(data, 'weightLogged')
+        && isOptionalNumber(data, 'caloriesConsumed')
+        && isOptionalNumber(data, 'proteinConsumed')
+        && isOptionalBoundedString(data, 'trainerId', 128)
+        && data.sharedWithTrainer is bool
+        && data.lastActive is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /dailyAdherence/{docId} {
+      allow get: if isValidId(docId) && isSignedIn()
+        && (existing().userId == request.auth.uid
+          || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+      allow list: if isSignedIn()
+        && (existing().userId == request.auth.uid
+          || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+      allow create: if isValidId(docId) && isVerified()
+        && incoming().userId == request.auth.uid
+        && docId == (request.auth.uid + '_' + incoming().date)
+        && isValidDailyAdherence(incoming())
+        && incoming().lastActive == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isVerified()
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().date == existing().date
+        && isValidDailyAdherence(incoming())
+        && incoming().lastActive == request.time
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    // 22. In-App Notifications Center (prefs + per-sender rate limits; no FCM push yet)
+    function recipientAllowsNotification(userId, category) {
+      return !exists(/databases/$(database)/documents/users/$(userId))
+        || !('notificationPrefs' in get(/databases/$(database)/documents/users/$(userId)).data)
+        || !(category in get(/databases/$(database)/documents/users/$(userId)).data.notificationPrefs)
+        || get(/databases/$(database)/documents/users/$(userId)).data.notificationPrefs[category] != false;
+    }
+
+    match /notificationRateLimits/{senderId} {
+      allow get: if isValidId(senderId) && isOwner(senderId);
+      allow list: if false;
+      allow create: if isValidId(senderId) && isVerified() && isOwner(senderId)
+        && incoming().keys().hasAll(['senderId', 'lastSentAt', 'windowStart', 'count'])
+        && incoming().keys().hasOnly(['senderId', 'lastSentAt', 'windowStart', 'count'])
+        && incoming().senderId == senderId
+        && incoming().lastSentAt == request.time
+        && incoming().windowStart == request.time
+        && incoming().count == 1;
+      allow update: if isValidId(senderId) && isVerified() && isOwner(senderId)
+        && incoming().keys().hasAll(['senderId', 'lastSentAt', 'windowStart', 'count'])
+        && incoming().keys().hasOnly(['senderId', 'lastSentAt', 'windowStart', 'count'])
+        && incoming().senderId == existing().senderId
+        && incoming().lastSentAt == request.time
+        && (
+          (incoming().windowStart == request.time
+            && incoming().count == 1
+            && request.time >= existing().windowStart + duration.value(50, 's')) ||
+          (incoming().windowStart == existing().windowStart
+            && incoming().count is int
+            && incoming().count == existing().count + 1
+            && incoming().count <= 15)
+        );
+      allow delete: if isValidId(senderId) && isVerified() && isOwner(senderId);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'senderId', 'category', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'senderId', 'category', 'title', 'body', 'read', 'targetView', 'relatedId', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.senderId)
+        && data.category in ['plans', 'comments', 'alerts', 'checkins', 'invites', 'system']
+        && isBoundedString(data.title, 1, 120)
+        && isBoundedString(data.body, 1, 400)
+        && data.read is bool
+        && isOptionalBoundedString(data, 'targetView', 60)
+        && isOptionalBoundedString(data, 'relatedId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isValidId(notificationId) && isVerified()
+        && isValidNotification(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && recipientAllowsNotification(incoming().userId, incoming().category)
+        && existsAfter(/databases/$(database)/documents/notificationRateLimits/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/notificationRateLimits/$(request.auth.uid)).data.lastSentAt == request.time
+        && getAfter(/databases/$(database)/documents/notificationRateLimits/$(request.auth.uid)).data.count <= 15
+        && (
+          incoming().userId == request.auth.uid ||
+          hasActiveTrainerLink(request.auth.uid, incoming().userId) ||
+          hasActiveTrainerLink(incoming().userId, request.auth.uid)
+        );
+      allow update: if isValidId(notificationId) && isVerified()
+        && existing().userId == request.auth.uid
+        && isValidNotification(incoming())
+        && incoming().userId == existing().userId
+        && incoming().senderId == existing().senderId
+        && incoming().category == existing().category
+        && incoming().title == existing().title
+        && incoming().body == existing().body
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isVerified() && existing().userId == request.auth.uid;
     }
   }
 }

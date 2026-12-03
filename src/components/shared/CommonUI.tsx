@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import { VERIFIED_INDIAN_FOODS } from '../../data/catalog.ts';
+import { auth } from '../../lib/firebase.ts';
 import {
   createCustomFood,
   createMealLog,
   createProgressLog,
+  markAllNotificationsRead,
+  markNotificationRead,
   setWaterLog,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
@@ -198,7 +201,7 @@ export const ClientBottomNav: React.FC<{ active: AppView }> = ({ active }) => {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] md:max-w-[540px] z-30 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-t border-light-border dark:border-dark-border px-2 pt-2 pb-4 rounded-t-lg md:rounded-t-xl"
+      className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] md:max-w-[540px] z-30 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-t border-light-border dark:border-dark-border px-2 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] rounded-t-lg md:rounded-t-xl"
     >
       <div className="grid grid-cols-5 items-end">
         {items.slice(0, 2).map((it) => {
@@ -589,8 +592,21 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
     setSearching(true);
     setLookupAttempted(true);
     try {
-      const res = await fetch(`/api/barcode/${encodeURIComponent(cleanCode)}`);
-      const data = (await res.json()) as { found?: boolean; product?: OffBarcodeProduct };
+      const token = await auth.currentUser?.getIdToken().catch(() => '');
+      const res = await fetch(`/api/barcode/${encodeURIComponent(cleanCode)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.status === 429) {
+        showToast('Barcode lookup rate limit reached. Try again in a minute.', 'error');
+        setShowManual(true);
+        return;
+      }
+      if (res.status === 401) {
+        showToast('Sign in required for online barcode lookup.', 'error');
+        setShowManual(true);
+        return;
+      }
+      const data = (await res.json()) as { found?: boolean; product?: OffBarcodeProduct & { verified?: boolean } };
       if (res.ok && data.found && data.product) {
         setOffProduct(data.product);
       } else {
@@ -606,8 +622,8 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
   const handleLogFood = async (
     food: Pick<
       FoodItem,
-      'name' | 'brand' | 'servingLabel' | 'servingGrams' | 'calories' | 'protein' | 'carbs' | 'fat' | 'per100g' | 'householdMeasures' | 'barcode'
-    > & { id?: string },
+      'name' | 'brand' | 'servingLabel' | 'servingGrams' | 'calories' | 'protein' | 'carbs' | 'fat' | 'per100g' | 'householdMeasures' | 'barcode' | 'verified'
+    > & { id?: string; isEstimate?: boolean },
     shouldSaveCustom = false
   ) => {
     if (!firebaseUser) return;
@@ -630,8 +646,10 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
           category: 'Packaged',
           barcode: food.barcode || cleanCode,
           isFavorite: false,
+          verified: false,
         });
       }
+      const isEst = food.isEstimate !== undefined ? food.isEstimate : !food.verified;
       await createMealLog({
         userId: firebaseUser.uid,
         trainerId: activeLink?.trainerId || '',
@@ -650,7 +668,7 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
         source: 'barcode',
         status: 'logged',
         ...(matchedFoodId ? { matchedFoodId } : {}),
-        isEstimate: false,
+        isEstimate: isEst,
       });
       showToast(`Logged ${food.name}`, 'success');
       onClose();
@@ -729,7 +747,18 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
         {localMatched ? (
           <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex items-center justify-between gap-2">
             <div>
-              <p className="font-semibold text-body-md">{localMatched.name}</p>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <p className="font-semibold text-body-md">{localMatched.name}</p>
+                <span
+                  className={`px-1.5 py-0.5 rounded-sm text-label-sm font-semibold ${
+                    localMatched.verified
+                      ? 'bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success'
+                      : 'bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning'
+                  }`}
+                >
+                  {localMatched.verified ? 'Verified' : 'Estimate-quality'}
+                </span>
+              </div>
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
                 {localMatched.servingLabel} · {localMatched.calories} kcal · P {localMatched.protein}g
               </p>
@@ -747,9 +776,14 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
           <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex flex-col gap-2.5">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                  Open Food Facts · {offProduct.brand}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                    Open Food Facts · {offProduct.brand}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
+                    Estimate-quality
+                  </span>
+                </div>
                 <p className="font-semibold text-body-md">{offProduct.name}</p>
                 <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
                   {offProduct.servingLabel} · {offProduct.calories} kcal · P {offProduct.protein}g · C {offProduct.carbs}g · F {offProduct.fat}g
@@ -768,7 +802,7 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
             <button
               type="button"
               disabled={saving}
-              onClick={() => handleLogFood({ ...offProduct, id: `off-${offProduct.barcode}` }, saveToMyFoods)}
+              onClick={() => handleLogFood({ ...offProduct, id: `off-${offProduct.barcode}`, verified: false, isEstimate: true }, saveToMyFoods)}
               className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
             >
               {saving ? 'Logging...' : 'Log product'}
@@ -892,3 +926,113 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
     </div>
   );
 };
+
+export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ settingsView }) => {
+  const {
+    firebaseUser,
+    notifications,
+    unreadNotificationCount,
+    profile,
+    setCurrentView,
+  } = useApp();
+  const [open, setOpen] = useState(false);
+
+  const handleMarkAll = async () => {
+    if (!firebaseUser) return;
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+    if (unreadIds.length > 0) {
+      await markAllNotificationsRead(firebaseUser.uid, unreadIds);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label={`Notifications (${unreadNotificationCount} unread)`}
+        className="relative w-10 h-10 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+      >
+        <Icon name="notifications" className="text-[20px]" />
+        {unreadNotificationCount > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
+            {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border shadow-xl z-50 flex flex-col overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-light-border dark:border-dark-border flex items-center justify-between gap-2">
+              <span className="font-headline text-title-md">Notifications</span>
+              {unreadNotificationCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAll}
+                  className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+                >
+                  Mark all read
+                </button>
+              )}
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-light-border dark:divide-dark-border">
+              {notifications.length === 0 ? (
+                <p className="p-4 text-center text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                  No in-app notifications yet.
+                </p>
+              ) : (
+                notifications.slice(0, 20).map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={async () => {
+                      if (!n.read) {
+                        await markNotificationRead(n.id).catch(() => {});
+                      }
+                      setOpen(false);
+                      if (n.targetView) {
+                        setCurrentView(n.targetView as AppView);
+                      }
+                    }}
+                    className={`w-full text-left px-3.5 py-2.5 flex flex-col gap-0.5 hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised ${
+                      n.read ? 'opacity-70' : 'bg-light-primary/5 dark:bg-dark-primary/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text font-semibold">
+                        {n.category}
+                      </span>
+                      {!n.read && (
+                        <span className="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-label-md font-semibold">{n.title}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary line-clamp-2">
+                      {n.body}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setCurrentView(
+                  settingsView ||
+                    (profile?.activeMode === 'trainer' ? 'trainer_settings' : 'client_settings')
+                );
+              }}
+              className="px-3.5 py-2 border-t border-light-border dark:border-dark-border bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-text-secondary dark:text-dark-text-secondary text-center hover:text-light-text dark:hover:text-dark-text"
+            >
+              In-app notifications · Manage categories in Settings
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+

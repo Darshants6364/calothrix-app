@@ -37,6 +37,8 @@
         "activeTrainerId": { "type": "string", "maxLength": 128 },
         "mealSlots": { "type": "array" },
         "restTimerMuted": { "type": "boolean" },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "notificationPrefs": { "type": "object" },
         "dpdpConsentAt": { "type": "string", "format": "date-time" },
         "dpdpConsentVersion": { "type": "string", "maxLength": 32 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -88,6 +90,7 @@
         "sharePhotos": { "type": "boolean" },
         "attentionStatus": { "type": "string", "enum": ["none", "needs_attention", "done"] },
         "attentionReason": { "type": "string", "maxLength": 200 },
+        "dismissedAlerts": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -124,6 +127,7 @@
         "householdMeasures": { "type": "array" },
         "category": { "type": "string", "maxLength": 60 },
         "barcode": { "type": "string", "maxLength": 64 },
+        "verified": { "type": "boolean" },
         "isFavorite": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -155,6 +159,9 @@
         "replacedPlannedFood": { "type": "string", "maxLength": 150 },
         "photoUrl": { "type": "string", "maxLength": 2000 },
         "coachNote": { "type": "string", "maxLength": 500 },
+        "trainerComment": { "type": "string", "maxLength": 500 },
+        "trainerCommentAt": { "type": "string", "format": "date-time" },
+        "trainerCommentBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -240,6 +247,7 @@
         "goalTag": { "type": "string", "maxLength": 60 },
         "level": { "type": "string", "maxLength": 40 },
         "weeksCount": { "type": "number" },
+        "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "folder": { "type": "string", "maxLength": 60 },
         "isTemplate": { "type": "boolean" },
         "days": { "type": "array" },
@@ -262,6 +270,7 @@
         "targetProtein": { "type": "number" },
         "targetCarbs": { "type": "number" },
         "targetFat": { "type": "number" },
+        "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "isVegetarian": { "type": "boolean" },
         "folder": { "type": "string", "maxLength": 60 },
         "isTemplate": { "type": "boolean" },
@@ -288,6 +297,9 @@
         "prsCount": { "type": "number" },
         "exercises": { "type": "array" },
         "notes": { "type": "string", "maxLength": 1000 },
+        "trainerComment": { "type": "string", "maxLength": 500 },
+        "trainerCommentAt": { "type": "string", "format": "date-time" },
+        "trainerCommentBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "sessionDate", "durationSec", "totalVolumeKg", "exercises", "createdAt"]
@@ -327,6 +339,9 @@
         "backPhotoId": { "type": "string", "maxLength": 500 },
         "note": { "type": "string", "maxLength": 1000 },
         "reviewedByTrainer": { "type": "boolean" },
+        "trainerComment": { "type": "string", "maxLength": 500 },
+        "trainerCommentAt": { "type": "string", "format": "date-time" },
+        "trainerCommentBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -373,10 +388,15 @@
       "type": "object",
       "properties": {
         "trainerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerName": { "type": "string", "maxLength": 100 },
         "clientName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "contact": { "type": "string", "minLength": 1, "maxLength": 150 },
         "referralCode": { "type": "string", "minLength": 3, "maxLength": 32 },
-        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "inviteToken": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "acceptedBy": { "type": "string", "maxLength": 128 },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "expired", "cancelled"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["trainerId", "clientName", "contact", "referralCode", "status", "createdAt"]
@@ -430,16 +450,92 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "scanType": { "type": "string", "enum": ["meal_photo", "import_plan"] },
+        "scanType": { "type": "string", "enum": ["meal_photo", "import_plan", "weekly_summary"] },
         "model": { "type": "string", "maxLength": 80 },
         "itemCount": { "type": "number" },
         "promptTokens": { "type": "number" },
         "outputTokens": { "type": "number" },
         "estimatedCostUsd": { "type": "number" },
         "estimatedCostInr": { "type": "number" },
+        "unmatchedFoods": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "scanType", "model", "itemCount", "estimatedCostUsd", "estimatedCostInr", "createdAt"]
+    },
+    "ExerciseDef": {
+      "title": "ExerciseDef",
+      "description": "Read-only system exercise catalog item seeded into Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string", "maxLength": 140 },
+        "muscleGroup": { "type": "string", "maxLength": 40 },
+        "targetMuscles": { "type": "array" },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "equipment": { "type": "string", "maxLength": 80 },
+        "clipId": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["ownerId", "name", "muscleGroup", "targetMuscles", "difficulty", "equipment"]
+    },
+    "DailyAdherence": {
+      "title": "DailyAdherence",
+      "description": "Per-user per-date adherence summary written by client activity and read by trainers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "workoutDone": { "type": "boolean" },
+        "calorieHit": { "type": "boolean" },
+        "proteinHit": { "type": "boolean" },
+        "foodLogged": { "type": "boolean" },
+        "weightLogged": { "type": "boolean" },
+        "caloriesConsumed": { "type": "number" },
+        "proteinConsumed": { "type": "number" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "lastActive": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "workoutDone", "calorieHit", "proteinHit", "foodLogged", "trainerId", "sharedWithTrainer", "lastActive", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification item scoped to recipient userId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["plans", "comments", "alerts", "checkins", "invites", "system"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "targetView": { "type": "string", "maxLength": 60 },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderId", "category", "title", "body", "read", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Manually provisioned admin allowlist marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "note": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "NotificationRateLimit": {
+      "title": "NotificationRateLimit",
+      "description": "Per-sender sliding 1-minute notification rate-limit counter.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastSentAt": { "type": "string", "format": "date-time" },
+        "windowStart": { "type": "string", "format": "date-time" },
+        "count": { "type": "number" }
+      },
+      "required": ["senderId", "lastSentAt", "windowStart", "count"]
     }
   },
   "firestore": {
@@ -534,6 +630,26 @@
     "/ai_scans/{scanId}": {
       "schema": { "$ref": "#/entities/AiScanLog" },
       "description": "AI scan audit and estimated cost log."
+    },
+    "/exercises/{exerciseId}": {
+      "schema": { "$ref": "#/entities/ExerciseDef" },
+      "description": "Read-only seeded system exercise catalog."
+    },
+    "/dailyAdherence/{docId}": {
+      "schema": { "$ref": "#/entities/DailyAdherence" },
+      "description": "Precomputed daily adherence rollups keyed by {userId}_{date}."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "In-app notification feed items."
+    },
+    "/notificationRateLimits/{senderId}": {
+      "schema": { "$ref": "#/entities/NotificationRateLimit" },
+      "description": "Per-sender notification rate-limit counter."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Manually provisioned admin role allowlist (console-managed, no client writes)."
     }
   }
 }

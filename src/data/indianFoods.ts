@@ -603,6 +603,7 @@ export const VERIFIED_INDIAN_FOODS_DATA: FoodItem[] = RAW_INDIAN_FOODS.map(
   ([id, name, brand, category, servingLabel, servingGrams, kcal100, p100, c100, f100, extraMeasures, barcode]) => ({
     id,
     ownerId: 'system',
+    verified: id.startsWith('sys-'),
     name,
     brand,
     category,
