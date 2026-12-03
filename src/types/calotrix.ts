@@ -2,8 +2,29 @@ export type UserRole = 'client' | 'trainer';
 export type AppearanceMode = 'dark' | 'light' | 'system';
 export type UnitSystem = 'metric' | 'imperial';
 export type FitnessGoal = 'lose_fat' | 'build_muscle' | 'stay_fit' | 'eat_better';
-export type MealSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner';
+export type MealSlot = string;
 export type BiologicalSex = 'male' | 'female' | 'other';
+
+export interface MealSlotConfig {
+  id: MealSlot;
+  label: string;
+  timeLabel: string;
+}
+
+export const DEFAULT_MEAL_SLOTS: MealSlotConfig[] = [
+  { id: 'breakfast', label: 'Breakfast', timeLabel: '8:00 am' },
+  { id: 'lunch', label: 'Lunch', timeLabel: '1:00 pm' },
+  { id: 'snack', label: 'Snack', timeLabel: '4:30 pm' },
+  { id: 'dinner', label: 'Dinner', timeLabel: '8:00 pm' },
+];
+
+export const EXTRA_MEAL_SLOT_PRESETS: MealSlotConfig[] = [
+  { id: 'early_morning', label: 'Early Morning', timeLabel: '6:30 am' },
+  { id: 'mid_morning', label: 'Mid-Morning', timeLabel: '10:30 am' },
+  { id: 'pre_workout', label: 'Pre-Workout', timeLabel: '5:30 pm' },
+  { id: 'post_workout', label: 'Post-Workout', timeLabel: '7:00 pm' },
+  { id: 'late_night', label: 'Late Night', timeLabel: '10:00 pm' },
+];
 
 export const SAFETY_CALORIE_FLOORS: Record<BiologicalSex, number> = {
   female: 1200,
@@ -65,6 +86,8 @@ export interface UserProfile {
   proPlan?: 'free' | 'monthly' | 'yearly';
   coachAlerts?: boolean;
   activeTrainerId?: string;
+  mealSlots?: MealSlotConfig[];
+  restTimerMuted?: boolean;
   dpdpConsentAt?: unknown;
   dpdpConsentVersion?: string;
   createdAt?: unknown;
@@ -114,6 +137,18 @@ export interface TrainerNote {
   updatedAt?: unknown;
 }
 
+export interface FoodMacrosPer100g {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export interface FoodHouseholdMeasure {
+  label: string;
+  grams: number;
+}
+
 export interface FoodItem {
   id: string;
   ownerId: string;
@@ -125,6 +160,8 @@ export interface FoodItem {
   protein: number;
   carbs: number;
   fat: number;
+  per100g?: FoodMacrosPer100g;
+  householdMeasures?: FoodHouseholdMeasure[];
   category?: string;
   barcode?: string;
   isFavorite?: boolean;
@@ -137,6 +174,8 @@ export interface MealLog {
   sharedWithTrainer?: boolean;
   logDate: string;
   mealSlot: MealSlot;
+  slotLabel?: string;
+  mealTime?: string;
   foodName: string;
   servingLabel?: string;
   quantity?: number;
@@ -144,10 +183,39 @@ export interface MealLog {
   protein: number;
   carbs: number;
   fat: number;
-  source: 'manual' | 'ai_photo' | 'coach_plan' | 'recipe';
+  source: 'manual' | 'ai_photo' | 'coach_plan' | 'recipe' | 'saved_meal' | 'barcode';
   status: 'logged' | 'planned' | 'eaten' | 'swapped';
+  isEstimate?: boolean;
+  matchedFoodId?: string;
+  replacedPlannedFood?: string;
   photoUrl?: string;
   coachNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SavedMealItem {
+  foodId?: string;
+  foodName: string;
+  servingLabel: string;
+  grams?: number;
+  quantity: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
+export interface SavedMeal {
+  id: string;
+  userId: string;
+  name: string;
+  defaultSlot: MealSlot;
+  items: SavedMealItem[];
+  totalCalories: number;
+  totalProtein: number;
+  totalCarbs: number;
+  totalFat: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -159,6 +227,17 @@ export interface WaterLog {
   glasses: number;
 }
 
+export interface RecipeIngredientItem {
+  foodId?: string;
+  name: string;
+  grams: number;
+  measureLabel?: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
 export interface Recipe {
   id: string;
   ownerId: string;
@@ -167,26 +246,33 @@ export interface Recipe {
   servings: number;
   prepMin?: number;
   cookMin?: number;
+  mode?: 'manual' | 'calculated';
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
   ingredients: string[];
+  ingredientItems?: RecipeIngredientItem[];
   steps: string[];
   youtubeUrl?: string;
   tags?: string[];
   isPublic?: boolean;
 }
 
+export type ExerciseDifficulty = 'Beginner' | 'Intermediate' | 'Advanced';
+
 export interface ExerciseDef {
   id: string;
   name: string;
   muscleGroup: string;
+  targetMuscles: string[];
+  difficulty: ExerciseDifficulty;
   secondaryMuscles: string;
   equipment: string;
   instructions: string[];
   commonMistakes: string[];
   trainerVideoUrl?: string;
+  clipId?: string;
 }
 
 export interface PlanExercise {
@@ -197,6 +283,7 @@ export interface PlanExercise {
   reps: string;
   restSec: number;
   videoUrl?: string;
+  videoSource?: 'calotrix_3d' | 'trainer';
 }
 
 export interface WorkoutPlanDay {
@@ -224,6 +311,7 @@ export interface WorkoutPlan {
 
 export interface DietMealSlotItem {
   slot: MealSlot;
+  slotLabel?: string;
   timeLabel: string;
   summary: string;
   calories: number;
@@ -379,6 +467,11 @@ export interface AiDetectedFoodItem {
   fat: number;
   xPercent: number;
   yPercent: number;
+  matchedFoodId?: string;
+  matchedFoodName?: string;
+  isEstimate?: boolean;
+  grams?: number;
+  householdMeasure?: string;
 }
 
 export interface AiImportedMealItem {

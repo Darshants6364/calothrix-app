@@ -28,6 +28,7 @@ import {
   PendingInvite,
   ProgressLog,
   Recipe,
+  SavedMeal,
   TrainerCodeEntry,
   TrainerLink,
   TrainerNote,
@@ -159,7 +160,8 @@ export async function updateUserProfile(
       'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
       'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
       'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'dpdpConsentAt', 'dpdpConsentVersion',
+      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+      'dpdpConsentAt', 'dpdpConsentVersion',
     ];
     for (const key of allowed) {
       if (key in updates && (updates as Record<string, unknown>)[key] !== undefined) {
@@ -376,7 +378,7 @@ export async function createMealLog(
   const col = collection(db, 'mealLogs');
   const newRef = doc(col);
   try {
-    await setDoc(newRef, {
+    const payload: Record<string, unknown> = {
       userId: input.userId,
       trainerId: input.trainerId || '',
       sharedWithTrainer: Boolean(input.sharedWithTrainer),
@@ -385,17 +387,24 @@ export async function createMealLog(
       foodName: clamp(input.foodName, BLUEPRINT_LIMITS.MEAL_FOOD_NAME_MAX),
       servingLabel: clamp(input.servingLabel || '1 serving', 80),
       quantity: Number(input.quantity ?? 1),
-      calories: Math.round(Number(input.calories) || 0),
-      protein: Math.round(Number(input.protein) || 0),
-      carbs: Math.round(Number(input.carbs) || 0),
-      fat: Math.round(Number(input.fat) || 0),
+      calories: Math.max(0, Math.round(Number(input.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(input.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(input.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(input.fat) || 0)),
       source: input.source,
       status: input.status,
       photoUrl: clamp(input.photoUrl, 2000),
       coachNote: clamp(input.coachNote, 500),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (input.slotLabel) payload.slotLabel = clamp(input.slotLabel, 60);
+    if (input.mealTime) payload.mealTime = clamp(input.mealTime, 30);
+    if (input.isEstimate !== undefined) payload.isEstimate = Boolean(input.isEstimate);
+    if (input.matchedFoodId) payload.matchedFoodId = clamp(input.matchedFoodId, 128);
+    if (input.replacedPlannedFood) payload.replacedPlannedFood = clamp(input.replacedPlannedFood, 150);
+
+    await setDoc(newRef, payload);
     trackEvent('meal_logged', { source: input.source, calories: Math.round(Number(input.calories) || 0) });
     return newRef.id;
   } catch (error) {
@@ -406,15 +415,38 @@ export async function createMealLog(
 export async function updateMealLogStatus(
   logId: string,
   status: MealLog['status'],
-  foodOverride?: Partial<Pick<MealLog, 'foodName' | 'calories' | 'protein' | 'carbs' | 'fat'>>
+  foodOverride?: Partial<
+    Pick<
+      MealLog,
+      | 'foodName'
+      | 'servingLabel'
+      | 'calories'
+      | 'protein'
+      | 'carbs'
+      | 'fat'
+      | 'isEstimate'
+      | 'matchedFoodId'
+      | 'replacedPlannedFood'
+      | 'slotLabel'
+      | 'mealTime'
+    >
+  >
 ): Promise<void> {
   try {
     const clean: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
     if (foodOverride?.foodName !== undefined) clean.foodName = clamp(foodOverride.foodName, 150);
-    if (foodOverride?.calories !== undefined) clean.calories = Math.round(foodOverride.calories);
-    if (foodOverride?.protein !== undefined) clean.protein = Math.round(foodOverride.protein);
-    if (foodOverride?.carbs !== undefined) clean.carbs = Math.round(foodOverride.carbs);
-    if (foodOverride?.fat !== undefined) clean.fat = Math.round(foodOverride.fat);
+    if (foodOverride?.servingLabel !== undefined) clean.servingLabel = clamp(foodOverride.servingLabel, 80);
+    if (foodOverride?.calories !== undefined) clean.calories = Math.max(0, Math.round(foodOverride.calories));
+    if (foodOverride?.protein !== undefined) clean.protein = Math.max(0, Math.round(foodOverride.protein));
+    if (foodOverride?.carbs !== undefined) clean.carbs = Math.max(0, Math.round(foodOverride.carbs));
+    if (foodOverride?.fat !== undefined) clean.fat = Math.max(0, Math.round(foodOverride.fat));
+    if (foodOverride?.isEstimate !== undefined) clean.isEstimate = Boolean(foodOverride.isEstimate);
+    if (foodOverride?.matchedFoodId !== undefined) clean.matchedFoodId = clamp(foodOverride.matchedFoodId, 128);
+    if (foodOverride?.replacedPlannedFood !== undefined) {
+      clean.replacedPlannedFood = clamp(foodOverride.replacedPlannedFood, 150);
+    }
+    if (foodOverride?.slotLabel !== undefined) clean.slotLabel = clamp(foodOverride.slotLabel, 60);
+    if (foodOverride?.mealTime !== undefined) clean.mealTime = clamp(foodOverride.mealTime, 30);
     await updateDoc(doc(db, 'mealLogs', logId), clean);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `mealLogs/${logId}`);
@@ -426,6 +458,49 @@ export async function deleteMealLog(logId: string): Promise<void> {
     await deleteDoc(doc(db, 'mealLogs', logId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `mealLogs/${logId}`);
+  }
+}
+
+// --- Saved Meals ---
+export async function createSavedMeal(
+  input: Omit<SavedMeal, 'id' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const newRef = doc(collection(db, 'savedMeals'));
+  try {
+    const items = input.items.slice(0, 25).map((it) => ({
+      ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
+      foodName: clamp(it.foodName, 150),
+      servingLabel: clamp(it.servingLabel || '1 serving', 80),
+      ...(it.grams !== undefined ? { grams: Math.max(1, Math.round(it.grams)) } : {}),
+      quantity: Math.max(0.25, Number(it.quantity) || 1),
+      calories: Math.max(0, Math.round(Number(it.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(it.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(it.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(it.fat) || 0)),
+    }));
+    await setDoc(newRef, {
+      userId: input.userId,
+      name: clamp(input.name, 120),
+      defaultSlot: input.defaultSlot || 'lunch',
+      items,
+      totalCalories: Math.max(0, Math.round(Number(input.totalCalories) || 0)),
+      totalProtein: Math.max(0, Math.round(Number(input.totalProtein) || 0)),
+      totalCarbs: Math.max(0, Math.round(Number(input.totalCarbs) || 0)),
+      totalFat: Math.max(0, Math.round(Number(input.totalFat) || 0)),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return newRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `savedMeals/${newRef.id}`);
+  }
+}
+
+export async function deleteSavedMeal(mealId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'savedMeals', mealId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `savedMeals/${mealId}`);
   }
 }
 
@@ -449,21 +524,38 @@ export async function setWaterLog(userId: string, logDate: string, glasses: numb
 export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<string> {
   const newRef = doc(collection(db, 'foods'));
   try {
-    await setDoc(newRef, {
+    const servingGrams = Math.max(1, Number(input.servingGrams || 100));
+    const calories = Math.max(0, Math.round(Number(input.calories) || 0));
+    const protein = Math.max(0, Math.round(Number(input.protein) || 0));
+    const carbs = Math.max(0, Math.round(Number(input.carbs) || 0));
+    const fat = Math.max(0, Math.round(Number(input.fat) || 0));
+    const factor = 100 / servingGrams;
+    const per100g = input.per100g || {
+      calories: Math.round(calories * factor),
+      protein: Number((protein * factor).toFixed(1)),
+      carbs: Number((carbs * factor).toFixed(1)),
+      fat: Number((fat * factor).toFixed(1)),
+    };
+    const payload: Record<string, unknown> = {
       ownerId: input.ownerId,
       name: clamp(input.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
       brand: clamp(input.brand || 'Custom', 100),
       servingLabel: clamp(input.servingLabel || '100 g', 60),
-      servingGrams: Number(input.servingGrams || 100),
-      calories: Math.round(Number(input.calories) || 0),
-      protein: Math.round(Number(input.protein) || 0),
-      carbs: Math.round(Number(input.carbs) || 0),
-      fat: Math.round(Number(input.fat) || 0),
+      servingGrams,
+      calories,
+      protein,
+      carbs,
+      fat,
+      per100g,
       category: clamp(input.category || 'Custom', 60),
       barcode: clamp(input.barcode, 64),
       isFavorite: Boolean(input.isFavorite),
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.householdMeasures?.length) {
+      payload.householdMeasures = input.householdMeasures.slice(0, 8);
+    }
+    await setDoc(newRef, payload);
     return newRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `foods/${newRef.id}`);
@@ -485,17 +577,18 @@ export async function saveRecipe(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'recipes', existingId) : doc(collection(db, 'recipes'));
   try {
-    const base = {
+    const base: Record<string, unknown> = {
       ownerId: input.ownerId,
       title: clamp(input.title, BLUEPRINT_LIMITS.RECIPE_TITLE_MAX),
       photoUrl: clamp(input.photoUrl, 2000),
       servings: Math.max(1, Number(input.servings) || 1),
       prepMin: Math.max(0, Number(input.prepMin) || 0),
       cookMin: Math.max(0, Number(input.cookMin) || 0),
-      calories: Math.round(Number(input.calories) || 0),
-      protein: Math.round(Number(input.protein) || 0),
-      carbs: Math.round(Number(input.carbs) || 0),
-      fat: Math.round(Number(input.fat) || 0),
+      mode: input.mode === 'calculated' ? 'calculated' : 'manual',
+      calories: Math.max(0, Math.round(Number(input.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(input.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(input.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(input.fat) || 0)),
       ingredients: input.ingredients.slice(0, 40).map((s) => s.slice(0, 200)),
       steps: input.steps.slice(0, 30).map((s) => s.slice(0, 400)),
       youtubeUrl: clamp(input.youtubeUrl, 500),
@@ -503,6 +596,9 @@ export async function saveRecipe(
       isPublic: Boolean(input.isPublic),
       updatedAt: serverTimestamp(),
     };
+    if (input.ingredientItems?.length) {
+      base.ingredientItems = input.ingredientItems.slice(0, 40);
+    }
     if (existingId) {
       await updateDoc(ref, base);
     } else {
@@ -981,6 +1077,7 @@ async function commitDeleteDocsInChunks(refs: Array<ReturnType<typeof doc>>): Pr
 export async function deleteAllUserAccountData(uid: string): Promise<void> {
   const ownedCollections: Array<{ name: string; field: string }> = [
     { name: 'mealLogs', field: 'userId' },
+    { name: 'savedMeals', field: 'userId' },
     { name: 'waterLogs', field: 'userId' },
     { name: 'foods', field: 'ownerId' },
     { name: 'recipes', field: 'ownerId' },

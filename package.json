@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:rules": "vitest run firestore.rules.test.ts storage.rules.test.ts"
+    "test:rules": "vitest run firestore.rules.test.ts storage.rules.test.ts",
+    "firebase:deploy": "bash scripts/deploy-firebase.sh",
+    "firestore:export": "node scripts/firestore-export-import.mjs --mode=export",
+    "firestore:import": "node scripts/firestore-export-import.mjs --mode=import"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

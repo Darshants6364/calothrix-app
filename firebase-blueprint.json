@@ -35,6 +35,8 @@
         "proPlan": { "type": "string", "enum": ["free", "monthly", "yearly"] },
         "coachAlerts": { "type": "boolean" },
         "activeTrainerId": { "type": "string", "maxLength": 128 },
+        "mealSlots": { "type": "array" },
+        "restTimerMuted": { "type": "boolean" },
         "dpdpConsentAt": { "type": "string", "format": "date-time" },
         "dpdpConsentVersion": { "type": "string", "maxLength": 32 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -118,6 +120,8 @@
         "protein": { "type": "number" },
         "carbs": { "type": "number" },
         "fat": { "type": "number" },
+        "per100g": { "type": "object" },
+        "householdMeasures": { "type": "array" },
         "category": { "type": "string", "maxLength": 60 },
         "barcode": { "type": "string", "maxLength": 64 },
         "isFavorite": { "type": "boolean" },
@@ -134,7 +138,9 @@
         "trainerId": { "type": "string", "maxLength": 128 },
         "sharedWithTrainer": { "type": "boolean" },
         "logDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "mealSlot": { "type": "string", "enum": ["breakfast", "lunch", "snack", "dinner"] },
+        "mealSlot": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "slotLabel": { "type": "string", "maxLength": 50 },
+        "mealTime": { "type": "string", "maxLength": 20 },
         "foodName": { "type": "string", "minLength": 1, "maxLength": 150 },
         "servingLabel": { "type": "string", "maxLength": 80 },
         "quantity": { "type": "number" },
@@ -142,14 +148,35 @@
         "protein": { "type": "number" },
         "carbs": { "type": "number" },
         "fat": { "type": "number" },
-        "source": { "type": "string", "enum": ["manual", "ai_photo", "coach_plan", "recipe"] },
+        "source": { "type": "string", "enum": ["manual", "ai_photo", "coach_plan", "recipe", "saved_meal", "barcode"] },
         "status": { "type": "string", "enum": ["logged", "planned", "eaten", "swapped"] },
+        "isEstimate": { "type": "boolean" },
+        "matchedFoodId": { "type": "string", "maxLength": 128 },
+        "replacedPlannedFood": { "type": "string", "maxLength": 150 },
         "photoUrl": { "type": "string", "maxLength": 2000 },
         "coachNote": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "logDate", "mealSlot", "foodName", "calories", "protein", "carbs", "fat", "source", "status", "createdAt", "updatedAt"]
+    },
+    "SavedMeal": {
+      "title": "SavedMeal",
+      "description": "Reusable multi-item saved meal preset owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "defaultSlot": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "items": { "type": "array" },
+        "totalCalories": { "type": "number" },
+        "totalProtein": { "type": "number" },
+        "totalCarbs": { "type": "number" },
+        "totalFat": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "defaultSlot", "items", "totalCalories", "totalProtein", "totalCarbs", "totalFat", "createdAt", "updatedAt"]
     },
     "WaterLog": {
       "title": "WaterLog",
@@ -174,11 +201,13 @@
         "servings": { "type": "number" },
         "prepMin": { "type": "number" },
         "cookMin": { "type": "number" },
+        "mode": { "type": "string", "enum": ["manual", "calculated"] },
         "calories": { "type": "number" },
         "protein": { "type": "number" },
         "carbs": { "type": "number" },
         "fat": { "type": "number" },
         "ingredients": { "type": "array" },
+        "ingredientItems": { "type": "array" },
         "steps": { "type": "array" },
         "youtubeUrl": { "type": "string", "maxLength": 500 },
         "tags": { "type": "array" },
@@ -441,6 +470,10 @@
     "/mealLogs/{logId}": {
       "schema": { "$ref": "#/entities/MealLog" },
       "description": "Daily nutrition entries."
+    },
+    "/savedMeals/{mealId}": {
+      "schema": { "$ref": "#/entities/SavedMeal" },
+      "description": "User saved multi-item meal presets."
     },
     "/waterLogs/{logId}": {
       "schema": { "$ref": "#/entities/WaterLog" },

@@ -4,12 +4,21 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { VERIFIED_INDIAN_FOODS, matchFoodInCatalog } from './src/data/catalog.ts';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const FIREBASE_PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId;
+const FIREBASE_DATABASE_ID =
+  process.env.FIREBASE_FIRESTORE_DATABASE_ID ||
+  process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+  firebaseConfig.firestoreDatabaseId ||
+  '(default)';
 
 const app = express();
 const PORT = 3000;
@@ -38,7 +47,7 @@ function parseFirestoreInt(field: Record<string, unknown> | undefined): number |
 async function readAppLimitsWithCallerToken(authHeader?: string): Promise<AppLimitsPayload> {
   if (!authHeader) return DEFAULT_LIMITS;
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/appConfig/limits`;
+    const url = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/${FIREBASE_DATABASE_ID}/documents/appConfig/limits`;
     const res = await fetch(url, {
       headers: { Authorization: authHeader },
     });
@@ -77,6 +86,101 @@ function getGeminiClient(): GoogleGenAI {
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'calotrix-api' });
+});
+
+app.get('/api/barcode/:code', async (req, res) => {
+  const rawCode = String(req.params.code || '').trim();
+  const cleanCode = rawCode.replace(/[^0-9]/g, '');
+  if (!/^[0-9]{6,14}$/.test(cleanCode)) {
+    res.status(400).json({ found: false, error: 'Enter a valid 6–14 digit barcode.' });
+    return;
+  }
+
+  try {
+    const url = `https://world.openfoodfacts.org/api/v2/product/${cleanCode}.json?fields=product_name,product_name_en,brands,serving_size,serving_quantity,nutriments,categories_tags_en`;
+    const offRes = await fetch(url, {
+      headers: { 'User-Agent': 'CalotrixNutritionApp/1.0 (https://calotrix.app)' },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!offRes.ok) {
+      res.json({ found: false, barcode: cleanCode });
+      return;
+    }
+
+    const payload = (await offRes.json()) as {
+      status?: number;
+      product?: {
+        product_name?: string;
+        product_name_en?: string;
+        brands?: string;
+        serving_size?: string;
+        serving_quantity?: number | string;
+        nutriments?: Record<string, unknown>;
+      };
+    };
+
+    const p = payload.product;
+    const rawName = (p?.product_name_en || p?.product_name || '').trim();
+    if (payload.status !== 1 || !p || !rawName) {
+      res.json({ found: false, barcode: cleanCode });
+      return;
+    }
+
+    const nut = p.nutriments || {};
+    const num = (k: string): number => {
+      const v = Number(nut[k]);
+      return Number.isFinite(v) && v >= 0 ? v : 0;
+    };
+
+    const kcal100 = Math.round(num('energy-kcal_100g') || num('energy-kcal_value'));
+    const p100 = Number(num('proteins_100g').toFixed(1));
+    const c100 = Number(num('carbohydrates_100g').toFixed(1));
+    const f100 = Number(num('fat_100g').toFixed(1));
+
+    const parsedServingG = Number(p.serving_quantity);
+    const servingGrams = Number.isFinite(parsedServingG) && parsedServingG > 0 ? Math.round(parsedServingG) : 100;
+    const servingLabel = (p.serving_size || `${servingGrams} g`).trim().slice(0, 60);
+
+    const scale = servingGrams / 100;
+    const calories = Math.round(
+      num('energy-kcal_serving') > 0 ? num('energy-kcal_serving') : kcal100 * scale
+    );
+    const protein = Math.round(
+      num('proteins_serving') > 0 ? num('proteins_serving') : p100 * scale
+    );
+    const carbs = Math.round(
+      num('carbohydrates_serving') > 0 ? num('carbohydrates_serving') : c100 * scale
+    );
+    const fat = Math.round(
+      num('fat_serving') > 0 ? num('fat_serving') : f100 * scale
+    );
+
+    res.json({
+      found: true,
+      product: {
+        barcode: cleanCode,
+        name: rawName.slice(0, 120),
+        brand: (p.brands || 'Packaged Food').split(',')[0].trim().slice(0, 100),
+        servingLabel,
+        servingGrams,
+        calories,
+        protein,
+        carbs,
+        fat,
+        per100g: { calories: kcal100, protein: p100, carbs: c100, fat: f100 },
+        householdMeasures:
+          servingGrams !== 100
+            ? [
+                { label: servingLabel, grams: servingGrams },
+                { label: '100 g', grams: 100 },
+              ]
+            : [{ label: '100 g', grams: 100 }],
+      },
+    });
+  } catch (err) {
+    console.warn('Open Food Facts lookup error:', err);
+    res.json({ found: false, barcode: cleanCode });
+  }
 });
 
 app.post('/api/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res) => {
@@ -162,18 +266,25 @@ app.post('/api/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res
 
     res.json({
       mealSummary: String(parsed.mealSummary || 'Analyzed meal'),
-      items: parsed.items.slice(0, 12).map((item: Record<string, unknown>, idx: number) => ({
-        id: `ai-${Date.now()}-${idx}`,
-        name: String(item.name || `Food ${idx + 1}`).slice(0, 120),
-        servingLabel: String(item.servingLabel || '1 serving').slice(0, 60),
-        quantity: Math.max(1, Math.min(10, Math.round(Number(item.quantity) || 1))),
-        calories: Math.max(0, Math.round(Number(item.calories) || 0)),
-        protein: Math.max(0, Math.round(Number(item.protein) || 0)),
-        carbs: Math.max(0, Math.round(Number(item.carbs) || 0)),
-        fat: Math.max(0, Math.round(Number(item.fat) || 0)),
-        xPercent: Math.max(12, Math.min(88, Math.round(Number(item.xPercent) || 25 + idx * 15))),
-        yPercent: Math.max(12, Math.min(88, Math.round(Number(item.yPercent) || 30 + (idx % 2) * 28))),
-      })),
+      items: parsed.items.slice(0, 12).map((item: Record<string, unknown>, idx: number) => {
+        const rawName = String(item.name || `Food ${idx + 1}`).slice(0, 120);
+        const match = matchFoodInCatalog(rawName, VERIFIED_INDIAN_FOODS);
+        const isMatched = Boolean(match.food && match.confidence >= 0.7);
+        return {
+          id: `ai-${Date.now()}-${idx}`,
+          name: rawName,
+          servingLabel: String(item.servingLabel || '1 serving').slice(0, 60),
+          quantity: Math.max(1, Math.min(10, Math.round(Number(item.quantity) || 1))),
+          calories: Math.max(0, Math.round(Number(item.calories) || 0)),
+          protein: Math.max(0, Math.round(Number(item.protein) || 0)),
+          carbs: Math.max(0, Math.round(Number(item.carbs) || 0)),
+          fat: Math.max(0, Math.round(Number(item.fat) || 0)),
+          xPercent: Math.max(12, Math.min(88, Math.round(Number(item.xPercent) || 25 + idx * 15))),
+          yPercent: Math.max(12, Math.min(88, Math.round(Number(item.yPercent) || 30 + (idx % 2) * 28))),
+          ...(match.food ? { matchedFoodId: match.food.id, matchedFoodName: match.food.name } : {}),
+          isEstimate: !isMatched,
+        };
+      }),
       usage,
       limits,
     });
@@ -302,6 +413,8 @@ ${rawText ? `\nPlan text:\n${rawText.slice(0, 12000)}` : ''}`,
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    // TEMPORARY DEV HOSTING: serves re-encoded 720p demo loops without bundling into dist/
+    app.use('/__dev-clips', express.static(path.resolve(__dirname, 'dev-media/exercises')));
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

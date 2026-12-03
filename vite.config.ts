@@ -25,6 +25,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Keep demo/reference MP4 clips out of the production dist bundle
+          const distAiStudioDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distAiStudioDir)) {
+            for (const entry of fs.readdirSync(distAiStudioDir)) {
+              if (entry.toLowerCase().endsWith('.mp4')) {
+                fs.rmSync(path.join(distAiStudioDir, entry), {force: true});
+              }
+            }
+          }
         },
       },
     ],

@@ -11,11 +11,13 @@ export const ClientHome: React.FC = () => {
     firebaseUser,
     selectedDate,
     mealLogs,
+    mealSlotConfigs,
     waterLogs,
     activeWorkoutPlan,
     dietPlans,
     clientLinks,
     chatThreads,
+    setSelectedMealSlot,
     setCurrentView,
     showToast,
   } = useApp();
@@ -61,13 +63,6 @@ export const ClientHome: React.FC = () => {
 
   const todayWorkoutDay = activeWorkoutPlan?.days?.[0];
 
-  const mealSlotMeta: Array<{ slot: MealSlot; label: string; time: string }> = [
-    { slot: 'breakfast', label: 'Breakfast', time: '8:00 am' },
-    { slot: 'lunch', label: 'Lunch', time: '1:00 pm' },
-    { slot: 'snack', label: 'Snack', time: '4:30 pm' },
-    { slot: 'dinner', label: 'Dinner', time: '8:00 pm' },
-  ];
-
   const handleToggleSlot = async (slot: MealSlot) => {
     if (!firebaseUser) return;
     const existing = dayLogs.find((m) => m.mealSlot === slot);
@@ -75,6 +70,7 @@ export const ClientHome: React.FC = () => {
       await updateMealLogStatus(existing.id, existing.status === 'eaten' ? 'logged' : 'eaten');
       return;
     }
+    const slotMeta = mealSlotConfigs.find((s) => s.id === slot);
     const coachMeal = todayDietDay?.meals.find((m) => m.slot === slot);
     if (coachMeal) {
       await createMealLog({
@@ -83,6 +79,8 @@ export const ClientHome: React.FC = () => {
         sharedWithTrainer: Boolean(activeLink?.shareFood),
         logDate: today,
         mealSlot: slot,
+        slotLabel: slotMeta?.label,
+        mealTime: slotMeta?.timeLabel || coachMeal.timeLabel,
         foodName: coachMeal.summary,
         servingLabel: 'Coach plan',
         quantity: 1,
@@ -93,8 +91,9 @@ export const ClientHome: React.FC = () => {
         source: 'coach_plan',
         status: 'eaten',
       });
-      showToast(`Logged ${slot} from coach plan`, 'success');
+      showToast(`Logged ${slotMeta?.label || slot} from coach plan`, 'success');
     } else {
+      setSelectedMealSlot(slot);
       setCurrentView('client_food_search');
     }
   };
@@ -303,9 +302,9 @@ export const ClientHome: React.FC = () => {
           </header>
 
           <ul className="flex flex-col divide-y divide-light-border dark:divide-dark-border">
-            {mealSlotMeta.map((slotObj) => {
-              const slotLogs: MealLog[] = dayLogs.filter((m) => m.mealSlot === slotObj.slot);
-              const coachPlanned = todayDietDay?.meals.find((m) => m.slot === slotObj.slot);
+            {mealSlotConfigs.map((slotObj) => {
+              const slotLogs: MealLog[] = dayLogs.filter((m) => m.mealSlot === slotObj.id);
+              const coachPlanned = todayDietDay?.meals.find((m) => m.slot === slotObj.id);
               const isChecked = slotLogs.length > 0;
               const slotKcal = slotLogs.reduce((s, m) => s + m.calories, 0);
               const summaryText = slotLogs.length
@@ -315,14 +314,17 @@ export const ClientHome: React.FC = () => {
                 : 'Tap to log food';
 
               return (
-                <li key={slotObj.slot} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
+                <li key={slotObj.id} className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-gutter-sm">
                   <button
                     type="button"
-                    onClick={() => setCurrentView('client_nutrition')}
+                    onClick={() => {
+                      setSelectedMealSlot(slotObj.id);
+                      setCurrentView('client_nutrition');
+                    }}
                     className="flex items-center gap-gutter-md min-w-0 text-left flex-1"
                   >
                     <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums w-16 shrink-0">
-                      {slotObj.time}
+                      {coachPlanned?.timeLabel || slotObj.timeLabel}
                     </span>
                     <div className="min-w-0">
                       <p className="text-body-md font-medium">{slotObj.label}</p>
@@ -335,7 +337,7 @@ export const ClientHome: React.FC = () => {
                   <button
                     type="button"
                     aria-label={`Log or toggle ${slotObj.label}`}
-                    onClick={() => handleToggleSlot(slotObj.slot)}
+                    onClick={() => handleToggleSlot(slotObj.id)}
                     className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"
                   >
                     <Icon

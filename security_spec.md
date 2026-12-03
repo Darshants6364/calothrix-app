@@ -1,11 +1,12 @@
 # Calotrix Firestore Security Specification (Phase 0)
 
 ## 1. Data Invariants
-1. **Owner-Bound Writes**: Every user-owned document (`mealLogs`, `waterLogs`, `workoutSessions`, `progressLogs`, `weeklyCheckIns`, `foods`, `recipeBookmarks`, `media`) MUST carry `userId == request.auth.uid` (or `ownerId == request.auth.uid`) on creation and keep that ownership immutable on update.
+1. **Owner-Bound Writes**: Every user-owned document (`mealLogs`, `savedMeals`, `waterLogs`, `workoutSessions`, `progressLogs`, `weeklyCheckIns`, `foods`, `recipeBookmarks`, `media`) MUST carry `userId == request.auth.uid` (or `ownerId == request.auth.uid`) on creation and keep that ownership immutable on update.
 2. **PII Isolation**: User email, phone number, and trainer payout UPI are isolated in `/users/{userId}/private/pii` and readable/writable exclusively by the document owner (`request.auth.uid == userId`).
 3. **Trainer-Client Privacy Sharing**: Trainers may read client meal logs, workout sessions, weight logs, check-ins, and progress media ONLY when `trainerId == request.auth.uid && sharedWithTrainer == true`.
 4. **Master Gate on Chat**: Messages in `/chatThreads/{threadId}/messages/{messageId}` require the parent `/chatThreads/{threadId}` document to exist and verify `senderId == request.auth.uid` and `senderId` is either `trainerId` or `clientId` on the parent thread.
-5. **Path & Field Size Hardening**: All document IDs match `^[a-zA-Z0-9_\-]+$` (`<= 128` chars), strings are length-bounded, arrays have explicit `.size()` caps, and `createdAt`/`updatedAt` timestamps match `request.time`.
+5. **Path & Field Size Hardening**: All document IDs match `^[a-zA-Z0-9_\-]+$` (`<= 128` chars), `mealSlot` IDs match `^[a-z0-9_\-]+$` (`<= 40` chars), strings are length-bounded, arrays have explicit `.size()` caps, and `createdAt`/`updatedAt` timestamps match `request.time`.
+6. **System Foods Read-Only Guard**: Signed-in users may read/query `/foods` documents where `ownerId == 'system'`, while writes/updates/deletes are strictly scoped to `ownerId == request.auth.uid`.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: `PERMISSION_DENIED`)
 1. **Unauthenticated read/write**: Reading `/users/u1` without `request.auth`.

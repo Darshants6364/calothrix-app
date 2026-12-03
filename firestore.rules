@@ -70,8 +70,8 @@ service cloud.firestore {
           'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
           'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
           'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'dpdpConsentAt', 'dpdpConsentVersion',
-          'createdAt', 'updatedAt'
+          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+          'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -105,6 +105,8 @@ service cloud.firestore {
         && (!('proPlan' in data) || data.proPlan in ['free', 'monthly', 'yearly'])
         && isOptionalBool(data, 'coachAlerts')
         && isOptionalBoundedString(data, 'activeTrainerId', 128)
+        && (!('mealSlots' in data) || (data.mealSlots is list && data.mealSlots.size() <= 12 && (data.mealSlots.size() == 0 || data.mealSlots[0] is map)))
+        && isOptionalBool(data, 'restTimerMuted')
         && (!('dpdpConsentAt' in data) || data.dpdpConsentAt is timestamp)
         && isOptionalBoundedString(data, 'dpdpConsentVersion', 32)
         && data.createdAt is timestamp
@@ -128,8 +130,8 @@ service cloud.firestore {
           'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
           'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
           'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'dpdpConsentAt', 'dpdpConsentVersion',
-          'updatedAt'
+          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+          'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerified() && isOwner(userId);
 
@@ -266,10 +268,14 @@ service cloud.firestore {
       allow delete: if isValidId(noteId) && isVerified() && existing().trainerId == request.auth.uid;
     }
 
-    // 8. Custom Foods
+    // 8. Foods (Custom User Foods + Read-Only System Catalog)
     function isValidFood(data) {
       return data.keys().hasAll(['ownerId', 'name', 'servingLabel', 'calories', 'protein', 'carbs', 'fat', 'createdAt'])
-        && data.keys().hasOnly(['ownerId', 'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat', 'category', 'barcode', 'isFavorite', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'brand', 'servingLabel', 'servingGrams',
+          'calories', 'protein', 'carbs', 'fat', 'per100g', 'householdMeasures',
+          'category', 'barcode', 'isFavorite', 'createdAt'
+        ])
         && data.ownerId == request.auth.uid
         && isBoundedString(data.name, 1, 120)
         && isOptionalBoundedString(data, 'brand', 100)
@@ -279,6 +285,8 @@ service cloud.firestore {
         && (data.protein is int || data.protein is float)
         && (data.carbs is int || data.carbs is float)
         && (data.fat is int || data.fat is float)
+        && (!('per100g' in data) || data.per100g is map)
+        && (!('householdMeasures' in data) || (data.householdMeasures is list && data.householdMeasures.size() <= 10 && (data.householdMeasures.size() == 0 || data.householdMeasures[0] is map)))
         && isOptionalBoundedString(data, 'category', 60)
         && isOptionalBoundedString(data, 'barcode', 64)
         && isOptionalBool(data, 'isFavorite')
@@ -286,26 +294,36 @@ service cloud.firestore {
     }
 
     match /foods/{foodId} {
-      allow get: if isValidId(foodId) && isSignedIn() && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isValidId(foodId) && isSignedIn() && (existing().ownerId == request.auth.uid || existing().ownerId == 'system');
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || existing().ownerId == 'system');
       allow create: if isValidId(foodId) && isVerified() && isValidFood(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(foodId) && isVerified() && existing().ownerId == request.auth.uid
         && isValidFood(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat', 'category', 'barcode', 'isFavorite']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat',
+          'per100g', 'householdMeasures', 'category', 'barcode', 'isFavorite'
+        ]);
       allow delete: if isValidId(foodId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
-    // 9. Meal Logs (with Trainer Sharing Guard)
+    // 9. Meal Logs (with Trainer Sharing Guard, Extra Slots/Times & Estimate Metadata)
     function isValidMealLog(data) {
       return data.keys().hasAll(['userId', 'logDate', 'mealSlot', 'foodName', 'calories', 'protein', 'carbs', 'fat', 'source', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat', 'source', 'status', 'photoUrl', 'coachNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
+          'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
+          'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
+          'photoUrl', 'coachNote', 'createdAt', 'updatedAt'
+        ])
         && data.userId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBool(data, 'sharedWithTrainer')
         && data.logDate is string && data.logDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-        && data.mealSlot in ['breakfast', 'lunch', 'snack', 'dinner']
+        && isBoundedString(data.mealSlot, 1, 40) && data.mealSlot.matches('^[a-z0-9_\\-]+$')
+        && isOptionalBoundedString(data, 'slotLabel', 50)
+        && isOptionalBoundedString(data, 'mealTime', 20)
         && isBoundedString(data.foodName, 1, 150)
         && isOptionalBoundedString(data, 'servingLabel', 80)
         && isOptionalNumber(data, 'quantity')
@@ -313,8 +331,11 @@ service cloud.firestore {
         && (data.protein is int || data.protein is float)
         && (data.carbs is int || data.carbs is float)
         && (data.fat is int || data.fat is float)
-        && data.source in ['manual', 'ai_photo', 'coach_plan', 'recipe']
+        && data.source in ['manual', 'ai_photo', 'coach_plan', 'recipe', 'saved_meal', 'barcode']
         && data.status in ['logged', 'planned', 'eaten', 'swapped']
+        && isOptionalBool(data, 'isEstimate')
+        && isOptionalBoundedString(data, 'matchedFoodId', 128)
+        && isOptionalBoundedString(data, 'replacedPlannedFood', 150)
         && isOptionalBoundedString(data, 'photoUrl', 2000)
         && isOptionalBoundedString(data, 'coachNote', 500)
         && data.createdAt is timestamp
@@ -336,8 +357,57 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat', 'source', 'status', 'photoUrl', 'coachNote', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
+          'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
+          'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
+          'photoUrl', 'coachNote', 'updatedAt'
+        ]);
       allow delete: if isValidId(logId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    // 9b. Saved Meals (Reusable multi-item presets)
+    function isValidSavedMeal(data) {
+      return data.keys().hasAll([
+          'userId', 'name', 'defaultSlot', 'items',
+          'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'name', 'defaultSlot', 'items',
+          'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat',
+          'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.defaultSlot, 1, 40) && data.defaultSlot.matches('^[a-z0-9_\\-]+$')
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+        && data.items[0] is map
+        && (data.totalCalories is int || data.totalCalories is float) && data.totalCalories >= 0
+        && (data.totalProtein is int || data.totalProtein is float) && data.totalProtein >= 0
+        && (data.totalCarbs is int || data.totalCarbs is float) && data.totalCarbs >= 0
+        && (data.totalFat is int || data.totalFat is float) && data.totalFat >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /savedMeals/{mealId} {
+      allow get: if isValidId(mealId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isValidId(mealId) && isVerified()
+        && isValidSavedMeal(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mealId) && isVerified()
+        && existing().userId == request.auth.uid
+        && isValidSavedMeal(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'defaultSlot', 'items', 'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat', 'updatedAt'
+        ]);
+      allow delete: if isValidId(mealId) && isVerified() && existing().userId == request.auth.uid;
     }
 
     // 10. Water Logs
@@ -366,19 +436,25 @@ service cloud.firestore {
     // 11. Recipes & Bookmarks
     function isValidRecipe(data) {
       return data.keys().hasAll(['ownerId', 'title', 'servings', 'calories', 'protein', 'carbs', 'fat', 'ingredients', 'steps', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'title', 'photoUrl', 'servings', 'prepMin', 'cookMin', 'calories', 'protein', 'carbs', 'fat', 'ingredients', 'steps', 'youtubeUrl', 'tags', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'photoUrl', 'servings', 'prepMin', 'cookMin', 'mode',
+          'calories', 'protein', 'carbs', 'fat', 'ingredients', 'ingredientItems',
+          'steps', 'youtubeUrl', 'tags', 'isPublic', 'createdAt', 'updatedAt'
+        ])
         && data.ownerId == request.auth.uid
         && isBoundedString(data.title, 1, 140)
         && isOptionalBoundedString(data, 'photoUrl', 2000)
         && (data.servings is int || data.servings is float)
         && isOptionalNumber(data, 'prepMin')
         && isOptionalNumber(data, 'cookMin')
+        && (!('mode' in data) || data.mode in ['manual', 'calculated'])
         && (data.calories is int || data.calories is float)
         && (data.protein is int || data.protein is float)
         && (data.carbs is int || data.carbs is float)
         && (data.fat is int || data.fat is float)
         && data.ingredients is list && data.ingredients.size() <= 40
         && (data.ingredients.size() == 0 || data.ingredients[0] is string)
+        && (!('ingredientItems' in data) || (data.ingredientItems is list && data.ingredientItems.size() <= 40 && (data.ingredientItems.size() == 0 || data.ingredientItems[0] is map)))
         && data.steps is list && data.steps.size() <= 30
         && (data.steps.size() == 0 || data.steps[0] is string)
         && isOptionalBoundedString(data, 'youtubeUrl', 500)
@@ -398,7 +474,11 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'photoUrl', 'servings', 'prepMin', 'cookMin', 'calories', 'protein', 'carbs', 'fat', 'ingredients', 'steps', 'youtubeUrl', 'tags', 'isPublic', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'photoUrl', 'servings', 'prepMin', 'cookMin', 'mode',
+          'calories', 'protein', 'carbs', 'fat', 'ingredients', 'ingredientItems',
+          'steps', 'youtubeUrl', 'tags', 'isPublic', 'updatedAt'
+        ]);
       allow delete: if isValidId(recipeId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 

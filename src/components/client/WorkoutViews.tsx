@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { EXERCISE_LIBRARY } from '../../data/catalog.ts';
+import { ALL_TARGET_MUSCLES, EXERCISE_LIBRARY } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
 import {
   deleteWorkoutPlan,
   saveWorkoutPlan,
   saveWorkoutSession,
+  updateUserProfile,
 } from '../../services/firestoreService.ts';
 import {
   clearWorkoutDraft,
@@ -16,20 +17,216 @@ import {
   saveWorkoutDraft,
 } from '../../services/offlineWorkoutStore.ts';
 import {
+  ExerciseDifficulty,
   PlanExercise,
   SessionExerciseLog,
   WorkoutPlan,
   WorkoutPlanDay,
 } from '../../types/calotrix.ts';
+import {
+  getExerciseClipUrl,
+  IS_USING_TEMP_DEV_EXERCISE_CLIPS,
+  isDirectVideoFileUrl,
+  isYouTubeUrl,
+  toYouTubeEmbedUrl,
+} from '../../utils/exerciseMedia.ts';
 import { dateOffsetIso, todayDateIso } from '../../utils/image.ts';
 import { ClientBottomNav, Icon } from '../shared/CommonUI.tsx';
 
 const DEFAULT_DAY_EXERCISES: PlanExercise[] = [
-  { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', sets: 4, reps: '8-10', restSec: 90 },
-  { exerciseId: 'ex-incline-db', name: 'Incline dumbbell press', muscleGroup: 'Chest', sets: 3, reps: '10-12', restSec: 90 },
+  { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', sets: 4, reps: '8-10', restSec: 90, videoSource: 'calotrix_3d' },
+  { exerciseId: 'ex-incline-db', name: 'Incline dumbbell press', muscleGroup: 'Chest', sets: 3, reps: '10-12', restSec: 90, videoSource: 'calotrix_3d' },
   { exerciseId: 'ex-lateral-raise', name: 'Cable lateral raise', muscleGroup: 'Shoulders', sets: 3, reps: '12-15', restSec: 60 },
   { exerciseId: 'ex-triceps-pushdown', name: 'Triceps rope pushdown', muscleGroup: 'Arms', sets: 3, reps: '12-15', restSec: 60 },
 ];
+
+const DIFFICULTY_FILTERS: Array<'All' | ExerciseDifficulty> = ['All', 'Beginner', 'Intermediate', 'Advanced'];
+
+function playRestCompleteSoundAndVibrate() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([200, 100, 200]);
+    }
+  } catch {
+    // Ignore vibration errors
+  }
+
+  try {
+    if (typeof window === 'undefined') return;
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + startOffset);
+      osc.stop(ctx.currentTime + startOffset + duration + 0.02);
+    };
+    playTone(880, 0, 0.14);
+    playTone(1174.66, 0.17, 0.22);
+    setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 650);
+  } catch {
+    // Ignore Web Audio restrictions
+  }
+}
+
+const ExerciseVideoPanel: React.FC<{
+  exerciseId?: string;
+  clipId?: string;
+  trainerVideoUrl?: string;
+  defaultSource?: 'calotrix_3d' | 'trainer';
+}> = ({ exerciseId, clipId, trainerVideoUrl, defaultSource }) => {
+  const clipUrl = getExerciseClipUrl(clipId || exerciseId);
+  const resolvedTrainerUrl = (trainerVideoUrl || '').trim();
+  const [source, setSource] = useState<'calotrix_3d' | 'trainer'>(
+    () => defaultSource || (clipUrl ? 'calotrix_3d' : resolvedTrainerUrl ? 'trainer' : 'calotrix_3d')
+  );
+
+  useEffect(() => {
+    setSource(defaultSource || (clipUrl ? 'calotrix_3d' : resolvedTrainerUrl ? 'trainer' : 'calotrix_3d'));
+  }, [exerciseId, clipId, resolvedTrainerUrl, defaultSource, clipUrl]);
+
+  const ytEmbed = resolvedTrainerUrl && isYouTubeUrl(resolvedTrainerUrl) ? toYouTubeEmbedUrl(resolvedTrainerUrl) : null;
+  const directVideo = resolvedTrainerUrl ? isDirectVideoFileUrl(resolvedTrainerUrl) : false;
+
+  return (
+    <div className="w-full flex flex-col gap-3">
+      <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
+        <button
+          type="button"
+          onClick={() => setSource('calotrix_3d')}
+          className={`py-1.5 rounded-sm text-label-sm font-semibold ${
+            source === 'calotrix_3d'
+              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+              : 'text-light-text-secondary dark:text-dark-text-secondary'
+          }`}
+        >
+          Calotrix 3D
+        </button>
+        <button
+          type="button"
+          onClick={() => setSource('trainer')}
+          className={`py-1.5 rounded-sm text-label-sm font-semibold ${
+            source === 'trainer'
+              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+              : 'text-light-text-secondary dark:text-dark-text-secondary'
+          }`}
+        >
+          Trainer video
+        </button>
+      </div>
+
+      {source === 'calotrix_3d' ? (
+        clipUrl ? (
+          <div className="flex flex-col gap-2">
+            <div className="w-full aspect-video rounded-lg overflow-hidden bg-black border border-light-border dark:border-dark-border">
+              <video
+                key={clipUrl}
+                src={clipUrl}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-label-sm">
+              <span className="text-light-text-secondary dark:text-dark-text-secondary">
+                {IS_USING_TEMP_DEV_EXERCISE_CLIPS ? '720p loop clip (temp dev host)' : 'Calotrix 3D 720p loop'}
+              </span>
+              <a
+                href={clipUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-light-primary-text dark:text-dark-primary-text font-semibold inline-flex items-center gap-1"
+              >
+                <span>Open link</span>
+                <Icon name="open_in_new" className="text-[14px]" />
+              </a>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2">
+            <Icon name="3d_rotation" className="text-[28px] text-light-text-secondary dark:text-dark-text-secondary" />
+            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+              3D animation clip is not available for this exercise yet.
+            </p>
+            {resolvedTrainerUrl && (
+              <button
+                type="button"
+                onClick={() => setSource('trainer')}
+                className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+              >
+                Switch to Trainer video
+              </button>
+            )}
+          </div>
+        )
+      ) : resolvedTrainerUrl ? (
+        <div className="flex flex-col gap-2">
+          {ytEmbed ? (
+            <div className="w-full aspect-video rounded-lg overflow-hidden bg-black border border-light-border dark:border-dark-border">
+              <iframe
+                src={ytEmbed}
+                title="Trainer exercise video"
+                className="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+          ) : directVideo ? (
+            <div className="w-full aspect-video rounded-lg overflow-hidden bg-black border border-light-border dark:border-dark-border">
+              <video
+                key={resolvedTrainerUrl}
+                src={resolvedTrainerUrl}
+                controls
+                playsInline
+                className="w-full h-full object-cover"
+              />
+            </div>
+          ) : (
+            <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2">
+              <Icon name="smart_display" className="text-[28px] text-light-primary-text dark:text-dark-primary-text" />
+              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary break-all">
+                External video linked for this exercise
+              </p>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 text-label-sm">
+            <span className="text-light-text-secondary dark:text-dark-text-secondary truncate">
+              {resolvedTrainerUrl}
+            </span>
+            <a
+              href={resolvedTrainerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-primary-text dark:text-dark-primary-text font-semibold inline-flex items-center gap-1 shrink-0"
+            >
+              <span>Open link</span>
+              <Icon name="open_in_new" className="text-[14px]" />
+            </a>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2">
+          <Icon name="videocam_off" className="text-[28px] text-light-text-secondary dark:text-dark-text-secondary" />
+          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+            No trainer video URL set for this exercise yet. Add a link in Plan Builder.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
 
 // 1. Client Workout Hub
 export const ClientWorkoutView: React.FC = () => {
@@ -47,6 +244,8 @@ export const ClientWorkoutView: React.FC = () => {
   const [tab, setTab] = useState<'today' | 'plans' | 'library'>('today');
   const [libSearch, setLibSearch] = useState('');
   const [muscleFilter, setMuscleFilter] = useState('All');
+  const [targetMuscleFilter, setTargetMuscleFilter] = useState('All');
+  const [difficultyFilter, setDifficultyFilter] = useState<'All' | ExerciseDifficulty>('All');
   const [pendingSyncCount, setPendingSyncCount] = useState(() =>
     firebaseUser ? getPendingWorkouts(firebaseUser.uid).length : 0
   );
@@ -78,11 +277,18 @@ export const ClientWorkoutView: React.FC = () => {
   const filteredExercises = useMemo(() => {
     const q = libSearch.trim().toLowerCase();
     return EXERCISE_LIBRARY.filter((ex) => {
-      const matchMuscle = muscleFilter === 'All' || ex.muscleGroup === muscleFilter;
-      const matchQuery = !q || ex.name.toLowerCase().includes(q) || ex.muscleGroup.toLowerCase().includes(q);
-      return matchMuscle && matchQuery;
+      const matchGroup = muscleFilter === 'All' || ex.muscleGroup === muscleFilter;
+      const matchTarget = targetMuscleFilter === 'All' || ex.targetMuscles.includes(targetMuscleFilter);
+      const matchDiff = difficultyFilter === 'All' || ex.difficulty === difficultyFilter;
+      const matchQuery =
+        !q ||
+        ex.name.toLowerCase().includes(q) ||
+        ex.muscleGroup.toLowerCase().includes(q) ||
+        ex.equipment.toLowerCase().includes(q) ||
+        ex.targetMuscles.some((t) => t.toLowerCase().includes(q));
+      return matchGroup && matchTarget && matchDiff && matchQuery;
     });
-  }, [libSearch, muscleFilter]);
+  }, [libSearch, muscleFilter, targetMuscleFilter, difficultyFilter]);
 
   const handleActivatePlan = async (plan: WorkoutPlan) => {
     if (!firebaseUser) return;
@@ -198,13 +404,19 @@ export const ClientWorkoutView: React.FC = () => {
                       <p className="text-body-md font-medium">{ex.name}</p>
                       <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
                         {ex.sets} sets × {ex.reps} reps · Rest {ex.restSec}s
+                        {ex.videoUrl ? ' · Video linked' : ''}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
-                        const found = EXERCISE_LIBRARY.find((e) => e.name === ex.name) || EXERCISE_LIBRARY[0];
-                        setSelectedExercise(found);
+                        const found =
+                          EXERCISE_LIBRARY.find(
+                            (e) => (ex.exerciseId && e.id === ex.exerciseId) || e.name.toLowerCase() === ex.name.toLowerCase()
+                          ) || EXERCISE_LIBRARY[0];
+                        setSelectedExercise(
+                          ex.videoUrl ? { ...found, trainerVideoUrl: ex.videoUrl } : found
+                        );
                         setCurrentView('client_exercise_detail');
                       }}
                       className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
@@ -316,15 +528,36 @@ export const ClientWorkoutView: React.FC = () => {
 
         {tab === 'library' && (
           <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                {filteredExercises.length} of {EXERCISE_LIBRARY.length} exercises
+              </span>
+              {(muscleFilter !== 'All' || targetMuscleFilter !== 'All' || difficultyFilter !== 'All' || libSearch) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLibSearch('');
+                    setMuscleFilter('All');
+                    setTargetMuscleFilter('All');
+                    setDifficultyFilter('All');
+                  }}
+                  className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+
             <input
               type="search"
               value={libSearch}
               onChange={(e) => setLibSearch(e.target.value)}
-              placeholder="Search exercises..."
+              placeholder="Search 170+ exercises, equipment, or muscle..."
               className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-3.5 py-2.5 text-body-md"
             />
+
             <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {['All', 'Chest', 'Back', 'Shoulders', 'Legs', 'Arms'].map((m) => (
+              {['All', 'Chest', 'Back', 'Shoulders', 'Legs', 'Arms', 'Core', 'Cardio'].map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -339,7 +572,42 @@ export const ClientWorkoutView: React.FC = () => {
                 </button>
               ))}
             </div>
-            {filteredExercises.map((ex) => (
+
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {DIFFICULTY_FILTERS.map((diff) => (
+                <button
+                  key={diff}
+                  type="button"
+                  onClick={() => setDifficultyFilter(diff)}
+                  className={`px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
+                    difficultyFilter === diff
+                      ? 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
+                      : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                  }`}
+                >
+                  {diff === 'All' ? 'All levels' : diff}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {['All', ...ALL_TARGET_MUSCLES].map((tm) => (
+                <button
+                  key={tm}
+                  type="button"
+                  onClick={() => setTargetMuscleFilter(tm)}
+                  className={`px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
+                    targetMuscleFilter === tm
+                      ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
+                      : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                  }`}
+                >
+                  {tm === 'All' ? 'Any target muscle' : tm}
+                </button>
+              ))}
+            </div>
+
+            {filteredExercises.slice(0, 60).map((ex) => (
               <button
                 key={ex.id}
                 type="button"
@@ -349,15 +617,36 @@ export const ClientWorkoutView: React.FC = () => {
                 }}
                 className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 text-left flex items-center justify-between gap-3"
               >
-                <div>
-                  <p className="font-headline text-title-md">{ex.name}</p>
-                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="font-headline text-title-md">{ex.name}</p>
+                    <span className="px-2 py-0.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm">
+                      {ex.difficulty}
+                    </span>
+                  </div>
+                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
                     {ex.muscleGroup} · {ex.equipment}
                   </p>
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {ex.targetMuscles.slice(0, 3).map((tm) => (
+                      <span
+                        key={tm}
+                        className="px-2 py-0.5 rounded-sm bg-light-primary/10 dark:bg-dark-primary/10 text-light-primary-text dark:text-dark-primary-text text-label-sm"
+                      >
+                        {tm}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-                <Icon name="chevron_right" />
+                <Icon name="chevron_right" className="shrink-0" />
               </button>
             ))}
+
+            {filteredExercises.length > 60 && (
+              <p className="text-center text-label-sm text-light-text-secondary dark:text-dark-text-secondary py-2">
+                Showing first 60 of {filteredExercises.length} matching exercises. Refine search to view more.
+              </p>
+            )}
           </div>
         )}
       </main>
@@ -371,6 +660,7 @@ export const ClientWorkoutView: React.FC = () => {
 export const ClientWorkoutPlayerView: React.FC = () => {
   const {
     firebaseUser,
+    profile,
     activeWorkoutPlan,
     workoutSessions,
     clientLinks,
@@ -381,10 +671,10 @@ export const ClientWorkoutPlayerView: React.FC = () => {
 
   const activeLink = clientLinks.find((l) => l.status === 'active');
   const dayDef = activeWorkoutPlan?.days?.[0];
+  const planExercises = dayDef?.exercises?.length ? dayDef.exercises : DEFAULT_DAY_EXERCISES;
 
   const buildFreshExLogs = (): SessionExerciseLog[] => {
-    const source = dayDef?.exercises?.length ? dayDef.exercises : DEFAULT_DAY_EXERCISES;
-    return source.map((ex) => {
+    return planExercises.map((ex) => {
       const prevSession = workoutSessions.find((s) =>
         s.exercises.some((e) => e.name.toLowerCase() === ex.name.toLowerCase())
       );
@@ -417,8 +707,12 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   const [elapsedSec, setElapsedSec] = useState(() => initialDraft?.elapsedSec || 0);
   const [draftRestored, setDraftRestored] = useState(() => Boolean(initialDraft));
   const [restSec, setRestSec] = useState(0);
+  const [restMuted, setRestMuted] = useState(() => Boolean(profile?.restTimerMuted));
+  const prevRestSecRef = useRef(0);
+  const restSkippedRef = useRef(false);
   const [showNote, setShowNote] = useState(false);
   const [showSwap, setShowSwap] = useState(false);
+  const [showVideo, setShowVideo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -428,12 +722,33 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   );
 
   useEffect(() => {
+    if (profile?.restTimerMuted !== undefined) {
+      setRestMuted(Boolean(profile.restTimerMuted));
+    }
+  }, [profile?.restTimerMuted]);
+
+  useEffect(() => {
     const timer = setInterval(() => {
       setElapsedSec((s) => s + 1);
       setRestSec((r) => (r > 0 ? r - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const prev = prevRestSecRef.current;
+    prevRestSecRef.current = restSec;
+    if (prev > 0 && restSec === 0) {
+      if (restSkippedRef.current) {
+        restSkippedRef.current = false;
+        return;
+      }
+      if (!restMuted) {
+        playRestCompleteSoundAndVibrate();
+      }
+      showToast('Rest complete — next set!', 'info');
+    }
+  }, [restSec, restMuted, showToast]);
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -467,10 +782,23 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   }, [firebaseUser, showToast]);
 
   const currentEx = exLogs[exIndex];
+  const matchedPlanEx =
+    planExercises[exIndex] ||
+    planExercises.find((pe) => currentEx && pe.name.toLowerCase() === currentEx.name.toLowerCase());
+  const matchedLibEx =
+    (currentEx &&
+      EXERCISE_LIBRARY.find(
+        (e) =>
+          (matchedPlanEx?.exerciseId && e.id === matchedPlanEx.exerciseId) ||
+          e.name.toLowerCase() === currentEx.name.toLowerCase()
+      )) ||
+    EXERCISE_LIBRARY[0];
+
   const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const secs = String(elapsedSec % 60).padStart(2, '0');
 
   const toggleSetDone = (setIdx: number) => {
+    const defaultRest = matchedPlanEx?.restSec || 90;
     setExLogs((prev) =>
       prev.map((ex, ei) => {
         if (ei !== exIndex) return ex;
@@ -478,11 +806,21 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           si === setIdx ? { ...st, completed: !st.completed } : st
         );
         if (!ex.sets[setIdx].completed) {
-          setRestSec(90);
+          restSkippedRef.current = false;
+          setRestSec(defaultRest);
         }
         return { ...ex, sets: nextSets };
       })
     );
+  };
+
+  const handleToggleRestMute = async () => {
+    const next = !restMuted;
+    setRestMuted(next);
+    if (firebaseUser) {
+      updateUserProfile(firebaseUser.uid, { restTimerMuted: next }).catch(() => {});
+    }
+    showToast(next ? 'Rest timer alerts muted' : 'Rest timer sound & vibration on', 'info');
   };
 
   const handleFinish = async () => {
@@ -601,24 +939,52 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           </div>
         )}
         <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider">
               {currentEx.muscleGroup}
             </span>
-            <h1 className="font-headline text-headline-lg">{currentEx.name}</h1>
+            <h1 className="font-headline text-headline-lg truncate">{currentEx.name}</h1>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const found = EXERCISE_LIBRARY.find((e) => e.name === currentEx.name) || EXERCISE_LIBRARY[0];
-              setSelectedExercise(found);
-              setCurrentView('client_exercise_detail');
-            }}
-            className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium shrink-0"
-          >
-            Form guide
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowVideo((v) => !v)}
+              className={`px-3 py-2 rounded-md border text-label-sm font-medium inline-flex items-center gap-1 ${
+                showVideo
+                  ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text'
+                  : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+              }`}
+            >
+              <Icon name="play_circle" className="text-[16px]" />
+              <span>Video</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedExercise(
+                  matchedPlanEx?.videoUrl
+                    ? { ...matchedLibEx, trainerVideoUrl: matchedPlanEx.videoUrl }
+                    : matchedLibEx
+                );
+                setCurrentView('client_exercise_detail');
+              }}
+              className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
+            >
+              Form guide
+            </button>
+          </div>
         </div>
+
+        {showVideo && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3">
+            <ExerciseVideoPanel
+              exerciseId={matchedLibEx.id}
+              clipId={matchedLibEx.clipId}
+              trainerVideoUrl={matchedPlanEx?.videoUrl || matchedLibEx.trainerVideoUrl}
+              defaultSource={matchedPlanEx?.videoSource}
+            />
+          </section>
+        )}
 
         {/* Action row */}
         <div className="flex gap-2">
@@ -637,6 +1003,14 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           >
             <Icon name="swap_horiz" className="text-[18px]" />
             <span>Swap</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleRestMute}
+            aria-label={restMuted ? 'Unmute rest timer sound' : 'Mute rest timer sound'}
+            className="px-3 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center justify-center gap-1"
+          >
+            <Icon name={restMuted ? 'volume_off' : 'volume_up'} className="text-[18px]" />
           </button>
         </div>
 
@@ -657,8 +1031,10 @@ export const ClientWorkoutPlayerView: React.FC = () => {
         {showSwap && (
           <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
             <span className="text-label-sm font-semibold">Swap exercise with:</span>
-            {EXERCISE_LIBRARY.filter((e) => e.name !== currentEx.name)
-              .slice(0, 5)
+            {EXERCISE_LIBRARY.filter(
+              (e) => e.name !== currentEx.name && (e.muscleGroup === currentEx.muscleGroup || true)
+            )
+              .slice(0, 6)
               .map((alt) => (
                 <button
                   key={alt.id}
@@ -848,6 +1224,14 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleToggleRestMute}
+              aria-label={restMuted ? 'Unmute rest timer' : 'Mute rest timer'}
+              className="w-9 h-9 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center"
+            >
+              <Icon name={restMuted ? 'volume_off' : 'volume_up'} className="text-[18px]" />
+            </button>
+            <button
+              type="button"
               onClick={() => setRestSec((r) => r + 30)}
               className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
             >
@@ -855,7 +1239,10 @@ export const ClientWorkoutPlayerView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setRestSec(0)}
+              onClick={() => {
+                restSkippedRef.current = true;
+                setRestSec(0);
+              }}
               className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
             >
               Skip
@@ -871,7 +1258,24 @@ export const ClientWorkoutPlayerView: React.FC = () => {
 export const ClientExerciseDetailView: React.FC = () => {
   const { firebaseUser, selectedExercise, activeWorkoutPlan, setCurrentView, showToast } = useApp();
   const ex = selectedExercise || EXERCISE_LIBRARY[0];
-  const [mediaTab, setMediaTab] = useState<'diagram' | 'video'>('diagram');
+
+  const matchedPlanExercise = useMemo(() => {
+    if (!activeWorkoutPlan) return undefined;
+    for (const day of activeWorkoutPlan.days || []) {
+      const hit = day.exercises.find(
+        (item) => (item.exerciseId && item.exerciseId === ex.id) || item.name.toLowerCase() === ex.name.toLowerCase()
+      );
+      if (hit) return hit;
+    }
+    return undefined;
+  }, [activeWorkoutPlan, ex.id, ex.name]);
+
+  const clipUrl = getExerciseClipUrl(ex.clipId || ex.id);
+  const resolvedTrainerUrl = matchedPlanExercise?.videoUrl || ex.trainerVideoUrl || '';
+
+  const [mediaTab, setMediaTab] = useState<'diagram' | 'video'>(
+    () => (clipUrl || resolvedTrainerUrl ? 'video' : 'diagram')
+  );
 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
@@ -906,22 +1310,49 @@ export const ClientExerciseDetailView: React.FC = () => {
               mediaTab === 'video' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : ''
             }`}
           >
-            Form cues
+            Video demo
           </button>
         </div>
 
-        <div className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-6 flex flex-col items-center justify-center text-center gap-3 min-h-[180px]">
-          <div className="w-16 h-16 rounded-full bg-light-primary/20 dark:bg-dark-primary/20 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center">
-            <Icon name={mediaTab === 'diagram' ? 'accessibility_new' : 'play_circle'} className="text-[34px]" />
-          </div>
-          <div>
-            <p className="font-headline text-headline-lg">{ex.name}</p>
-            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-1">
-              Primary: {ex.muscleGroup} · Secondary: {ex.secondaryMuscles}
+        <div className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col items-center justify-center text-center gap-3">
+          {mediaTab === 'video' ? (
+            <ExerciseVideoPanel
+              exerciseId={ex.id}
+              clipId={ex.clipId}
+              trainerVideoUrl={resolvedTrainerUrl}
+              defaultSource={matchedPlanExercise?.videoSource}
+            />
+          ) : (
+            <div className="py-4 flex flex-col items-center gap-2">
+              <div className="w-16 h-16 rounded-full bg-light-primary/20 dark:bg-dark-primary/20 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center">
+                <Icon name="accessibility_new" className="text-[34px]" />
+              </div>
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Primary: {ex.muscleGroup} · Secondary: {ex.secondaryMuscles}
+              </p>
+            </div>
+          )}
+
+          <div className="w-full pt-1 border-t border-light-border dark:border-dark-border text-left">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="font-headline text-headline-lg">{ex.name}</p>
+              <span className="px-2.5 py-0.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold">
+                {ex.difficulty}
+              </span>
+            </div>
+            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-1">
+              Equipment: {ex.equipment} · Primary: {ex.muscleGroup}
             </p>
-            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-              Equipment: {ex.equipment}
-            </p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {ex.targetMuscles.map((tm) => (
+                <span
+                  key={tm}
+                  className="px-2 py-0.5 rounded-sm bg-light-primary/10 dark:bg-dark-primary/10 text-light-primary-text dark:text-dark-primary-text text-label-sm"
+                >
+                  {tm}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -957,6 +1388,8 @@ export const ClientExerciseDetailView: React.FC = () => {
               sets: 3,
               reps: '10-12',
               restSec: 90,
+              ...(ex.clipId ? { videoSource: 'calotrix_3d' as const } : {}),
+              ...(resolvedTrainerUrl ? { videoUrl: resolvedTrainerUrl } : {}),
             };
             if (activeWorkoutPlan && activeWorkoutPlan.ownerId === firebaseUser.uid) {
               const updatedDays = activeWorkoutPlan.days.map((d, idx) =>
@@ -996,9 +1429,26 @@ export const ClientPlanBuilderView: React.FC = () => {
   ]);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerDifficulty, setPickerDifficulty] = useState<'All' | ExerciseDifficulty>('All');
+  const [pickerMuscle, setPickerMuscle] = useState('All');
   const [saving, setSaving] = useState(false);
 
   const currentDay = days[activeDayIdx] || days[0];
+
+  const pickerExercises = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    return EXERCISE_LIBRARY.filter((ex) => {
+      const okDiff = pickerDifficulty === 'All' || ex.difficulty === pickerDifficulty;
+      const okMuscle = pickerMuscle === 'All' || ex.targetMuscles.includes(pickerMuscle) || ex.muscleGroup === pickerMuscle;
+      const okQuery =
+        !q ||
+        ex.name.toLowerCase().includes(q) ||
+        ex.muscleGroup.toLowerCase().includes(q) ||
+        ex.targetMuscles.some((tm) => tm.toLowerCase().includes(q));
+      return okDiff && okMuscle && okQuery;
+    });
+  }, [pickerSearch, pickerDifficulty, pickerMuscle]);
 
   const handleAddDay = () => {
     const idx = days.length;
@@ -1109,100 +1559,176 @@ export const ClientPlanBuilderView: React.FC = () => {
             />
           </div>
 
-          {currentDay.exercises.map((ex, ei) => (
-            <div
-              key={`${ex.name}-${ei}`}
-              className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
-            >
-              <div className="flex items-center justify-between">
-                <p className="font-medium text-body-md">{ex.name}</p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDays((prev) =>
-                      prev.map((d, i) =>
-                        i === activeDayIdx
-                          ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
-                          : d
+          {currentDay.exercises.map((ex, ei) => {
+            const videoSource = ex.videoSource || 'calotrix_3d';
+            return (
+              <div
+                key={`${ex.name}-${ei}`}
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between">
+                  <p className="font-medium text-body-md">{ex.name}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDays((prev) =>
+                        prev.map((d, i) =>
+                          i === activeDayIdx
+                            ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
+                            : d
+                        )
                       )
-                    )
-                  }
-                  aria-label="Remove exercise"
-                  className="text-light-text-secondary dark:text-dark-text-secondary"
-                >
-                  <Icon name="close" className="text-[18px]" />
-                </button>
+                    }
+                    aria-label="Remove exercise"
+                    className="text-light-text-secondary dark:text-dark-text-secondary"
+                  >
+                    <Icon name="close" className="text-[18px]" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-label-sm">
+                    Sets
+                    <input
+                      type="number"
+                      value={ex.sets}
+                      onChange={(e) =>
+                        setDays((prev) =>
+                          prev.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                    />
+                  </label>
+                  <label className="text-label-sm">
+                    Reps
+                    <input
+                      type="text"
+                      value={ex.reps}
+                      onChange={(e) =>
+                        setDays((prev) =>
+                          prev.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, reps: e.target.value } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                    />
+                  </label>
+                  <label className="text-label-sm">
+                    Rest (s)
+                    <input
+                      type="number"
+                      value={ex.restSec}
+                      onChange={(e) =>
+                        setDays((prev) =>
+                          prev.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                    />
+                  </label>
+                </div>
+
+                <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-1.5">
+                  <div className="grid grid-cols-2 p-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDays((prev) =>
+                          prev.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, videoSource: 'calotrix_3d' } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className={`py-1 rounded-sm text-label-sm font-semibold ${
+                        videoSource === 'calotrix_3d'
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'text-light-text-secondary dark:text-dark-text-secondary'
+                      }`}
+                    >
+                      Calotrix 3D
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDays((prev) =>
+                          prev.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, videoSource: 'trainer' } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className={`py-1 rounded-sm text-label-sm font-semibold ${
+                        videoSource === 'trainer'
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'text-light-text-secondary dark:text-dark-text-secondary'
+                      }`}
+                    >
+                      Trainer video
+                    </button>
+                  </div>
+                  <input
+                    type="url"
+                    value={ex.videoUrl || ''}
+                    onChange={(e) =>
+                      setDays((prev) =>
+                        prev.map((d, i) =>
+                          i === activeDayIdx
+                            ? {
+                                ...d,
+                                exercises: d.exercises.map((item, idx) =>
+                                  idx === ei ? { ...item, videoUrl: e.target.value } : item
+                                ),
+                              }
+                            : d
+                        )
+                      )
+                    }
+                    placeholder="Optional video URL (YouTube or MP4)"
+                    className="w-full rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                <label className="text-label-sm">
-                  Sets
-                  <input
-                    type="number"
-                    value={ex.sets}
-                    onChange={(e) =>
-                      setDays((prev) =>
-                        prev.map((d, i) =>
-                          i === activeDayIdx
-                            ? {
-                                ...d,
-                                exercises: d.exercises.map((item, idx) =>
-                                  idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
-                                ),
-                              }
-                            : d
-                        )
-                      )
-                    }
-                    className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                  />
-                </label>
-                <label className="text-label-sm">
-                  Reps
-                  <input
-                    type="text"
-                    value={ex.reps}
-                    onChange={(e) =>
-                      setDays((prev) =>
-                        prev.map((d, i) =>
-                          i === activeDayIdx
-                            ? {
-                                ...d,
-                                exercises: d.exercises.map((item, idx) =>
-                                  idx === ei ? { ...item, reps: e.target.value } : item
-                                ),
-                              }
-                            : d
-                        )
-                      )
-                    }
-                    className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                  />
-                </label>
-                <label className="text-label-sm">
-                  Rest (s)
-                  <input
-                    type="number"
-                    value={ex.restSec}
-                    onChange={(e) =>
-                      setDays((prev) =>
-                        prev.map((d, i) =>
-                          i === activeDayIdx
-                            ? {
-                                ...d,
-                                exercises: d.exercises.map((item, idx) =>
-                                  idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
-                                ),
-                              }
-                            : d
-                        )
-                      )
-                    }
-                    className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                  />
-                </label>
-              </div>
-            </div>
-          ))}
+            );
+          })}
 
           <button
             type="button"
@@ -1213,40 +1739,87 @@ export const ClientPlanBuilderView: React.FC = () => {
           </button>
 
           {pickerOpen && (
-            <div className="flex flex-col gap-1.5 pt-2 border-t border-light-border dark:border-dark-border">
-              {EXERCISE_LIBRARY.map((libEx) => (
-                <button
-                  key={libEx.id}
-                  type="button"
-                  onClick={() => {
-                    setDays((prev) =>
-                      prev.map((d, i) =>
-                        i === activeDayIdx
-                          ? {
-                              ...d,
-                              exercises: [
-                                ...d.exercises,
-                                {
-                                  exerciseId: libEx.id,
-                                  name: libEx.name,
-                                  muscleGroup: libEx.muscleGroup,
-                                  sets: 3,
-                                  reps: '10-12',
-                                  restSec: 90,
-                                },
-                              ],
-                            }
-                          : d
-                      )
-                    );
-                    setPickerOpen(false);
-                  }}
-                  className="p-2.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised text-left text-label-md flex justify-between"
-                >
-                  <span>{libEx.name}</span>
-                  <span className="text-light-text-secondary dark:text-dark-text-secondary">{libEx.muscleGroup}</span>
-                </button>
-              ))}
+            <div className="flex flex-col gap-2 pt-2 border-t border-light-border dark:border-dark-border">
+              <input
+                type="search"
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+                placeholder="Search 170+ exercises..."
+                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
+              />
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {DIFFICULTY_FILTERS.map((diff) => (
+                  <button
+                    key={diff}
+                    type="button"
+                    onClick={() => setPickerDifficulty(diff)}
+                    className={`px-2 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
+                      pickerDifficulty === diff
+                        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
+                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    {diff === 'All' ? 'All levels' : diff}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {['All', ...ALL_TARGET_MUSCLES].map((tm) => (
+                  <button
+                    key={tm}
+                    type="button"
+                    onClick={() => setPickerMuscle(tm)}
+                    className={`px-2 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
+                      pickerMuscle === tm
+                        ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
+                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    {tm === 'All' ? 'All muscles' : tm}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto">
+                {pickerExercises.slice(0, 40).map((libEx) => (
+                  <button
+                    key={libEx.id}
+                    type="button"
+                    onClick={() => {
+                      setDays((prev) =>
+                        prev.map((d, i) =>
+                          i === activeDayIdx
+                            ? {
+                                ...d,
+                                exercises: [
+                                  ...d.exercises,
+                                  {
+                                    exerciseId: libEx.id,
+                                    name: libEx.name,
+                                    muscleGroup: libEx.muscleGroup,
+                                    sets: 3,
+                                    reps: '10-12',
+                                    restSec: 90,
+                                    videoSource: libEx.clipId ? 'calotrix_3d' : 'trainer',
+                                  },
+                                ],
+                              }
+                            : d
+                        )
+                      );
+                      setPickerOpen(false);
+                    }}
+                    className="p-2.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised text-left text-label-md flex justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium truncate">{libEx.name}</p>
+                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
+                        {libEx.difficulty} · {libEx.targetMuscles.slice(0, 3).join(', ')}
+                      </p>
+                    </div>
+                    <span className="text-light-text-secondary dark:text-dark-text-secondary shrink-0">{libEx.muscleGroup}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </section>

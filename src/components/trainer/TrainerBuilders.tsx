@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { EXERCISE_LIBRARY, VERIFIED_INDIAN_FOODS } from '../../data/catalog.ts';
+import { ALL_TARGET_MUSCLES, EXERCISE_LIBRARY } from '../../data/catalog.ts';
 import { importPlanWithAI } from '../../services/aiService.ts';
 import {
   deleteDietPlan,
@@ -12,9 +12,12 @@ import {
 } from '../../services/firestoreService.ts';
 import { uploadMediaFile } from '../../services/storageService.ts';
 import {
+  DEFAULT_MEAL_SLOTS,
   DietMealSlotItem,
   DietPlanDay,
-  MealSlot,
+  EXTRA_MEAL_SLOT_PRESETS,
+  ExerciseDifficulty,
+  MealSlotConfig,
   PlanExercise,
   WorkoutPlanDay,
 } from '../../types/calotrix.ts';
@@ -43,13 +46,16 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
       focus: 'Chest & Shoulders',
       durationMin: 45,
       exercises: [
-        { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', sets: 4, reps: '8-10', restSec: 90 },
+        { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', sets: 4, reps: '8-10', restSec: 90, videoSource: 'calotrix_3d' },
       ],
     },
   ]);
   const [history, setHistory] = useState<WorkoutPlanDay[][]>([]);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
+  const [libSearch, setLibSearch] = useState('');
   const [muscleFilter, setMuscleFilter] = useState('All');
+  const [targetMuscleFilter, setTargetMuscleFilter] = useState('All');
+  const [difficultyFilter, setDifficultyFilter] = useState<'All' | ExerciseDifficulty>('All');
   const [saving, setSaving] = useState(false);
 
   const commitDays = (next: WorkoutPlanDay[]) => {
@@ -65,11 +71,27 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
       sets: 3,
       reps: '10-12',
       restSec: 90,
+      videoSource: ex.clipId ? 'calotrix_3d' : 'trainer',
     };
     commitDays(
       days.map((d, i) => (i === activeDayIdx ? { ...d, exercises: [...d.exercises, newItem] } : d))
     );
   };
+
+  const filteredLibrary = useMemo(() => {
+    const q = libSearch.trim().toLowerCase();
+    return EXERCISE_LIBRARY.filter((e) => {
+      const okGroup = muscleFilter === 'All' || e.muscleGroup === muscleFilter;
+      const okTarget = targetMuscleFilter === 'All' || e.targetMuscles.includes(targetMuscleFilter);
+      const okDiff = difficultyFilter === 'All' || e.difficulty === difficultyFilter;
+      const okQuery =
+        !q ||
+        e.name.toLowerCase().includes(q) ||
+        e.muscleGroup.toLowerCase().includes(q) ||
+        e.targetMuscles.some((tm) => tm.toLowerCase().includes(q));
+      return okGroup && okTarget && okDiff && okQuery;
+    });
+  }, [libSearch, muscleFilter, targetMuscleFilter, difficultyFilter]);
 
   const muscleSummary = useMemo(() => {
     const counts = new Map<string, number>();
@@ -110,9 +132,21 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
       <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left Library */}
         <aside className="lg:col-span-3 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3 h-fit">
-          <h2 className="font-headline text-title-md">Exercise library</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-headline text-title-md">Exercise library</h2>
+            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              {filteredLibrary.length}
+            </span>
+          </div>
+          <input
+            type="search"
+            value={libSearch}
+            onChange={(e) => setLibSearch(e.target.value)}
+            placeholder="Search exercises or muscles..."
+            className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
+          />
           <div className="flex flex-wrap gap-1">
-            {['All', 'Chest', 'Back', 'Shoulders', 'Legs', 'Arms'].map((m) => (
+            {['All', 'Chest', 'Back', 'Shoulders', 'Legs', 'Arms', 'Core'].map((m) => (
               <button
                 key={m}
                 type="button"
@@ -127,8 +161,37 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
               </button>
             ))}
           </div>
+          <div className="flex flex-wrap gap-1">
+            {(['All', 'Beginner', 'Intermediate', 'Advanced'] as Array<'All' | ExerciseDifficulty>).map((diff) => (
+              <button
+                key={diff}
+                type="button"
+                onClick={() => setDifficultyFilter(diff)}
+                className={`px-2 py-0.5 rounded-sm text-label-sm border ${
+                  difficultyFilter === diff
+                    ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
+                    : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                }`}
+              >
+                {diff}
+              </button>
+            ))}
+          </div>
+          <select
+            value={targetMuscleFilter}
+            onChange={(e) => setTargetMuscleFilter(e.target.value)}
+            aria-label="Filter by target muscle"
+            className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+          >
+            <option value="All">All target muscles</option>
+            {ALL_TARGET_MUSCLES.map((tm) => (
+              <option key={tm} value={tm}>
+                {tm}
+              </option>
+            ))}
+          </select>
           <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto">
-            {EXERCISE_LIBRARY.filter((e) => muscleFilter === 'All' || e.muscleGroup === muscleFilter).map((ex) => (
+            {filteredLibrary.slice(0, 60).map((ex) => (
               <button
                 key={ex.id}
                 type="button"
@@ -139,8 +202,8 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
               >
                 <div className="min-w-0">
                   <p className="text-label-md font-medium truncate">{ex.name}</p>
-                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                    {ex.muscleGroup}
+                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
+                    {ex.difficulty} · {ex.targetMuscles.slice(0, 2).join(', ')}
                   </p>
                 </div>
                 <Icon name="add" className="text-[18px] shrink-0" />
@@ -215,98 +278,174 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
           </div>
 
           <div className="flex flex-col gap-2.5">
-            {(days[activeDayIdx]?.exercises || []).map((ex, ei) => (
-              <div
-                key={`${ex.name}-${ei}`}
-                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
-              >
-                <div className="flex items-center justify-between">
-                  <p className="font-medium text-body-md">{ex.name}</p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      commitDays(
-                        days.map((d, i) =>
-                          i === activeDayIdx
-                            ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
-                            : d
+            {(days[activeDayIdx]?.exercises || []).map((ex, ei) => {
+              const videoSource = ex.videoSource || 'calotrix_3d';
+              return (
+                <div
+                  key={`${ex.name}-${ei}`}
+                  className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="font-medium text-body-md">{ex.name}</p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitDays(
+                          days.map((d, i) =>
+                            i === activeDayIdx
+                              ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
+                              : d
+                          )
                         )
-                      )
-                    }
-                  >
-                    <Icon name="close" className="text-[18px]" />
-                  </button>
+                      }
+                    >
+                      <Icon name="close" className="text-[18px]" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="text-label-sm">
+                      Sets
+                      <input
+                        type="number"
+                        value={ex.sets}
+                        onChange={(e) =>
+                          commitDays(
+                            days.map((d, i) =>
+                              i === activeDayIdx
+                                ? {
+                                    ...d,
+                                    exercises: d.exercises.map((item, idx) =>
+                                      idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
+                                    ),
+                                  }
+                                : d
+                            )
+                          )
+                        }
+                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                      />
+                    </label>
+                    <label className="text-label-sm">
+                      Reps
+                      <input
+                        type="text"
+                        value={ex.reps}
+                        onChange={(e) =>
+                          commitDays(
+                            days.map((d, i) =>
+                              i === activeDayIdx
+                                ? {
+                                    ...d,
+                                    exercises: d.exercises.map((item, idx) =>
+                                      idx === ei ? { ...item, reps: e.target.value } : item
+                                    ),
+                                  }
+                                : d
+                            )
+                          )
+                        }
+                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                      />
+                    </label>
+                    <label className="text-label-sm">
+                      Rest (s)
+                      <input
+                        type="number"
+                        value={ex.restSec}
+                        onChange={(e) =>
+                          commitDays(
+                            days.map((d, i) =>
+                              i === activeDayIdx
+                                ? {
+                                    ...d,
+                                    exercises: d.exercises.map((item, idx) =>
+                                      idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
+                                    ),
+                                  }
+                                : d
+                            )
+                          )
+                        }
+                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="pt-2 border-t border-light-border dark:border-dark-border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <div className="sm:col-span-5 grid grid-cols-2 p-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitDays(
+                            days.map((d, i) =>
+                              i === activeDayIdx
+                                ? {
+                                    ...d,
+                                    exercises: d.exercises.map((item, idx) =>
+                                      idx === ei ? { ...item, videoSource: 'calotrix_3d' } : item
+                                    ),
+                                  }
+                                : d
+                            )
+                          )
+                        }
+                        className={`py-1 rounded-sm text-label-sm font-semibold ${
+                          videoSource === 'calotrix_3d'
+                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                            : 'text-light-text-secondary dark:text-dark-text-secondary'
+                        }`}
+                      >
+                        Calotrix 3D
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          commitDays(
+                            days.map((d, i) =>
+                              i === activeDayIdx
+                                ? {
+                                    ...d,
+                                    exercises: d.exercises.map((item, idx) =>
+                                      idx === ei ? { ...item, videoSource: 'trainer' } : item
+                                    ),
+                                  }
+                                : d
+                            )
+                          )
+                        }
+                        className={`py-1 rounded-sm text-label-sm font-semibold ${
+                          videoSource === 'trainer'
+                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                            : 'text-light-text-secondary dark:text-dark-text-secondary'
+                        }`}
+                      >
+                        Trainer video
+                      </button>
+                    </div>
+                    <input
+                      type="url"
+                      value={ex.videoUrl || ''}
+                      onChange={(e) =>
+                        commitDays(
+                          days.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, videoUrl: e.target.value } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      placeholder="Trainer video URL (YouTube / MP4)"
+                      className="sm:col-span-7 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                    />
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="text-label-sm">
-                    Sets
-                    <input
-                      type="number"
-                      value={ex.sets}
-                      onChange={(e) =>
-                        commitDays(
-                          days.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
-                      }
-                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                    />
-                  </label>
-                  <label className="text-label-sm">
-                    Reps
-                    <input
-                      type="text"
-                      value={ex.reps}
-                      onChange={(e) =>
-                        commitDays(
-                          days.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, reps: e.target.value } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
-                      }
-                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                    />
-                  </label>
-                  <label className="text-label-sm">
-                    Rest (s)
-                    <input
-                      type="number"
-                      value={ex.restSec}
-                      onChange={(e) =>
-                        commitDays(
-                          days.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
-                      }
-                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                    />
-                  </label>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -392,14 +531,30 @@ export const TrainerDietBuilderView: React.FC = () => {
   const [title, setTitle] = useState('1,800 kcal High-Protein Indian Plan');
   const [targetKcal, setTargetKcal] = useState(1800);
   const [targetClientId, setTargetClientId] = useState(selectedClientLink?.clientId || '');
-  const [activeSlot, setActiveSlot] = useState<MealSlot>('lunch');
+  const [slotConfigs, setSlotConfigs] = useState<MealSlotConfig[]>(DEFAULT_MEAL_SLOTS);
+  const [activeSlot, setActiveSlot] = useState<string>('lunch');
+  const [newSlotOpen, setNewSlotOpen] = useState(false);
+  const [customSlotName, setCustomSlotName] = useState('');
+  const [customSlotTime, setCustomSlotTime] = useState('6:30 pm');
   const [libTab, setLibTab] = useState<'foods' | 'recipes'>('foods');
+  const [foodSearch, setFoodSearch] = useState('');
+  const [altDrafts, setAltDrafts] = useState<Record<number, string>>({});
   const [days, setDays] = useState<DietPlanDay[]>([
     {
       dayIndex: 0,
       label: 'Day 1',
       meals: [
-        { slot: 'breakfast', timeLabel: '8:00 am', summary: 'Kanda Poha + Boiled Eggs', calories: 405, protein: 19, carbs: 45, fat: 17 },
+        {
+          slot: 'breakfast',
+          slotLabel: 'Breakfast',
+          timeLabel: '8:00 am',
+          summary: 'Kanda Poha + Boiled Eggs',
+          calories: 405,
+          protein: 19,
+          carbs: 45,
+          fat: 17,
+          alternatives: ['2 Moong Dal Chilla + Mint Chutney', '50g Masala Oats + 150g Curd'],
+        },
       ],
     },
   ]);
@@ -420,23 +575,42 @@ export const TrainerDietBuilderView: React.FC = () => {
     [day]
   );
 
+  const activeSlotConfig = slotConfigs.find((s) => s.id === activeSlot) || slotConfigs[0];
+
+  const filteredFoods = useMemo(() => {
+    const q = foodSearch.trim().toLowerCase();
+    return allFoods.filter(
+      (f) => !q || f.name.toLowerCase().includes(q) || (f.category || '').toLowerCase().includes(q)
+    );
+  }, [allFoods, foodSearch]);
+
   const addItemToSlot = (item: { name: string; calories: number; protein: number; carbs: number; fat: number }) => {
-    const timeMap: Record<MealSlot, string> = {
-      breakfast: '8:00 am',
-      lunch: '1:00 pm',
-      snack: '4:30 pm',
-      dinner: '8:00 pm',
-    };
     const nextMeal: DietMealSlotItem = {
-      slot: activeSlot,
-      timeLabel: timeMap[activeSlot],
+      slot: activeSlotConfig.id,
+      slotLabel: activeSlotConfig.label,
+      timeLabel: activeSlotConfig.timeLabel,
       summary: item.name,
       calories: item.calories,
       protein: item.protein,
       carbs: item.carbs,
       fat: item.fat,
+      alternatives: [],
     };
     setDays((prev) => [{ ...prev[0], meals: [...prev[0].meals, nextMeal] }]);
+  };
+
+  const handleAddAlternative = (mealIdx: number) => {
+    const text = (altDrafts[mealIdx] || '').trim();
+    if (!text) return;
+    setDays((prev) => [
+      {
+        ...prev[0],
+        meals: prev[0].meals.map((m, idx) =>
+          idx === mealIdx ? { ...m, alternatives: [...(m.alternatives || []), text] } : m
+        ),
+      },
+    ]);
+    setAltDrafts((prev) => ({ ...prev, [mealIdx]: '' }));
   };
 
   const handleSave = async (asTemplate: boolean) => {
@@ -479,7 +653,7 @@ export const TrainerDietBuilderView: React.FC = () => {
                 libTab === 'foods' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : ''
               }`}
             >
-              Foods
+              Foods ({allFoods.length})
             </button>
             <button
               type="button"
@@ -491,9 +665,18 @@ export const TrainerDietBuilderView: React.FC = () => {
               Recipes
             </button>
           </div>
+          {libTab === 'foods' && (
+            <input
+              type="search"
+              value={foodSearch}
+              onChange={(e) => setFoodSearch(e.target.value)}
+              placeholder="Search Indian foods..."
+              className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+            />
+          )}
           <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto">
             {libTab === 'foods'
-              ? allFoods.map((f) => (
+              ? filteredFoods.slice(0, 50).map((f) => (
                   <button
                     key={f.id}
                     type="button"
@@ -506,7 +689,7 @@ export const TrainerDietBuilderView: React.FC = () => {
                         {f.calories} kcal · P {f.protein}g
                       </p>
                     </div>
-                    <Icon name="add" className="text-[18px]" />
+                    <Icon name="add" className="text-[18px] shrink-0" />
                   </button>
                 ))
               : recipes.map((r) => (
@@ -530,7 +713,7 @@ export const TrainerDietBuilderView: React.FC = () => {
                         {r.calories} kcal · P {r.protein}g
                       </p>
                     </div>
-                    <Icon name="add" className="text-[18px]" />
+                    <Icon name="add" className="text-[18px] shrink-0" />
                   </button>
                 ))}
           </div>
@@ -544,46 +727,193 @@ export const TrainerDietBuilderView: React.FC = () => {
             className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 font-headline text-title-md"
           />
 
-          <div className="grid grid-cols-4 gap-1.5">
-            {(['breakfast', 'lunch', 'snack', 'dinner'] as MealSlot[]).map((slot) => (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {slotConfigs.map((slot) => (
+                <button
+                  key={slot.id}
+                  type="button"
+                  onClick={() => setActiveSlot(slot.id)}
+                  className={`px-3 py-1.5 rounded-md text-label-sm border ${
+                    activeSlot === slot.id
+                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
+                      : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                  }`}
+                >
+                  {slot.label} · {slot.timeLabel}
+                </button>
+              ))}
               <button
-                key={slot}
                 type="button"
-                onClick={() => setActiveSlot(slot)}
-                className={`py-2 rounded-md text-label-md capitalize border ${
-                  activeSlot === slot
-                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
-                    : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
-                }`}
+                onClick={() => setNewSlotOpen((v) => !v)}
+                className="px-2.5 py-1.5 rounded-md border border-dashed border-light-border dark:border-dark-border text-label-sm font-medium"
               >
-                {slot}
+                + Slot
               </button>
-            ))}
+            </div>
+
+            <div className="flex items-center gap-2 text-label-sm">
+              <span className="text-light-text-secondary dark:text-dark-text-secondary">
+                {activeSlotConfig.label} time:
+              </span>
+              <input
+                type="text"
+                value={activeSlotConfig.timeLabel}
+                onChange={(e) => {
+                  const nextTime = e.target.value;
+                  setSlotConfigs((prev) =>
+                    prev.map((s) => (s.id === activeSlotConfig.id ? { ...s, timeLabel: nextTime } : s))
+                  );
+                }}
+                className="w-28 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1 text-label-sm"
+              />
+            </div>
+
+            {newSlotOpen && (
+              <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {EXTRA_MEAL_SLOT_PRESETS.filter((p) => !slotConfigs.some((s) => s.id === p.id)).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setSlotConfigs((prev) => [...prev, preset]);
+                        setActiveSlot(preset.id);
+                        setNewSlotOpen(false);
+                      }}
+                      className="px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm"
+                    >
+                      + {preset.label} ({preset.timeLabel})
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customSlotName}
+                    onChange={(e) => setCustomSlotName(e.target.value)}
+                    placeholder="Custom slot (e.g. Post-Workout)"
+                    className="flex-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                  />
+                  <input
+                    type="text"
+                    value={customSlotTime}
+                    onChange={(e) => setCustomSlotTime(e.target.value)}
+                    placeholder="6:30 pm"
+                    className="w-24 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = customSlotName.trim();
+                      if (!clean) return;
+                      const slug =
+                        clean
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '_')
+                          .replace(/^_+|_+$/g, '')
+                          .slice(0, 32) || `slot_${Date.now()}`;
+                      if (!slotConfigs.some((s) => s.id === slug)) {
+                        setSlotConfigs((prev) => [...prev, { id: slug, label: clean, timeLabel: customSlotTime || '6:30 pm' }]);
+                      }
+                      setActiveSlot(slug);
+                      setCustomSlotName('');
+                      setNewSlotOpen(false);
+                    }}
+                    className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-2">
             {day.meals.map((m, idx) => (
               <div
                 key={idx}
-                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-2"
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
               >
-                <div>
-                  <span className="text-label-sm uppercase text-light-primary-text dark:text-dark-primary-text">
-                    {m.slot}
-                  </span>
-                  <p className="font-medium text-body-md">{m.summary}</p>
-                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                    {m.calories} kcal · P {m.protein}g · C {m.carbs}g · F {m.fat}g
-                  </p>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-label-sm uppercase text-light-primary-text dark:text-dark-primary-text">
+                      {m.slotLabel || m.slot} · {m.timeLabel}
+                    </span>
+                    <p className="font-medium text-body-md">{m.summary}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                      {m.calories} kcal · P {m.protein}g · C {m.carbs}g · F {m.fat}g
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDays((prev) => [{ ...prev[0], meals: prev[0].meals.filter((_, i) => i !== idx) }])
+                    }
+                  >
+                    <Icon name="delete_outline" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDays((prev) => [{ ...prev[0], meals: prev[0].meals.filter((_, i) => i !== idx) }])
-                  }
-                >
-                  <Icon name="delete_outline" />
-                </button>
+
+                {/* Alternatives authoring */}
+                <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-1.5">
+                  {(m.alternatives || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(m.alternatives || []).map((alt, ai) => (
+                        <span
+                          key={ai}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm"
+                        >
+                          <span>Alt: {alt}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDays((prev) => [
+                                {
+                                  ...prev[0],
+                                  meals: prev[0].meals.map((mealItem, mIdx) =>
+                                    mIdx === idx
+                                      ? {
+                                          ...mealItem,
+                                          alternatives: (mealItem.alternatives || []).filter((_, aIdx) => aIdx !== ai),
+                                        }
+                                      : mealItem
+                                  ),
+                                },
+                              ])
+                            }
+                            aria-label="Remove alternative"
+                            className="text-light-text-secondary dark:text-dark-text-secondary"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={altDrafts[idx] || ''}
+                      onChange={(e) => setAltDrafts((prev) => ({ ...prev, [idx]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddAlternative(idx);
+                        }
+                      }}
+                      placeholder="Add swap alternative (e.g. 2 Egg Omelette + Toast)"
+                      className="flex-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1 text-label-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddAlternative(idx)}
+                      className="px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                    >
+                      + Alt
+                    </button>
+                  </div>
+                </div>
               </div>
             ))}
           </div>

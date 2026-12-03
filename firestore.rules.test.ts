@@ -531,4 +531,190 @@ describe.skipIf(!HAS_EMULATOR)('Calotrix Firestore Security Rules (Dirty Dozen +
     await assertFails(getDoc(doc(trainer.firestore(), 'mealLogs/meal_shared')));
     await assertFails(getDoc(doc(trainer.firestore(), 'weeklyCheckIns/ci_shared')));
   });
+
+  // --- Phase 2 Additions ---
+
+  it('21. Enforces owner-only CRUD & bounds on savedMeals', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    const u2 = testEnv.authenticatedContext('user_2', { email_verified: true });
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'savedMeals/sm_1'), {
+        userId: 'user_1',
+        name: 'Post-workout Whey & Banana',
+        defaultSlot: 'post_workout',
+        items: [
+          {
+            foodId: 'sys-whey',
+            foodName: 'Whey Protein Isolate',
+            servingLabel: '1 scoop (30 g)',
+            quantity: 1,
+            calories: 120,
+            protein: 25,
+            carbs: 2,
+            fat: 1,
+          },
+        ],
+        totalCalories: 120,
+        totalProtein: 25,
+        totalCarbs: 2,
+        totalFat: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Cross-user read denied
+    await assertFails(getDoc(doc(u2.firestore(), 'savedMeals/sm_1')));
+
+    // Owner update succeeds
+    await assertSucceeds(
+      updateDoc(doc(u1.firestore(), 'savedMeals/sm_1'), {
+        name: 'Post-workout Shake',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Shadow field or empty items denied
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'savedMeals/sm_bad'), {
+        userId: 'user_1',
+        name: 'Empty',
+        defaultSlot: 'breakfast',
+        items: [],
+        totalCalories: 0,
+        totalProtein: 0,
+        totalCarbs: 0,
+        totalFat: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(deleteDoc(doc(u1.firestore(), 'savedMeals/sm_1')));
+  });
+
+  it('22. Supports extra meal slots, mealTime, isEstimate, and barcode/saved_meal sources on mealLogs', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'mealLogs/log_extra_1'), {
+        userId: 'user_1',
+        logDate: '2026-12-02',
+        mealSlot: 'pre_workout',
+        slotLabel: 'Pre-Workout',
+        mealTime: '5:30 pm',
+        foodName: 'Banana + Peanut Butter',
+        servingLabel: '1 serving',
+        quantity: 1,
+        calories: 200,
+        protein: 6,
+        carbs: 30,
+        fat: 8,
+        source: 'saved_meal',
+        status: 'logged',
+        isEstimate: true,
+        matchedFoodId: 'sys-banana',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Invalid mealSlot format (spaces/uppercase) must fail
+    await assertFails(
+      setDoc(doc(u1.firestore(), 'mealLogs/log_bad_slot'), {
+        userId: 'user_1',
+        logDate: '2026-12-02',
+        mealSlot: 'Pre Workout!',
+        foodName: 'Apple',
+        calories: 80,
+        protein: 0,
+        carbs: 21,
+        fat: 0,
+        source: 'manual',
+        status: 'logged',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('23. Allows per100g & householdMeasures on owner foods, and read-only access to system foods', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'foods/sys_poha'), {
+        ownerId: 'system',
+        name: 'Kanda Poha',
+        servingLabel: '1 bowl (150 g)',
+        servingGrams: 150,
+        calories: 250,
+        protein: 6,
+        carbs: 44,
+        fat: 6,
+        per100g: { calories: 167, protein: 4, carbs: 29.3, fat: 4 },
+        householdMeasures: [{ label: '1 bowl (150 g)', grams: 150 }],
+        createdAt: Timestamp.now(),
+      });
+    });
+
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    await assertSucceeds(getDoc(doc(u1.firestore(), 'foods/sys_poha')));
+    await assertFails(updateDoc(doc(u1.firestore(), 'foods/sys_poha'), { name: 'Hacked' }));
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'foods/custom_1'), {
+        ownerId: 'user_1',
+        name: 'Homemade Sattu Shake',
+        servingLabel: '1 glass (250 ml)',
+        servingGrams: 250,
+        calories: 140,
+        protein: 9,
+        carbs: 22,
+        fat: 2,
+        per100g: { calories: 56, protein: 3.6, carbs: 8.8, fat: 0.8 },
+        householdMeasures: [{ label: '1 glass (250 ml)', grams: 250 }],
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('24. Supports UserProfile mealSlots/restTimerMuted and calculated Recipes with ingredientItems', async () => {
+    const u1 = testEnv.authenticatedContext('user_1', { email_verified: true });
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'users/user_1'), {
+        uid: 'user_1',
+        displayName: 'Meera',
+        role: 'client',
+        activeMode: 'client',
+        mealSlots: [
+          { id: 'breakfast', label: 'Breakfast', timeLabel: '8:00 am' },
+          { id: 'pre_workout', label: 'Pre-Workout', timeLabel: '5:30 pm' },
+        ],
+        restTimerMuted: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(u1.firestore(), 'recipes/rec_calc_1'), {
+        ownerId: 'user_1',
+        title: 'Paneer Oats Bowl',
+        servings: 1,
+        mode: 'calculated',
+        calories: 390,
+        protein: 28,
+        carbs: 34,
+        fat: 14,
+        ingredients: ['100 g Low-Fat Paneer', '40 g Rolled Oats'],
+        ingredientItems: [
+          { foodId: 'in-food-123', name: 'Low-Fat Paneer', grams: 100, calories: 210, protein: 22, carbs: 4, fat: 12 },
+        ],
+        steps: ['Mix and cook for 5 minutes.'],
+        isPublic: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
+

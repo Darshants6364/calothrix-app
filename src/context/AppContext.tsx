@@ -29,13 +29,16 @@ import {
   AppView,
   ChatThread,
   CommissionEntry,
+  DEFAULT_MEAL_SLOTS,
   DietPlan,
   ExerciseDef,
   FoodItem,
   MealLog,
+  MealSlotConfig,
   PendingInvite,
   ProgressLog,
   Recipe,
+  SavedMeal,
   TrainerLink,
   TrainerNote,
   UserPrivateInfo,
@@ -77,6 +80,10 @@ interface AppContextValue {
   closeLegalView: () => void;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
+  selectedMealSlot: string;
+  setSelectedMealSlot: (slot: string) => void;
+  mealSwapContext: { slot: string; plannedFood: string } | null;
+  setMealSwapContext: (ctx: { slot: string; plannedFood: string } | null) => void;
   selectedRecipe: Recipe | null;
   setSelectedRecipe: (r: Recipe | null) => void;
   selectedExercise: ExerciseDef | null;
@@ -112,6 +119,8 @@ interface AppContextValue {
 
   // Real-time Collections
   mealLogs: MealLog[];
+  savedMeals: SavedMeal[];
+  mealSlotConfigs: MealSlotConfig[];
   waterLogs: WaterLog[];
   customFoods: FoodItem[];
   allFoods: FoodItem[];
@@ -183,6 +192,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [currentView, setCurrentView] = useState<AppView>('welcome');
   const [legalReturnView, setLegalReturnView] = useState<AppView>('welcome');
   const [selectedDate, setSelectedDate] = useState<string>(todayDateIso());
+  const [selectedMealSlot, setSelectedMealSlot] = useState<string>('lunch');
+  const [mealSwapContext, setMealSwapContext] = useState<{ slot: string; plannedFood: string } | null>(null);
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<ExerciseDef | null>(EXERCISE_LIBRARY[0]);
   const [selectedClientLink, setSelectedClientLink] = useState<TrainerLink | null>(null);
@@ -214,8 +225,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [mealLogs, setMealLogs] = useState<MealLog[]>([]);
+  const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
   const [waterLogs, setWaterLogs] = useState<WaterLog[]>([]);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>([]);
+  const [firestoreSystemFoods, setFirestoreSystemFoods] = useState<FoodItem[]>([]);
   const [userRecipes, setUserRecipes] = useState<Recipe[]>([]);
   const [bookmarkedRecipeIds, setBookmarkedRecipeIds] = useState<string[]>([]);
   const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([]);
@@ -334,8 +347,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setProfile(null);
         setPrivateInfo(null);
         setMealLogs([]);
+        setSavedMeals([]);
         setWaterLogs([]);
         setCustomFoods([]);
+        setFirestoreSystemFoods([]);
         setUserRecipes([]);
         setBookmarkedRecipeIds([]);
         setWorkoutPlans([]);
@@ -438,6 +453,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
       ),
       onSnapshot(
+        query(collection(db, 'savedMeals'), where('userId', '==', uid)),
+        (snap) =>
+          setSavedMeals(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SavedMeal, 'id'>) })).sort(bySecDesc)
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'savedMeals')
+      ),
+      onSnapshot(
         query(collection(db, 'waterLogs'), where('userId', '==', uid)),
         (snap) => setWaterLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WaterLog, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'waterLogs')
@@ -446,6 +469,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         query(collection(db, 'foods'), where('ownerId', '==', uid)),
         (snap) => setCustomFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'foods')
+      ),
+      onSnapshot(
+        query(collection(db, 'foods'), where('ownerId', '==', 'system')),
+        (snap) => setFirestoreSystemFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
+        () => {}
       ),
       onSnapshot(
         query(collection(db, 'recipes'), where('ownerId', '==', uid)),
@@ -840,7 +868,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(mode === 'trainer' ? 'Switched to trainer mode' : 'Switched to user mode', 'info');
   };
 
-  const allFoods = useMemo(() => [...customFoods, ...VERIFIED_INDIAN_FOODS], [customFoods]);
+  const allFoods = useMemo(() => {
+    const byId = new Map<string, FoodItem>();
+    VERIFIED_INDIAN_FOODS.forEach((f) => byId.set(f.id, f));
+    firestoreSystemFoods.forEach((f) => byId.set(f.id, f));
+    customFoods.forEach((f) => byId.set(f.id, f));
+    return [...customFoods, ...Array.from(byId.values()).filter((f) => f.ownerId === 'system')];
+  }, [customFoods, firestoreSystemFoods]);
+
+  const mealSlotConfigs = useMemo<MealSlotConfig[]>(() => {
+    if (profile?.mealSlots && profile.mealSlots.length > 0) {
+      return profile.mealSlots;
+    }
+    return DEFAULT_MEAL_SLOTS;
+  }, [profile?.mealSlots]);
+
   const recipes = useMemo(() => {
     const byId = new Map<string, Recipe>();
     SYSTEM_RECIPES.forEach((r) => byId.set(r.id, r));
@@ -868,6 +910,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     closeLegalView,
     selectedDate,
     setSelectedDate,
+    selectedMealSlot,
+    setSelectedMealSlot,
+    mealSwapContext,
+    setMealSwapContext,
     selectedRecipe,
     setSelectedRecipe,
     selectedExercise,
@@ -901,6 +947,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAppearance,
     switchWorkspaceMode,
     mealLogs,
+    savedMeals,
+    mealSlotConfigs,
     waterLogs,
     customFoods,
     allFoods,
