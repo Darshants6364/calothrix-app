@@ -7,7 +7,56 @@ import {
   type TrainingType,
 } from '../types/calotrix.ts';
 
-export const CALCULATION_VERSION = 'calotrix-mifflin-v2';
+export const CALCULATION_VERSION = 'calotrix-mifflin-v5';
+export const HIGH_CALORIE_REVIEW_THRESHOLD = 4500;
+
+export interface WaterActivityAdjustmentMeta {
+  label: string;
+  bonusMl: number;
+}
+
+export const WATER_ACTIVITY_ADJUSTMENTS: Record<ActivityLevel, WaterActivityAdjustmentMeta> = {
+  sedentary: { label: 'Sedentary', bonusMl: 0 },
+  lightly_active: { label: 'Light', bonusMl: 250 },
+  moderately_active: { label: 'Moderate', bonusMl: 350 },
+  very_active: { label: 'Active', bonusMl: 500 },
+  extremely_active: { label: 'Very Active', bonusMl: 750 },
+};
+
+export interface DailyWaterIntakeResult {
+  weightKg: number;
+  baseWaterMl: number;
+  activityLevel: ActivityLevel;
+  activityLabel: string;
+  activityBonusMl: number;
+  totalMl: number;
+  liters: number;
+}
+
+export function calculateDailyWaterIntake(input: {
+  weightKg: number;
+  activityLevel: ActivityLevel;
+}): DailyWaterIntakeResult {
+  const safeWeightKg = Math.max(25, Math.min(250, Number(input.weightKg) || 70));
+  const activityLevel: ActivityLevel = WATER_ACTIVITY_ADJUSTMENTS[input.activityLevel]
+    ? input.activityLevel
+    : 'moderately_active';
+  const meta = WATER_ACTIVITY_ADJUSTMENTS[activityLevel];
+  const baseWaterMl = Math.round(safeWeightKg * 35);
+  const activityBonusMl = meta.bonusMl;
+  const totalMl = Math.max(500, Math.min(8000, baseWaterMl + activityBonusMl));
+  const liters = Math.round(totalMl / 100) / 10;
+
+  return {
+    weightKg: safeWeightKg,
+    baseWaterMl,
+    activityLevel,
+    activityLabel: meta.label,
+    activityBonusMl,
+    totalMl,
+    liters,
+  };
+}
 
 export const ACTIVITY_LEVEL_META: Record<
   ActivityLevel,
@@ -206,18 +255,19 @@ export function validateGoalPreference(input: {
         recommendedGoal: 'maintain',
         recommendedRate: 'conservative',
         reason:
-          'Your current BMI is in the underweight range—Maintain Current Weight is recommended over fat loss.',
+          'Your current BMI is below 18.5 (underweight)—calorie deficits are prevented, and weight maintenance is recommended.',
       };
     }
 
     const leanBfThreshold = sex === 'male' ? 12 : sex === 'female' ? 20 : 16;
-    if ((bmi < 21 || (bf !== undefined && bf < leanBfThreshold)) && rate === 'steady') {
+    const isLeanFrame = bf !== undefined ? bf < leanBfThreshold || bmi < 19.5 : bmi < 21;
+    if (isLeanFrame && rate === 'steady') {
       return {
         suitable: false,
         recommendedGoal: 'lose_fat',
         recommendedRate: 'conservative',
         reason:
-          'You are already relatively lean—Gentle (~0.25 kg/week) better preserves strength and muscle.',
+          'Your body composition/frame is already relatively lean—Gentle (~0.25 kg/week) better preserves strength and muscle.',
       };
     }
 
@@ -228,20 +278,21 @@ export function validateGoalPreference(input: {
         suitable: false,
         recommendedGoal: 'lose_fat',
         recommendedRate: moderateSafe && rate === 'steady' ? 'moderate' : 'conservative',
-        reason: `A ${rate === 'steady' ? 'Steady' : 'Balanced'} deficit drops below the ${floor.toLocaleString()} kcal safe baseline—${moderateSafe && rate === 'steady' ? 'Balanced (~0.45 kg/week)' : 'Gentle (~0.25 kg/week)'} is recommended.`,
+        reason: `A ${rate === 'steady' ? 'Steady' : 'Balanced'} deficit drops below the ${floor.toLocaleString()} kcal low-calorie warning threshold (not a guaranteed safe minimum)—${moderateSafe && rate === 'steady' ? 'Balanced (~0.45 kg/week)' : 'Gentle (~0.25 kg/week)'} is recommended.`,
       };
     }
   }
 
   if (input.goal === 'build_muscle') {
     const highBfThreshold = sex === 'male' ? 27 : sex === 'female' ? 35 : 31;
-    if ((bmi >= 30 || (bf !== undefined && bf > highBfThreshold)) && rate === 'steady') {
+    const hasElevatedAdiposity = bf !== undefined ? bf > highBfThreshold : bmi >= 30;
+    if (hasElevatedAdiposity && rate === 'steady') {
       return {
         suitable: false,
         recommendedGoal: 'build_muscle',
         recommendedRate: 'conservative',
         reason:
-          'Lean & Gradual (or Body Recomposition) is recommended so you build strength without excess surplus.',
+          'Lean & Gradual (+5% or Body Recomposition) is recommended so you build strength without excess fat gain.',
       };
     }
   }
@@ -252,7 +303,7 @@ export function validateGoalPreference(input: {
       recommendedGoal: 'maintain',
       recommendedRate: 'conservative',
       reason:
-        'Because your current weight is on the lighter side, Maintain Current Weight is recommended over a mild trim.',
+        'Because your current BMI is below 18.5 (underweight), Maintain Current Weight without a deficit is recommended.',
     };
   }
 
@@ -262,7 +313,7 @@ export function validateGoalPreference(input: {
       recommendedGoal: 'recomposition',
       recommendedRate: 'steady',
       reason:
-        'Performance Focus (full maintenance calories with high protein) is recommended for your current frame.',
+        'Performance Focus (full maintenance calories with high protein, no deficit) is recommended when BMI is below 18.5.',
     };
   }
 
@@ -290,13 +341,59 @@ export function kgToLbs(kg: number): number {
   return Math.round((Number(kg) || 0) * 2.20462262 * 10) / 10;
 }
 
-export function inferActivityLevelFromDays(trainingDaysPerWeek?: number): ActivityLevel {
-  const days = Number(trainingDaysPerWeek) || 0;
+export function inferActivityLevel(params: {
+  activityLevel?: ActivityLevel;
+  trainingDaysPerWeek?: number;
+  dailyStepsAvg?: number;
+  workoutDurationMin?: number;
+}): ActivityLevel {
+  if (params.activityLevel && ACTIVITY_LEVEL_META[params.activityLevel]) {
+    return params.activityLevel;
+  }
+
+  const days = Math.max(0, Math.min(14, Number(params.trainingDaysPerWeek) || 0));
+  const durationMin = Math.max(20, Math.min(180, Number(params.workoutDurationMin) || 45));
+  const weeklyWorkoutHours = (days * durationMin) / 60;
+
+  const exerciseScore =
+    days <= 0
+      ? 0
+      : weeklyWorkoutHours < 2.2
+        ? 1
+        : weeklyWorkoutHours < 4.5
+          ? 2
+          : weeklyWorkoutHours < 7
+            ? 3
+            : 4;
+
+  if (typeof params.dailyStepsAvg === 'number' && Number.isFinite(params.dailyStepsAvg)) {
+    const steps = Math.max(0, params.dailyStepsAvg);
+    const stepsScore =
+      steps < 5000 ? 0 : steps < 7500 ? 1 : steps < 10000 ? 2 : steps < 13000 ? 3 : 4;
+    const combined = Math.round((stepsScore + exerciseScore) / 2);
+    const tiers: ActivityLevel[] = [
+      'sedentary',
+      'lightly_active',
+      'moderately_active',
+      'very_active',
+      'extremely_active',
+    ];
+    return tiers[Math.max(0, Math.min(4, combined))];
+  }
+
   if (days <= 0) return 'sedentary';
   if (days <= 2) return 'lightly_active';
   if (days <= 4) return 'moderately_active';
   if (days <= 6) return 'very_active';
   return 'extremely_active';
+}
+
+export function inferActivityLevelFromDays(
+  trainingDaysPerWeek?: number,
+  dailyStepsAvg?: number,
+  workoutDurationMin?: number
+): ActivityLevel {
+  return inferActivityLevel({ trainingDaysPerWeek, dailyStepsAvg, workoutDurationMin });
 }
 
 export interface NutritionPlanInput {
@@ -340,6 +437,11 @@ export interface NutritionPlanResult {
   activityLabel: string;
   activityMultiplier: number;
   calorieFloorApplied: number;
+  calorieWarningThreshold: number;
+  lowCalorieWarningTriggered: boolean;
+  highCalorieReviewThreshold: number;
+  requiresCalorieReview: boolean;
+  isUnderweight: boolean;
   isMinor: boolean;
   blockedAggressiveLoss: boolean;
   safetyNote?: string;
@@ -363,7 +465,13 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
       : undefined;
 
   const isMinor = ageYears < 18;
-  const activityMeta = ACTIVITY_LEVEL_META[input.activityLevel] || ACTIVITY_LEVEL_META.moderately_active;
+  const resolvedActivityLevel = inferActivityLevel({
+    activityLevel: input.activityLevel,
+    trainingDaysPerWeek: input.workoutsPerWeek,
+    dailyStepsAvg: input.dailyStepsAvg,
+    workoutDurationMin: input.workoutDurationMin,
+  });
+  const activityMeta = ACTIVITY_LEVEL_META[resolvedActivityLevel] || ACTIVITY_LEVEL_META.moderately_active;
 
   // 1. Mifflin-St Jeor BMR
   const sexOffset = sex === 'male' ? 5 : sex === 'female' ? -161 : -78;
@@ -372,21 +480,22 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
 
   const sexAdjustmentNote =
     sex === 'other'
-      ? 'Used an approximate midpoint BMR constant (-78 between +5 and -161) because metabolic sex was set to Prefer not to say.'
+      ? 'Uses an estimated midpoint constant (-78, halfway between +5 and -161), not a separately validated formula, because metabolic sex was set to Prefer not to say.'
       : undefined;
 
-  // 2. TDEE (activity factor represents total lifestyle + training output — never double-counted)
+  // 2. TDEE (activity factor represents daily lifestyle, steps, and structured exercise together — never double-counted)
   const tdee = Math.round(bmr * activityMeta.multiplier);
 
   // 3. Body metrics & suitability validation
   const heightM = heightCm / 100;
   const bmi = Number((weightKg / (heightM * heightM)).toFixed(1));
+  const isUnderweight = bmi < 18.5;
   const floors: Record<BiologicalSex, number> = {
     ...SAFETY_CALORIE_FLOORS,
     ...(input.calorieFloors || {}),
   };
-  const baseFloor = floors[sex] ?? SAFETY_CALORIE_FLOORS.other;
-  const effectiveFloor = isMinor ? Math.max(baseFloor, 1600) : baseFloor;
+  const baseWarningThreshold = floors[sex] ?? SAFETY_CALORIE_FLOORS.other;
+  const effectiveWarningThreshold = isMinor ? Math.max(baseWarningThreshold, 1600) : baseWarningThreshold;
 
   const rate: ProgressRate = input.progressRate || 'moderate';
   const validation = validateGoalPreference({
@@ -397,7 +506,7 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
     bodyFatPct,
     goal: input.goal,
     progressRate: rate,
-    activityLevel: input.activityLevel,
+    activityLevel: resolvedActivityLevel,
     calorieFloors: input.calorieFloors,
   });
 
@@ -417,13 +526,13 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
     }
   } else {
     if (input.goal === 'lose_fat') {
-      if (bmi < 18.5) {
+      if (isUnderweight) {
         adjPct = 0;
         blockedAggressiveLoss = true;
         safetyNote = validation.reason;
       } else {
         const leanBfThreshold = sex === 'male' ? 12 : sex === 'female' ? 20 : 16;
-        const isLeanFrame = bmi < 21 || (bodyFatPct !== undefined && bodyFatPct < leanBfThreshold);
+        const isLeanFrame = bodyFatPct !== undefined ? bodyFatPct < leanBfThreshold || bmi < 19.5 : bmi < 21;
         if (isLeanFrame && rate === 'steady') {
           adjPct = -0.12;
           safetyNote = validation.reason;
@@ -433,23 +542,24 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
       }
     } else if (input.goal === 'build_muscle') {
       const highBfThreshold = sex === 'male' ? 27 : sex === 'female' ? 35 : 31;
-      if ((bmi >= 30 || (bodyFatPct !== undefined && bodyFatPct > highBfThreshold)) && rate === 'steady') {
+      const hasElevatedAdiposity = bodyFatPct !== undefined ? bodyFatPct > highBfThreshold : bmi >= 30;
+      if (hasElevatedAdiposity && rate === 'steady') {
         adjPct = 0.05;
         safetyNote = validation.reason;
       } else {
-        adjPct = rate === 'conservative' ? 0.05 : rate === 'steady' ? 0.11 : 0.075;
+        adjPct = rate === 'conservative' ? 0.05 : rate === 'steady' ? 0.1 : 0.075;
       }
     } else if (input.goal === 'maintain') {
-      if (rate === 'steady' && bmi >= 18.5) {
+      if (rate === 'steady' && !isUnderweight) {
         adjPct = -0.03;
       } else {
         adjPct = 0;
-        if (rate === 'steady' && bmi < 18.5) {
+        if (rate === 'steady' && isUnderweight) {
           safetyNote = validation.reason;
         }
       }
     } else if (input.goal === 'recomposition') {
-      if (bmi < 18.5) {
+      if (isUnderweight) {
         adjPct = 0;
         if (rate !== 'steady') safetyNote = validation.reason;
       } else {
@@ -460,14 +570,24 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
     }
   }
 
+  // Final safety guard: prevent any calorie deficit when BMI < 18.5
+  if (isUnderweight && adjPct < 0) {
+    adjPct = 0;
+    blockedAggressiveLoss = true;
+  }
+
   const rawTarget = tdee * (1 + adjPct);
   const roundedTarget = Math.round(rawTarget / 10) * 10;
-  const calorieTarget = Math.max(effectiveFloor, Math.min(4500, roundedTarget));
+  const lowCalorieWarningTriggered = roundedTarget < effectiveWarningThreshold;
+  const calorieTarget = Math.max(effectiveWarningThreshold, roundedTarget);
+  const requiresCalorieReview = calorieTarget > HIGH_CALORIE_REVIEW_THRESHOLD;
 
-  if (roundedTarget < effectiveFloor && !safetyNote) {
-    safetyNote =
-      validation.reason ||
-      `Adjusted up to the minimum safe baseline floor of ${effectiveFloor.toLocaleString()} kcal/day.`;
+  if (lowCalorieWarningTriggered) {
+    const lowCalMsg = `Low-calorie warning threshold reached (${effectiveWarningThreshold.toLocaleString()} kcal/day). This threshold is a warning guardrail, not a guaranteed safe minimum for every individual—consider a gentler pace or professional guidance.`;
+    safetyNote = safetyNote ? `${safetyNote} ${lowCalMsg}` : lowCalMsg;
+  } else if (requiresCalorieReview) {
+    const reviewMsg = `Calculated target (${calorieTarget.toLocaleString()} kcal/day) exceeds the ${HIGH_CALORIE_REVIEW_THRESHOLD.toLocaleString()} kcal/day review threshold. Double-check your body measurements and activity level, or review this target with a qualified coach or clinician.`;
+    safetyNote = safetyNote ? `${safetyNote} ${reviewMsg}` : reviewMsg;
   }
 
   const calorieAdjustmentKcal = calorieTarget - tdee;
@@ -549,9 +669,13 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
   // 8. Dietary fiber (~14 g per 1,000 kcal)
   const fiberTargetG = Math.max(18, Math.min(55, Math.round((calorieTarget / 1000) * 14)));
 
-  // 9. Daily hydration (30–35 ml/kg baseline -> midpoint 32.5 ml/kg)
-  const waterGoalMl = Math.max(1500, Math.min(6000, Math.round((weightKg * 32.5) / 50) * 50));
-  const hydrationLiters = Number((waterGoalMl / 1000).toFixed(1));
+  // 9. Daily hydration: Base (weight kg × 35 ml) + activity adjustment
+  const waterPlan = calculateDailyWaterIntake({
+    weightKg,
+    activityLevel: input.activityLevel,
+  });
+  const waterGoalMl = waterPlan.totalMl;
+  const hydrationLiters = waterPlan.liters;
 
   // 10. Pace & explanatory copy
   let expectedWeeklyPaceLabel = 'Weight maintenance (~0 kg/week)';
@@ -603,19 +727,23 @@ export function calculateNutritionPlan(input: NutritionPlanInput): NutritionPlan
     bmi,
     referenceWeightKg,
     usedAdjustedReferenceWeight,
-    activityLevel: input.activityLevel,
+    activityLevel: resolvedActivityLevel,
     activityLabel: activityMeta.label,
     activityMultiplier: activityMeta.multiplier,
-    calorieFloorApplied: effectiveFloor,
+    calorieFloorApplied: effectiveWarningThreshold,
+    calorieWarningThreshold: effectiveWarningThreshold,
+    lowCalorieWarningTriggered,
+    highCalorieReviewThreshold: HIGH_CALORIE_REVIEW_THRESHOLD,
+    requiresCalorieReview,
+    isUnderweight,
     isMinor,
     blockedAggressiveLoss,
     safetyNote,
     sexAdjustmentNote,
     expectedWeeklyPaceLabel,
-    hydrationNote:
-      'Baseline hydration is ~30–35 ml/kg body weight. Increase fluids on heavy training days, warm weather, or high sweat loss.',
+    hydrationNote: `Base intake: ${waterPlan.weightKg} kg × 35 ml (${waterPlan.baseWaterMl} ml) + ${waterPlan.activityBonusMl} ml (${waterPlan.activityLabel}) = ${waterPlan.totalMl} ml/day.`,
     activityExplanation:
-      'Your selected activity multiplier already includes both daily movement and scheduled workouts—workouts are not added separately to avoid double-counting.',
+      'Your selected activity multiplier reflects your overall daily lifestyle, steps, and structured exercise together—workouts are not added separately to avoid double-counting.',
     calculationVersion: CALCULATION_VERSION,
     disclaimer:
       'These targets are starting estimates based on your information. Your actual requirements may vary.',

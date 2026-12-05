@@ -9,7 +9,7 @@ import {
 } from '../types/calotrix.ts';
 import type { NutritionPlanResult } from './nutritionCalculator.ts';
 
-export const ONBOARDING_DRAFT_STORAGE_KEY = 'calotrix_onboarding_draft_v2';
+export const ONBOARDING_DRAFT_STORAGE_KEY = 'calotrix_onboarding_draft_v3';
 
 export interface OnboardingDraft {
   entryPath: 'self' | 'trainer' | null;
@@ -56,10 +56,10 @@ export function createDefaultOnboardingDraft(): OnboardingDraft {
     trainerAuthIntent: false,
     currentStep: null,
     units: 'metric',
-    ageYears: 27,
+    ageYears: 28,
     sex: 'male',
-    heightCm: 173,
-    weightKg: 74,
+    heightCm: 170,
+    weightKg: 70,
     bodyFatPct: undefined,
     goal: 'maintain',
     progressRate: 'conservative',
@@ -70,7 +70,7 @@ export function createDefaultOnboardingDraft(): OnboardingDraft {
     dailyStepsAvg: undefined,
     workoutsPerWeek: 4,
     workoutDurationMin: 45,
-    trainingType: 'mixed',
+    trainingType: 'strength',
     calculatedPlan: null,
     customTargets: null,
     inviteRawInput: '',

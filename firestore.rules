@@ -97,7 +97,7 @@ service cloud.firestore {
         && (!('goal' in data) || data.goal in ['lose_fat', 'build_muscle', 'maintain', 'recomposition', 'stay_fit', 'eat_better'])
         && (!('progressRate' in data) || data.progressRate in ['conservative', 'moderate', 'steady'])
         && (!('activityLevel' in data) || data.activityLevel in ['sedentary', 'lightly_active', 'moderately_active', 'very_active', 'extremely_active'])
-        && (!('trainingType' in data) || data.trainingType in ['strength', 'cardio', 'mixed', 'sports', 'other'])
+        && (!('trainingType' in data) || data.trainingType in ['strength', 'cardio', 'mixed', 'sports', 'yoga', 'other'])
         && (!('workoutDurationMin' in data) || ((data.workoutDurationMin is int || data.workoutDurationMin is float) && data.workoutDurationMin >= 0 && data.workoutDurationMin <= 360))
         && (!('dailyStepsAvg' in data) || ((data.dailyStepsAvg is int || data.dailyStepsAvg is float) && data.dailyStepsAvg >= 0 && data.dailyStepsAvg <= 100000))
         && (!('bodyFatPct' in data) || ((data.bodyFatPct is int || data.bodyFatPct is float) && data.bodyFatPct >= 3 && data.bodyFatPct <= 70))

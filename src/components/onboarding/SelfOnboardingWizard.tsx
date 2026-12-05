@@ -9,6 +9,7 @@ import {
 } from '../../types/calotrix.ts';
 import {
   ACTIVITY_LEVEL_META,
+  CALCULATION_VERSION,
   calculateNutritionPlan,
   cmToFeetInches,
   feetInchesToCm,
@@ -35,33 +36,42 @@ const CALCULATION_STAGES = [
 const ACTIVITY_UI: Record<ActivityLevel, { icon: string; desc: string }> = {
   sedentary: {
     icon: 'chair',
-    desc: 'Desk job or mostly seated, minimal daily movement',
+    desc: 'Desk job, under ~5,000 steps/day, little structured exercise',
   },
   lightly_active: {
     icon: 'directions_walk',
-    desc: 'Light daily movement or 1–3 workouts a week',
+    desc: '5,000–7,500 steps/day or light lifestyle + 1–3 workouts/week',
   },
   moderately_active: {
     icon: 'directions_run',
-    desc: 'Active daily routine with 3–5 regular workouts',
+    desc: '7,500–10,000 steps/day and 3–5 regular weekly workouts',
   },
   very_active: {
     icon: 'bolt',
-    desc: 'On your feet most days or 6–7 intense workouts',
+    desc: '10,000+ steps/day, active job, or 6–7 intense workouts',
   },
   extremely_active: {
     icon: 'fitness_center',
-    desc: 'High-volume athletic training or heavy physical work',
+    desc: 'Very physical work + high-volume daily athletic training',
   },
 };
 
-const TRAINING_STYLES: Array<{ id: TrainingType; label: string; icon: string }> = [
-  { id: 'strength', label: 'Strength', icon: 'fitness_center' },
-  { id: 'cardio', label: 'Cardio', icon: 'directions_run' },
-  { id: 'mixed', label: 'Mixed', icon: 'sync_alt' },
+const TRAINING_STYLES: Array<{
+  id: TrainingType;
+  label: string;
+  icon: string;
+}> = [
+  { id: 'strength', label: 'Gym / Weights', icon: 'fitness_center' },
+  { id: 'cardio', label: 'Cardio / Running', icon: 'directions_run' },
+  { id: 'mixed', label: 'Mixed Training', icon: 'sync_alt' },
   { id: 'sports', label: 'Sports', icon: 'sports_tennis' },
-  { id: 'other', label: 'Other', icon: 'self_improvement' },
+  { id: 'yoga', label: 'Yoga / Mobility', icon: 'self_improvement' },
+  { id: 'other', label: 'Other', icon: 'more_horiz' },
 ];
+
+const getTrainingStyleLabel = (type: TrainingType): string => {
+  return TRAINING_STYLES.find((t) => t.id === type)?.label || 'Gym / Weights';
+};
 
 const DURATION_PRESETS = [20, 30, 45, 60, 75, 90];
 const STEP_PRESETS: Array<{ label: string; value: number }> = [
@@ -86,7 +96,6 @@ export const SelfOnboardingWizard: React.FC = () => {
   );
   const [isCalculating, setIsCalculating] = useState(false);
   const [calcStageIdx, setCalcStageIdx] = useState(0);
-  const [explanationOpen, setExplanationOpen] = useState(false);
   const [adjustSheetOpen, setAdjustSheetOpen] = useState(false);
 
   const imperialHeight = cmToFeetInches(onboardingDraft.heightCm);
@@ -1021,7 +1030,7 @@ export const SelfOnboardingWizard: React.FC = () => {
               How active are you throughout the day?
             </h1>
             <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-              Pick the option that best matches your usual week.
+              Consider your daily lifestyle, steps, and structured exercise together.
             </p>
           </div>
 
@@ -1133,24 +1142,21 @@ export const SelfOnboardingWizard: React.FC = () => {
           <section className="rounded-[22px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
             <span className="font-headline text-title-md">Primary training style</span>
             <div className="grid grid-cols-2 gap-2">
-              {TRAINING_STYLES.map((tt, idx) => {
+              {TRAINING_STYLES.map((tt) => {
                 const active = onboardingDraft.trainingType === tt.id;
-                const isLastOdd = idx === TRAINING_STYLES.length - 1;
                 return (
                   <button
                     key={tt.id}
                     type="button"
                     onClick={() => updateOnboardingDraft({ trainingType: tt.id })}
                     className={`min-h-[48px] px-3.5 rounded-2xl border flex items-center gap-2.5 text-left transition-all duration-150 active:scale-[0.98] ${
-                      isLastOdd ? 'col-span-2' : ''
-                    } ${
                       active
                         ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
                         : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
                     }`}
                   >
                     <Icon name={tt.icon} className="text-[19px] shrink-0" />
-                    <span className="text-label-md font-semibold">{tt.label}</span>
+                    <span className="text-label-md font-semibold leading-tight">{tt.label}</span>
                   </button>
                 );
               })}
@@ -1405,7 +1411,7 @@ export const SelfOnboardingWizard: React.FC = () => {
                 </p>
                 <p className="font-headline text-[15px] font-semibold tabular-nums truncate mt-0.5">
                   {onboardingDraft.workoutsPerWeek}×/week · {onboardingDraft.workoutDurationMin} min ·{' '}
-                  <span className="capitalize">{onboardingDraft.trainingType}</span>
+                  <span>{getTrainingStyleLabel(onboardingDraft.trainingType)}</span>
                   {onboardingDraft.dailyStepsAvg ? ` · ${onboardingDraft.dailyStepsAvg.toLocaleString()} steps` : ''}
                 </p>
               </div>
@@ -1419,7 +1425,9 @@ export const SelfOnboardingWizard: React.FC = () => {
 
   // SCREEN 12: PERSONALIZED NUTRITION RESULTS
   const plan =
-    onboardingDraft.calculatedPlan ||
+    (onboardingDraft.calculatedPlan?.calculationVersion === CALCULATION_VERSION
+      ? onboardingDraft.calculatedPlan
+      : null) ||
     calculateNutritionPlan({
       ageYears: onboardingDraft.ageYears,
       sex: onboardingDraft.sex,
@@ -1435,8 +1443,13 @@ export const SelfOnboardingWizard: React.FC = () => {
       trainingType: onboardingDraft.trainingType,
     });
 
+  const minAllowedCalories = plan.isUnderweight
+    ? Math.max(plan.calorieFloorApplied, Math.round(plan.tdee / 10) * 10)
+    : plan.calorieFloorApplied;
+  const maxAllowedCalories = Math.max(6500, plan.calorieTarget + 500);
+
   const targetCalories = Math.max(
-    plan.calorieFloorApplied,
+    minAllowedCalories,
     Math.round(onboardingDraft.customTargets?.calorieTarget ?? plan.calorieTarget)
   );
   const targetProtein = Math.max(
@@ -1531,6 +1544,16 @@ export const SelfOnboardingWizard: React.FC = () => {
               <p className="font-headline text-title-md font-semibold">
                 {plan.tdee.toLocaleString()} kcal
               </p>
+              {targetCalories !== plan.tdee && (() => {
+                const delta = targetCalories - plan.tdee;
+                const isMinus = delta < 0;
+                return (
+                  <p className="text-[11.5px] font-medium text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                    {isMinus ? '−' : '+'}
+                    {Math.abs(delta).toLocaleString()} kcal
+                  </p>
+                );
+              })()}
             </div>
           </div>
 
@@ -1579,72 +1602,24 @@ export const SelfOnboardingWizard: React.FC = () => {
           </div>
         </section>
 
-        {plan.safetyNote && (
+        {(plan.safetyNote || plan.sexAdjustmentNote) && (
           <div className="rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-warning/60 dark:border-dark-warning/60 p-3 flex items-start gap-2">
             <Icon name="shield" className="text-[18px] text-light-warning dark:text-dark-warning shrink-0 mt-0.5" />
-            <p className="text-[12px] text-light-text-secondary dark:text-dark-text-secondary leading-snug">
-              {plan.safetyNote}
-            </p>
+            <div className="flex flex-col gap-1">
+              {plan.safetyNote && (
+                <p className="text-[12px] text-light-text-secondary dark:text-dark-text-secondary leading-snug">
+                  {plan.safetyNote}
+                </p>
+              )}
+              {plan.sexAdjustmentNote && (
+                <p className="text-[11.5px] text-light-text-secondary dark:text-dark-text-secondary leading-snug">
+                  {plan.sexAdjustmentNote}
+                </p>
+              )}
+            </div>
           </div>
         )}
-
-        <button
-          type="button"
-          onClick={() => setExplanationOpen(true)}
-          className="w-full min-h-[42px] rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-4 text-label-md font-medium inline-flex items-center justify-between"
-        >
-          <span>How we calculated your plan</span>
-          <Icon name="chevron_right" className="text-[18px] text-light-text-secondary dark:text-dark-text-secondary" />
-        </button>
       </div>
-
-      {/* Expandable Bottom Sheet for Calculation Explanation */}
-      {explanationOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end justify-center p-4"
-          onClick={() => setExplanationOpen(false)}
-        >
-          <div
-            className="w-full max-w-[460px] rounded-3xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-headline text-title-md">How your plan works</h2>
-              <button
-                type="button"
-                onClick={() => setExplanationOpen(false)}
-                className="w-9 h-9 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised inline-flex items-center justify-center"
-              >
-                <Icon name="close" className="text-[18px]" />
-              </button>
-            </div>
-            <div className="flex flex-col gap-2 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-              <div className="flex justify-between py-1 border-b border-light-border dark:border-dark-border">
-                <span>Resting energy (BMR)</span>
-                <span className="font-semibold text-light-text dark:text-dark-text tabular-nums">
-                  {plan.bmr.toLocaleString()} kcal
-                </span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-light-border dark:border-dark-border">
-                <span>Maintenance estimate</span>
-                <span className="font-semibold text-light-text dark:text-dark-text tabular-nums">
-                  {plan.tdee.toLocaleString()} kcal
-                </span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-light-border dark:border-dark-border">
-                <span>Daily hydration target</span>
-                <span className="font-semibold text-light-text dark:text-dark-text tabular-nums">
-                  {plan.hydrationLiters} L ({plan.waterGoalMl} ml)
-                </span>
-              </div>
-              <p className="text-[12px] leading-relaxed pt-1">
-                Calculated using Mifflin-St Jeor resting energy equations, your daily activity level without double-counting workouts, evidence-based protein targets, and safe minimum calorie guardrails.
-              </p>
-              <p className="text-[11px] opacity-80">{plan.disclaimer}</p>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Bottom Sheet for Adjusting Targets */}
       {adjustSheetOpen && (
@@ -1668,7 +1643,7 @@ export const SelfOnboardingWizard: React.FC = () => {
             </div>
             {(
               [
-                { key: 'calorieTarget' as const, label: 'Calories', val: targetCalories, unit: 'kcal', step: 50, min: plan.calorieFloorApplied, max: 4500 },
+                { key: 'calorieTarget' as const, label: 'Calories', val: targetCalories, unit: 'kcal', step: 50, min: minAllowedCalories, max: maxAllowedCalories },
                 { key: 'proteinTarget' as const, label: 'Protein', val: targetProtein, unit: 'g', step: 5, min: 30, max: 350 },
                 { key: 'carbsTarget' as const, label: 'Carbs', val: targetCarbs, unit: 'g', step: 5, min: 30, max: 600 },
                 { key: 'fatTarget' as const, label: 'Fat', val: targetFat, unit: 'g', step: 5, min: 20, max: 200 },

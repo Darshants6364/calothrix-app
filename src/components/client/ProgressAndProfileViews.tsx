@@ -1110,7 +1110,8 @@ export const ClientSettingsView: React.FC = () => {
             <div>
               <h2 className="font-headline text-title-md">Goals &amp; targets</h2>
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {profile?.calorieTarget || 2200} kcal · {profile?.proteinTarget || 140} g protein
+                {profile?.calorieTarget || 2200} kcal · {profile?.proteinTarget || 140} g protein ·{' '}
+                {((profile?.waterGoalMl || 2450) / 1000).toFixed(1)} L water
               </p>
             </div>
             <button
@@ -1187,6 +1188,10 @@ export const ClientSettingsView: React.FC = () => {
                       weightKg: profile?.weightKg || 70,
                       heightCm: profile?.heightCm || 170,
                       trainingDaysPerWeek: profile?.trainingDaysPerWeek || 4,
+                      activityLevel: profile?.activityLevel,
+                      dailyStepsAvg: profile?.dailyStepsAvg,
+                      workoutDurationMin: profile?.workoutDurationMin,
+                      bodyFatPct: profile?.bodyFatPct,
                       birthYear:
                         parsedBirthYear && parsedBirthYear >= 1920 && parsedBirthYear <= 2020
                           ? parsedBirthYear
@@ -1218,6 +1223,10 @@ export const ClientSettingsView: React.FC = () => {
                       weightKg: profile?.weightKg || 70,
                       heightCm: profile?.heightCm || 170,
                       trainingDaysPerWeek: profile?.trainingDaysPerWeek || 4,
+                      activityLevel: profile?.activityLevel,
+                      dailyStepsAvg: profile?.dailyStepsAvg,
+                      workoutDurationMin: profile?.workoutDurationMin,
+                      bodyFatPct: profile?.bodyFatPct,
                       birthYear: parsedBirthYear,
                       sex,
                     });
@@ -1228,7 +1237,7 @@ export const ClientSettingsView: React.FC = () => {
                     if (safeCal !== Number(calTarget)) {
                       setCalTarget(String(safeCal));
                       showToast(
-                        `Calorie target adjusted to minimum safe floor (${calc.calorieFloorApplied} kcal).`,
+                        `Calorie target adjusted to low-calorie warning threshold (${calc.calorieFloorApplied} kcal).`,
                         'info'
                       );
                     }

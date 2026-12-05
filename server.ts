@@ -1183,7 +1183,7 @@ app.post('/api/ai/weekly-summary', requireAuth, async (req: AuthRequest, res) =>
 - Focus exclusively on balanced nutrition, adequate protein, energy for sports/growth, and regular meal habits.
 - Never make medical claims, diagnose conditions, or prescribe supplements/medications.`
       : `IMPORTANT SAFETY RULES:
-- Never suggest targets below the safe daily floor of ${calorieFloorApplied} kcal/day or rapid/extreme weight loss.
+- Never suggest targets below the low-calorie warning threshold of ${calorieFloorApplied} kcal/day (note: this threshold is a warning guardrail, not a guaranteed safe minimum) or rapid/extreme weight loss.
 - Never make medical claims, diagnose any health condition, or recommend prescription drugs/supplements.
 - Keep recommendations general-wellness only ("AI-generated, not medical advice").`;
 
@@ -1192,7 +1192,7 @@ ${safetyRules}
 
 Summarize this user's last 7 days (${weekStart} to ${weekEnd}) honestly and constructively:
 - Goal: ${isMinor && body.goal === 'lose_fat' ? 'healthy strength & energy (under-18 deficit blocked)' : String(body.goal || 'fitness').slice(0, 40)}
-- Safe calorie floor / target: ${safeCalorieTarget} kcal/day (minimum safe floor: ${calorieFloorApplied} kcal/day), ${Math.round(Number(body.proteinTarget) || 120)}g protein/day
+- Calorie target: ${safeCalorieTarget} kcal/day (low-calorie warning threshold: ${calorieFloorApplied} kcal/day), ${Math.round(Number(body.proteinTarget) || 120)}g protein/day
 - 7-day averages (logged days): ${Math.round(Number(body.avgCalories) || 0)} kcal/day, ${Math.round(Number(body.avgProtein) || 0)}g protein/day
 - Food logged on ${Math.round(Number(body.foodDaysLogged) || 0)}/7 days; protein goal hit on ${Math.round(Number(body.proteinHitDays) || 0)}/7 days
 - Workouts completed: ${Math.round(Number(body.workoutsCompleted) || 0)}

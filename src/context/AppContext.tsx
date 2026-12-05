@@ -67,7 +67,7 @@ import {
 import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
 import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
-import { calculateNutritionPlan } from '../utils/nutritionCalculator.ts';
+import { CALCULATION_VERSION, calculateNutritionPlan } from '../utils/nutritionCalculator.ts';
 import {
   clearOnboardingDraft,
   loadOnboardingDraft,
@@ -465,7 +465,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       !currentProfile.onboardingCompleted
     ) {
       const plan =
-        draft.calculatedPlan ||
+        (draft.calculatedPlan?.calculationVersion === CALCULATION_VERSION
+          ? draft.calculatedPlan
+          : null) ||
         calculateNutritionPlan({
           ageYears: draft.ageYears,
           sex: draft.sex,
@@ -481,8 +483,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           trainingType: draft.trainingType,
         });
 
+      const minAllowedCalories = plan.isUnderweight
+        ? Math.max(plan.calorieFloorApplied, Math.round(plan.tdee / 10) * 10)
+        : plan.calorieFloorApplied;
       const calTarget = Math.max(
-        plan.calorieFloorApplied,
+        minAllowedCalories,
         Math.round(draft.customTargets?.calorieTarget ?? plan.calorieTarget)
       );
       const proTarget = Math.max(30, Math.round(draft.customTargets?.proteinTarget ?? plan.proteinTarget));
