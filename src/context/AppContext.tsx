@@ -696,33 +696,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'commissionLedger')
       ),
       onSnapshot(
-        query(collection(db, 'mealLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
-        (snap) => setTrainerSharedMeals(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'workoutSessions'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
-        (snap) => setTrainerSharedWorkouts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
-      ),
-      onSnapshot(
-        query(collection(db, 'progressLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
-        (snap) => setTrainerSharedProgress(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
-        (snap) => setTrainerSharedCheckIns(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
-      ),
-      onSnapshot(
         query(collection(db, 'dailyAdherence'), where('userId', '==', uid)),
         (snap) => setDailyAdherenceLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'dailyAdherence'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
-        (snap) => setTrainerSharedAdherence(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))),
         () => {}
       ),
       onSnapshot(
@@ -739,6 +714,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubs.forEach((u) => u());
     };
   }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt)]);
+
+  const activeLinkedClientIds = useMemo(
+    () =>
+      trainerClientLinks
+        .filter((l) => l.status === 'active')
+        .map((l) => l.clientId)
+        .sort()
+        .join(','),
+    [trainerClientLinks]
+  );
+
+  // Attach trainer-shared listeners ONLY when the signed-in user has active linked clients
+  useEffect(() => {
+    if (!firebaseUser || emailVerificationPending || !profile?.dpdpConsentAt) return;
+    if (!activeLinkedClientIds) {
+      setTrainerSharedMeals([]);
+      setTrainerSharedWorkouts([]);
+      setTrainerSharedProgress([]);
+      setTrainerSharedCheckIns([]);
+      setTrainerSharedAdherence([]);
+      return;
+    }
+
+    const uid = firebaseUser.uid;
+    const activeSet = new Set(activeLinkedClientIds.split(',').filter(Boolean));
+    const unsubs = [
+      onSnapshot(
+        query(collection(db, 'mealLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) =>
+          setTrainerSharedMeals(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) }))
+              .filter((m) => activeSet.has(m.userId))
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'workoutSessions'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) =>
+          setTrainerSharedWorkouts(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) }))
+              .filter((w) => activeSet.has(w.userId))
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
+      ),
+      onSnapshot(
+        query(collection(db, 'progressLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) =>
+          setTrainerSharedProgress(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }))
+              .filter((p) => activeSet.has(p.userId))
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
+      ),
+      onSnapshot(
+        query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) =>
+          setTrainerSharedCheckIns(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) }))
+              .filter((c) => activeSet.has(c.userId))
+          ),
+        (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
+      ),
+      onSnapshot(
+        query(collection(db, 'dailyAdherence'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        (snap) =>
+          setTrainerSharedAdherence(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))
+              .filter((a) => activeSet.has(a.userId))
+          ),
+        () => {}
+      ),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt), activeLinkedClientIds]);
 
   const ensurePreAuthConsent = (): boolean => {
     const ok =

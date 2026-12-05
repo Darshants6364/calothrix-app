@@ -1,4 +1,4 @@
-import { FoodHouseholdMeasure, FoodItem } from '../types/calotrix.ts';
+import type { FoodHouseholdMeasure, FoodItem } from '../types/calotrix.ts';
 
 type FoodSeedTuple = [
   id: string,

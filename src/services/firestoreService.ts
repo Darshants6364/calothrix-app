@@ -169,12 +169,16 @@ export async function updateUserProfile(
       'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
       'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
       'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted',
       'notificationPrefs', 'timezone', 'dpdpConsentAt', 'dpdpConsentVersion',
     ];
     for (const key of allowed) {
       if (key in updates && (updates as Record<string, unknown>)[key] !== undefined) {
         if (key === 'referralTrainerId' && (updates as Record<string, unknown>)[key] === uid) {
+          continue;
+        }
+        if (key === 'waterGoalMl') {
+          clean[key] = Math.max(500, Math.min(8000, Math.round(Number((updates as Record<string, unknown>)[key]) || 3200)));
           continue;
         }
         clean[key] = (updates as Record<string, unknown>)[key];
@@ -655,20 +659,74 @@ export async function deleteSavedMeal(mealId: string): Promise<void> {
   }
 }
 
-export async function setWaterLog(userId: string, logDate: string, glasses: number): Promise<void> {
-  const id = sanitizeId(`${userId}_${logDate}`);
+export const DEFAULT_WATER_GOAL_ML = 3200;
+
+export function getWaterLogStats(log?: WaterLog | null, profileWaterGoalMl?: number): {
+  consumedMl: number;
+  goalMl: number;
+  pct: number;
+  lastAddedMl: number;
+  glasses: number;
+} {
+  const goalMl = Math.max(
+    500,
+    Math.min(8000, Math.round(log?.goalMl ?? profileWaterGoalMl ?? DEFAULT_WATER_GOAL_ML))
+  );
+  const consumedMl = Math.max(
+    0,
+    Math.min(10000, Math.round(log?.amountMl ?? (log?.glasses ?? 0) * 250))
+  );
+  const pct = Math.min(100, Math.round((consumedMl / Math.max(1, goalMl)) * 100));
+  const lastAddedMl = Math.max(0, Math.min(5000, Math.round(log?.lastAddedMl ?? 0)));
+  const glasses = log?.glasses ?? Math.max(0, Math.min(20, Math.round(consumedMl / 250)));
+  return { consumedMl, goalMl, pct, lastAddedMl, glasses };
+}
+
+export async function setWaterMlLog(params: {
+  userId: string;
+  logDate: string;
+  amountMl: number;
+  goalMl?: number;
+  lastAddedMl?: number;
+}): Promise<void> {
+  const id = sanitizeId(`${params.userId}_${params.logDate}`);
   const ref = doc(db, 'waterLogs', id);
-  const clamped = Math.max(0, Math.min(20, Math.round(glasses)));
+  const safeAmount = Math.max(0, Math.min(10000, Math.round(params.amountMl)));
+  const safeGlasses = Math.max(0, Math.min(20, Math.round(safeAmount / 250)));
+  const safeGoal =
+    params.goalMl !== undefined
+      ? Math.max(500, Math.min(8000, Math.round(params.goalMl)))
+      : undefined;
+  const safeLastAdded =
+    params.lastAddedMl !== undefined
+      ? Math.max(0, Math.min(5000, Math.round(params.lastAddedMl)))
+      : undefined;
+
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      await updateDoc(ref, { glasses: clamped, updatedAt: serverTimestamp() });
-    } else {
-      await setDoc(ref, { userId, logDate, glasses: clamped, updatedAt: serverTimestamp() });
-    }
+    const payload: Record<string, unknown> = {
+      userId: params.userId,
+      logDate: params.logDate,
+      glasses: safeGlasses,
+      amountMl: safeAmount,
+      updatedAt: serverTimestamp(),
+    };
+    if (safeGoal !== undefined) payload.goalMl = safeGoal;
+    if (safeLastAdded !== undefined) payload.lastAddedMl = safeLastAdded;
+
+    await setDoc(ref, payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `waterLogs/${id}`);
   }
+}
+
+export async function setWaterLog(userId: string, logDate: string, glasses: number): Promise<void> {
+  const clamped = Math.max(0, Math.min(20, Math.round(glasses)));
+  await setWaterMlLog({
+    userId,
+    logDate,
+    amountMl: clamped * 250,
+    lastAddedMl: 250,
+  });
 }
 
 // --- Custom Foods ---

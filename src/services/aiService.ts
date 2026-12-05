@@ -34,6 +34,7 @@ export async function analyzeMealPhotoWithAI(params: {
   imageBase64: string;
   mimeType: string;
   mealSlot: MealSlot;
+  scanMode?: 'food' | 'label';
   catalogFoods?: FoodItem[];
 }): Promise<{ mealSummary: string; items: AiDetectedFoodItem[] }> {
   const headers = await getBearerHeader();
@@ -44,6 +45,7 @@ export async function analyzeMealPhotoWithAI(params: {
       imageBase64: params.imageBase64,
       mimeType: params.mimeType,
       mealSlot: params.mealSlot,
+      scanMode: params.scanMode || 'food',
     }),
   });
 

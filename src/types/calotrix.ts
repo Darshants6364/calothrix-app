@@ -106,6 +106,7 @@ export type AppView =
   | 'privacy_policy'
   | 'terms_of_service'
   | 'client_home'
+  | 'client_water'
   | 'client_nutrition'
   | 'client_food_search'
   | 'client_ai_photo'
@@ -168,6 +169,7 @@ export interface UserProfile {
   coachAlerts?: boolean;
   activeTrainerId?: string;
   mealSlots?: MealSlotConfig[];
+  waterGoalMl?: number;
   restTimerMuted?: boolean;
   dpdpConsentAt?: unknown;
   dpdpConsentVersion?: string;
@@ -280,6 +282,9 @@ export interface WaterLog {
   userId: string;
   logDate: string;
   glasses: number;
+  amountMl?: number;
+  goalMl?: number;
+  lastAddedMl?: number;
   updatedAt?: unknown;
 }
 

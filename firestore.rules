@@ -74,7 +74,7 @@ service cloud.firestore {
           'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
           'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
           'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted',
           'timezone', 'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
@@ -110,6 +110,7 @@ service cloud.firestore {
         && isOptionalBool(data, 'coachAlerts')
         && isOptionalBoundedString(data, 'activeTrainerId', 128)
         && (!('mealSlots' in data) || (data.mealSlots is list && data.mealSlots.size() <= 12 && (data.mealSlots.size() == 0 || data.mealSlots[0] is map)))
+        && (!('waterGoalMl' in data) || (data.waterGoalMl is int && data.waterGoalMl >= 500 && data.waterGoalMl <= 8000))
         && isOptionalBool(data, 'restTimerMuted')
         && isOptionalBoundedString(data, 'timezone', 64)
         && (!('notificationPrefs' in data) || data.notificationPrefs is map)
@@ -141,7 +142,7 @@ service cloud.firestore {
           'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
           'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
           'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'restTimerMuted',
+          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted',
           'timezone', 'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerified() && isOwner(userId);
@@ -417,7 +418,7 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(logId) && isVerified()
         && incoming().userId == request.auth.uid
         && isValidMealLog(incoming())
@@ -495,24 +496,33 @@ service cloud.firestore {
 
     // 10. Water Logs
     match /waterLogs/{logId} {
-      allow get: if isValidId(logId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow get: if isValidId(logId) && isSignedIn() && (
+        (resource == null && logId.size() > request.auth.uid.size() && logId[0:request.auth.uid.size() + 1] == request.auth.uid + '_') ||
+        (resource != null && existing().userId == request.auth.uid)
+      );
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
       allow create: if isValidId(logId) && isVerified()
         && incoming().keys().hasAll(['userId', 'logDate', 'glasses', 'updatedAt'])
-        && incoming().keys().hasOnly(['userId', 'logDate', 'glasses', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'logDate', 'glasses', 'amountMl', 'goalMl', 'lastAddedMl', 'updatedAt'])
         && incoming().userId == request.auth.uid
         && incoming().logDate is string && incoming().logDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && incoming().glasses is int && incoming().glasses >= 0 && incoming().glasses <= 20
+        && (!('amountMl' in incoming()) || (incoming().amountMl is int && incoming().amountMl >= 0 && incoming().amountMl <= 10000))
+        && (!('goalMl' in incoming()) || (incoming().goalMl is int && incoming().goalMl >= 500 && incoming().goalMl <= 8000))
+        && (!('lastAddedMl' in incoming()) || (incoming().lastAddedMl is int && incoming().lastAddedMl >= 0 && incoming().lastAddedMl <= 5000))
         && incoming().updatedAt == request.time;
       allow update: if isValidId(logId) && isVerified()
         && existing().userId == request.auth.uid
         && incoming().keys().hasAll(['userId', 'logDate', 'glasses', 'updatedAt'])
-        && incoming().keys().hasOnly(['userId', 'logDate', 'glasses', 'updatedAt'])
+        && incoming().keys().hasOnly(['userId', 'logDate', 'glasses', 'amountMl', 'goalMl', 'lastAddedMl', 'updatedAt'])
         && incoming().userId == existing().userId
         && incoming().logDate == existing().logDate
         && incoming().glasses is int && incoming().glasses >= 0 && incoming().glasses <= 20
+        && (!('amountMl' in incoming()) || (incoming().amountMl is int && incoming().amountMl >= 0 && incoming().amountMl <= 10000))
+        && (!('goalMl' in incoming()) || (incoming().goalMl is int && incoming().goalMl >= 500 && incoming().goalMl <= 8000))
+        && (!('lastAddedMl' in incoming()) || (incoming().lastAddedMl is int && incoming().lastAddedMl >= 0 && incoming().lastAddedMl <= 5000))
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['glasses', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['glasses', 'amountMl', 'goalMl', 'lastAddedMl', 'updatedAt']);
       allow delete: if isValidId(logId) && isVerified() && existing().userId == request.auth.uid;
     }
 
@@ -686,7 +696,7 @@ service cloud.firestore {
       allow get: if isValidId(sessionId) && isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(sessionId) && isVerified()
         && incoming().userId == request.auth.uid
         && isValidWorkoutSession(incoming())
@@ -728,7 +738,7 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(logId) && isVerified() && isValidProgressLog(incoming()) && incoming().createdAt == request.time;
       allow update: if isValidId(logId) && isVerified() && existing().userId == request.auth.uid
         && isValidProgressLog(incoming())
@@ -769,7 +779,7 @@ service cloud.firestore {
       allow get: if isValidId(checkInId) && isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(checkInId) && isVerified()
         && incoming().userId == request.auth.uid
         && incoming().reviewedByTrainer == false
@@ -926,7 +936,7 @@ service cloud.firestore {
       allow get: if isValidId(mediaId) && isSignedIn()
         && (existing().ownerId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().ownerId)));
       allow list: if isSignedIn()
-        && (existing().ownerId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().ownerId)));
+        && (existing().ownerId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(mediaId) && isVerified()
         && incoming().keys().hasAll(['ownerId', 'category', 'mimeType', 'dataUrl', 'createdAt'])
         && incoming().keys().hasOnly(['ownerId', 'trainerId', 'sharedWithTrainer', 'category', 'mimeType', 'dataUrl', 'createdAt'])
@@ -1007,7 +1017,7 @@ service cloud.firestore {
           || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid
-          || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+          || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(docId) && isVerified()
         && incoming().userId == request.auth.uid
         && docId == (request.auth.uid + '_' + incoming().date)

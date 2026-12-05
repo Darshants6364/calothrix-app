@@ -1,9 +1,10 @@
 import React, { useMemo } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { createMealLog, setWaterLog, updateMealLogStatus } from '../../services/firestoreService.ts';
+import { createMealLog, getWaterLogStats, setWaterMlLog, updateMealLogStatus } from '../../services/firestoreService.ts';
 import { MealLog, MealSlot } from '../../types/calotrix.ts';
 import { formatReadableDate, todayDateIso } from '../../utils/image.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
+import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
 
 export const ClientHome: React.FC = () => {
   const {
@@ -54,7 +55,11 @@ export const ClientHome: React.FC = () => {
   const carbsTarget = profile?.carbsTarget || 250;
   const fatTarget = profile?.fatTarget || 70;
 
-  const waterGlasses = waterLogs.find((w) => w.logDate === today)?.glasses ?? 0;
+  const todayWaterLog = waterLogs.find((w) => w.logDate === today) || null;
+  const { consumedMl: waterConsumedMl, goalMl: waterGoalMl, pct: waterPct } = getWaterLogStats(
+    todayWaterLog,
+    profile?.waterGoalMl
+  );
   const latestThread = chatThreads.find((t) => t.clientId === firebaseUser?.uid);
   const unreadCount = latestThread?.unreadForClient || 0;
 
@@ -386,38 +391,68 @@ export const ClientHome: React.FC = () => {
         {/* Water Tracker */}
         <section
           aria-label="Water tracker"
-          className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md"
+          className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-md flex items-center justify-between gap-gutter-md"
         >
-          <div className="flex items-center justify-between gap-gutter-sm">
-            <div className="flex items-center gap-gutter-sm">
-              <Icon name="water_drop" className="text-[20px] text-light-fat dark:text-dark-fat" />
-              <h2 className="font-headline text-title-md">Water</h2>
+          <button
+            type="button"
+            onClick={() => setCurrentView('client_water')}
+            className="flex-1 min-w-0 flex items-center gap-gutter-md text-left rounded-md group focus:outline-none"
+          >
+            <div className="w-14 h-14 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0 group-hover:border-light-fat/50 dark:group-hover:border-dark-fat/50 transition-colors">
+              <WaterGlassIcon fillPct={waterPct} className="w-8 h-8" />
             </div>
-            <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-              {waterGlasses} of 8 glasses
-            </span>
-          </div>
 
-          <div className="grid grid-cols-8 gap-gutter-sm">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((idx) => {
-              const filled = idx <= waterGlasses;
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  aria-label={`${idx} glasses`}
-                  onClick={() => firebaseUser && setWaterLog(firebaseUser.uid, today, idx === waterGlasses ? idx - 1 : idx)}
-                  className={`h-11 rounded-sm flex items-center justify-center transition-transform active:scale-95 ${
-                    filled
-                      ? 'bg-light-fat dark:bg-dark-fat text-light-on-primary dark:text-dark-on-primary'
-                      : 'bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
-                  }`}
-                >
-                  <Icon name="water_drop" className="text-[18px]" filled={filled} />
-                </button>
-              );
-            })}
-          </div>
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <h2 className="font-headline text-title-md leading-tight">Water</h2>
+              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                {waterConsumedMl} ml / {(waterGoalMl / 1000).toFixed(1)} L
+              </p>
+              <div className="mt-1 h-1.5 w-full max-w-[175px] rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-light-fat dark:bg-dark-fat transition-all duration-300"
+                  style={{ width: `${Math.min(100, waterPct)}%` }}
+                />
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (!firebaseUser) return;
+              const prevMl = waterConsumedMl;
+              const nextMl = Math.min(10000, prevMl + QUICK_WATER_SIP_ML);
+              try {
+                await setWaterMlLog({
+                  userId: firebaseUser.uid,
+                  logDate: today,
+                  amountMl: nextMl,
+                  goalMl: waterGoalMl,
+                  lastAddedMl: QUICK_WATER_SIP_ML,
+                });
+                showToast(
+                  `Added ${QUICK_WATER_SIP_ML} ml water (${nextMl} ml today)`,
+                  'success',
+                  async () => {
+                    await setWaterMlLog({
+                      userId: firebaseUser.uid,
+                      logDate: today,
+                      amountMl: prevMl,
+                      goalMl: waterGoalMl,
+                      lastAddedMl: 0,
+                    });
+                  }
+                );
+              } catch {
+                showToast('Could not log water.', 'error');
+              }
+            }}
+            aria-label={`Add ${QUICK_WATER_SIP_ML} ml water`}
+            className="min-h-[44px] px-4 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border hover:border-light-fat/60 dark:hover:border-dark-fat/60 font-semibold text-label-md text-light-text dark:text-dark-text inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap active:scale-95 transition-transform"
+          >
+            <Icon name="add" className="text-[18px]" />
+            <span>Add</span>
+          </button>
         </section>
       </main>
 

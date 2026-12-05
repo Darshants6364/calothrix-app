@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppErrorBoundary, AppProvider, useApp } from './context/AppContext.tsx';
 import { ClientHome } from './components/client/ClientHome.tsx';
+import { ClientWaterView } from './components/client/WaterView.tsx';
 import {
   ClientAiMealPhotoView,
   ClientCoachMealsView,
@@ -106,12 +107,14 @@ const AppRouter: React.FC = () => {
 
       case 'client_home':
         return <ClientHome />;
+      case 'client_water':
+        return <ClientWaterView />;
       case 'client_nutrition':
         return <ClientNutritionView onOpenBarcodeModal={() => setBarcodeModalOpen(true)} />;
       case 'client_food_search':
         return <ClientFoodSearchView onOpenBarcodeModal={() => setBarcodeModalOpen(true)} />;
       case 'client_ai_photo':
-        return <ClientAiMealPhotoView />;
+        return <ClientAiMealPhotoView onOpenBarcodeModal={() => setBarcodeModalOpen(true)} />;
       case 'client_coach_meals':
         return <ClientCoachMealsView />;
       case 'client_recipe_detail':

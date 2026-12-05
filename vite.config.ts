@@ -49,7 +49,7 @@ export default defineConfig(() => {
           globIgnores: ['**/*.mp4'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           navigateFallback: '/offline.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__dev-clips\//],
         },
         devOptions: {
           enabled: true,

@@ -36,6 +36,7 @@
         "coachAlerts": { "type": "boolean" },
         "activeTrainerId": { "type": "string", "maxLength": 128 },
         "mealSlots": { "type": "array" },
+        "waterGoalMl": { "type": "number" },
         "restTimerMuted": { "type": "boolean" },
         "timezone": { "type": "string", "maxLength": 64 },
         "notificationPrefs": { "type": "object" },
@@ -187,12 +188,15 @@
     },
     "WaterLog": {
       "title": "WaterLog",
-      "description": "Daily water glass count.",
+      "description": "Daily water glass count and milliliter hydration log.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "logDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "glasses": { "type": "number" },
+        "amountMl": { "type": "number" },
+        "goalMl": { "type": "number" },
+        "lastAddedMl": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "logDate", "glasses", "updatedAt"]

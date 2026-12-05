@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import { matchFoodInCatalog, scaleFoodByGrams } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
@@ -9,8 +9,9 @@ import {
   createSavedMeal,
   deleteMealLog,
   deleteSavedMeal,
+  getWaterLogStats,
   saveRecipe,
-  setWaterLog,
+  setWaterMlLog,
   toggleFoodFavorite,
   toggleRecipeBookmark,
   updateUserProfile,
@@ -18,6 +19,7 @@ import {
 import { uploadMediaFile } from '../../services/storageService.ts';
 import {
   AiDetectedFoodItem,
+  BLUEPRINT_LIMITS,
   DEFAULT_MEAL_SLOTS,
   EXTRA_MEAL_SLOT_PRESETS,
   FoodItem,
@@ -30,6 +32,7 @@ import {
 } from '../../types/calotrix.ts';
 import { compressImageFile, dateOffsetIso, formatReadableDate, todayDateIso } from '../../utils/image.ts';
 import { ClientBottomNav, Icon, MediaImage } from '../shared/CommonUI.tsx';
+import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
 
 function toSlotSlug(label: string): string {
   const clean = label
@@ -157,7 +160,10 @@ export const ClientNutritionView: React.FC<{
 
   const shownTotals = mode === 'plan' && dayPlan ? planTotals : eatenTotals;
   const calTarget = profile?.calorieTarget || 2200;
-  const waterGlasses = waterLogs.find((w) => w.logDate === today)?.glasses ?? 0;
+  const waterStats = getWaterLogStats(
+    waterLogs.find((w) => w.logDate === today) || null,
+    profile?.waterGoalMl
+  );
 
   const handleDeleteLog = async (item: MealLog) => {
     await deleteMealLog(item.id);
@@ -644,28 +650,54 @@ export const ClientNutritionView: React.FC<{
 
         {/* Water Quick Card */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-md bg-light-fat/15 dark:bg-dark-fat/15 text-light-fat dark:text-dark-fat flex items-center justify-center">
-              <Icon name="water_drop" filled />
+          <button
+            type="button"
+            onClick={() => setCurrentView('client_water')}
+            className="flex-1 min-w-0 flex items-center gap-3 text-left"
+          >
+            <div className="w-12 h-12 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0">
+              <WaterGlassIcon fillPct={waterStats.pct} className="w-7 h-7" />
             </div>
-            <div>
-              <p className="font-headline text-title-md">Water intake</p>
+            <div className="min-w-0 flex-1">
+              <p className="font-headline text-title-md">Water</p>
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {waterGlasses} of 8 glasses ({waterGlasses * 250} ml)
+                {waterStats.consumedMl} ml / {(waterStats.goalMl / 1000).toFixed(1)} L
               </p>
+              <div className="mt-1 h-1.5 w-full max-w-[160px] rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-light-fat dark:bg-dark-fat transition-all duration-300"
+                  style={{ width: `${Math.min(100, waterStats.pct)}%` }}
+                />
+              </div>
             </div>
-          </div>
+          </button>
           <button
             type="button"
             onClick={async () => {
               if (!firebaseUser) return;
-              const next = Math.min(8, waterGlasses + 1);
-              await setWaterLog(firebaseUser.uid, today, next);
-              showToast(`Water updated to ${next} glasses`, 'success');
+              const prevMl = waterStats.consumedMl;
+              const nextMl = Math.min(10000, prevMl + QUICK_WATER_SIP_ML);
+              await setWaterMlLog({
+                userId: firebaseUser.uid,
+                logDate: today,
+                amountMl: nextMl,
+                goalMl: waterStats.goalMl,
+                lastAddedMl: QUICK_WATER_SIP_ML,
+              });
+              showToast(`Added ${QUICK_WATER_SIP_ML} ml water (${nextMl} ml)`, 'success', async () => {
+                await setWaterMlLog({
+                  userId: firebaseUser.uid,
+                  logDate: today,
+                  amountMl: prevMl,
+                  goalMl: waterStats.goalMl,
+                  lastAddedMl: 0,
+                });
+              });
             }}
-            className="min-h-[40px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold"
+            className="min-h-[44px] px-3.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
           >
-            +1 glass
+            <Icon name="add" className="text-[18px]" />
+            <span>Add</span>
           </button>
         </section>
       </main>
@@ -1507,8 +1539,16 @@ export const ClientFoodSearchView: React.FC<{
   );
 };
 
-// 3. AI Meal Photo Review Screen
-export const ClientAiMealPhotoView: React.FC = () => {
+// 3. AI Meal Photo & Camera Scanner Screen
+type CameraScanMode = 'food' | 'label' | 'barcode';
+
+type BrowserBarcodeDetector = {
+  detect: (source: HTMLVideoElement | HTMLCanvasElement) => Promise<Array<{ rawValue?: string }>>;
+};
+
+export const ClientAiMealPhotoView: React.FC<{
+  onOpenBarcodeModal?: () => void;
+}> = ({ onOpenBarcodeModal }) => {
   const {
     firebaseUser,
     selectedDate,
@@ -1520,11 +1560,22 @@ export const ClientAiMealPhotoView: React.FC = () => {
     showToast,
   } = useApp();
   const { canUseAiScan } = useEntitlements();
-  const fileRef = useRef<HTMLInputElement>(null);
+
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const captureInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const [mealSlot, setMealSlot] = useState<MealSlot>(
     selectedMealSlot || mealSlotConfigs[0]?.id || 'lunch'
   );
+  const [scanMode, setScanMode] = useState<CameraScanMode>('food');
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [torchOn, setTorchOn] = useState(false);
+  const [slotPickerOpen, setSlotPickerOpen] = useState(false);
+  const [cameraStatus, setCameraStatus] = useState<'initializing' | 'ready' | 'unavailable'>('initializing');
+  const [cameraRetryTick, setCameraRetryTick] = useState(0);
+
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [mediaUri, setMediaUri] = useState<string>('');
   const [analyzing, setAnalyzing] = useState(false);
@@ -1537,30 +1588,202 @@ export const ClientAiMealPhotoView: React.FC = () => {
   const activeLink = clientLinks.find((l) => l.status === 'active');
   const activeSlotMeta = mealSlotConfigs.find((s) => s.id === mealSlot);
 
-  const handleSelectPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !firebaseUser) return;
+  // Start / stop live camera stream whenever in camera capture view
+  useEffect(() => {
+    if (previewDataUrl) {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    setCameraStatus('initializing');
+    setTorchOn(false);
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraStatus('unavailable');
+      return;
+    }
+
+    navigator.mediaDevices
+      .getUserMedia({
+        video: {
+          facingMode: { ideal: facingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
+        },
+        audio: false,
+      })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+        setCameraStatus('ready');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCameraStatus('unavailable');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, [previewDataUrl, facingMode, cameraRetryTick]);
+
+  // Live barcode scanner polling when in Barcode mode & browser supports BarcodeDetector
+  useEffect(() => {
+    if (previewDataUrl || scanMode !== 'barcode' || cameraStatus !== 'ready') return;
+    const DetectorCtor = (
+      window as unknown as {
+        BarcodeDetector?: new (opts?: { formats?: string[] }) => BrowserBarcodeDetector;
+      }
+    ).BarcodeDetector;
+    if (!DetectorCtor) return;
+
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const detector = new DetectorCtor({
+      formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'],
+    });
+
+    const scanFrame = async () => {
+      if (!active || !videoRef.current) return;
+      try {
+        if (videoRef.current.readyState >= 2) {
+          const found = await detector.detect(videoRef.current);
+          const rawCode = found.find((b) => Boolean(b.rawValue))?.rawValue?.trim();
+          if (rawCode && active) {
+            await handleDetectedBarcode(rawCode);
+            return;
+          }
+        }
+      } catch {
+        // Continue polling silently
+      }
+      if (active) {
+        timer = setTimeout(scanFrame, 550);
+      }
+    };
+
+    timer = setTimeout(scanFrame, 450);
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [previewDataUrl, scanMode, cameraStatus]);
+
+  const handleDetectedBarcode = async (rawCode: string) => {
+    const cleanCode = rawCode.replace(/[^0-9A-Za-z]/g, '');
+    if (!cleanCode) return;
+
+    const localMatch = allFoods.find((f) => f.barcode === cleanCode);
+    if (localMatch && firebaseUser) {
+      await createMealLog({
+        userId: firebaseUser.uid,
+        trainerId: activeLink?.trainerId || '',
+        sharedWithTrainer: Boolean(activeLink?.shareFood),
+        logDate: selectedDate || todayDateIso(),
+        mealSlot,
+        slotLabel: activeSlotMeta?.label,
+        mealTime: activeSlotMeta?.timeLabel,
+        foodName: localMatch.name,
+        servingLabel: localMatch.servingLabel,
+        quantity: 1,
+        calories: localMatch.calories,
+        protein: localMatch.protein,
+        carbs: localMatch.carbs,
+        fat: localMatch.fat,
+        source: 'barcode',
+        status: 'logged',
+        matchedFoodId: localMatch.id,
+        isEstimate: !localMatch.verified,
+      });
+      showToast(`Scanned & logged ${localMatch.name}`, 'success');
+      setCurrentView('client_nutrition');
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/barcode/${encodeURIComponent(cleanCode)}`);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          found?: boolean;
+          product?: {
+            barcode: string;
+            name: string;
+            brand: string;
+            servingLabel: string;
+            calories: number;
+            protein: number;
+            carbs: number;
+            fat: number;
+          };
+        };
+        if (data.found && data.product && firebaseUser) {
+          await createMealLog({
+            userId: firebaseUser.uid,
+            trainerId: activeLink?.trainerId || '',
+            sharedWithTrainer: Boolean(activeLink?.shareFood),
+            logDate: selectedDate || todayDateIso(),
+            mealSlot,
+            slotLabel: activeSlotMeta?.label,
+            mealTime: activeSlotMeta?.timeLabel,
+            foodName: data.product.name,
+            servingLabel: data.product.servingLabel,
+            quantity: 1,
+            calories: data.product.calories,
+            protein: data.product.protein,
+            carbs: data.product.carbs,
+            fat: data.product.fat,
+            source: 'barcode',
+            status: 'logged',
+            isEstimate: true,
+          });
+          showToast(`Scanned ${data.product.name} (${data.product.calories} kcal)`, 'success');
+          setCurrentView('client_nutrition');
+          return;
+        }
+      }
+    } catch {
+      // Fallback to modal below
+    }
+
+    showToast(`Barcode ${cleanCode} not found — enter details manually`, 'info');
+    onOpenBarcodeModal?.();
+  };
+
+  const runPhotoAnalysis = async (dataUrl: string, mimeType: string, modeOverride?: 'food' | 'label') => {
+    if (!firebaseUser) return;
     if (!canUseAiScan) {
       showToast('AI scan limit reached for this period.', 'error');
       return;
     }
     setAnalyzing(true);
+    setPreviewDataUrl(dataUrl);
     try {
-      const compressed = await compressImageFile(file, 960, 0.8);
-      setPreviewDataUrl(compressed.dataUrl);
       const [uploadedUri, aiResult] = await Promise.all([
         uploadMediaFile({
           ownerId: firebaseUser.uid,
           trainerId: activeLink?.trainerId || '',
           sharedWithTrainer: Boolean(activeLink?.shareFood),
           category: 'meal',
-          mimeType: compressed.mimeType,
-          dataUrl: compressed.dataUrl,
+          mimeType,
+          dataUrl,
         }),
         analyzeMealPhotoWithAI({
-          imageBase64: compressed.dataUrl,
-          mimeType: compressed.mimeType,
+          imageBase64: dataUrl,
+          mimeType,
           mealSlot,
+          scanMode: modeOverride || (scanMode === 'label' ? 'label' : 'food'),
           catalogFoods: allFoods,
         }),
       ]);
@@ -1572,6 +1795,94 @@ export const ClientAiMealPhotoView: React.FC = () => {
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const handleSelectPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !firebaseUser) return;
+    try {
+      const compressed = await compressImageFile(file, 960, 0.8);
+      await runPhotoAnalysis(compressed.dataUrl, compressed.mimeType);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not read selected photo.', 'error');
+    }
+  };
+
+  const handleShutterTap = async () => {
+    if (scanMode === 'barcode') {
+      if (cameraStatus === 'ready' && videoRef.current) {
+        const DetectorCtor = (
+          window as unknown as {
+            BarcodeDetector?: new (opts?: { formats?: string[] }) => BrowserBarcodeDetector;
+          }
+        ).BarcodeDetector;
+        if (DetectorCtor) {
+          try {
+            const detector = new DetectorCtor({
+              formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'],
+            });
+            const found = await detector.detect(videoRef.current);
+            const rawCode = found.find((b) => Boolean(b.rawValue))?.rawValue?.trim();
+            if (rawCode) {
+              await handleDetectedBarcode(rawCode);
+              return;
+            }
+          } catch {
+            // Fall through to barcode modal
+          }
+        }
+      }
+      onOpenBarcodeModal?.();
+      return;
+    }
+
+    if (cameraStatus === 'ready' && videoRef.current && videoRef.current.videoWidth > 0) {
+      const vid = videoRef.current;
+      const scale = vid.videoWidth > 900 ? 900 / vid.videoWidth : 1;
+      const width = Math.max(1, Math.round(vid.videoWidth * scale));
+      const height = Math.max(1, Math.round(vid.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(vid, 0, 0, width, height);
+        let dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        if (dataUrl.length > BLUEPRINT_LIMITS.MEDIA_DATA_URL_MAX) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+        }
+        await runPhotoAnalysis(dataUrl, 'image/jpeg');
+        return;
+      }
+    }
+
+    captureInputRef.current?.click();
+  };
+
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()?.[0];
+    const next = !torchOn;
+    if (track) {
+      try {
+        await track.applyConstraints({
+          advanced: [{ torch: next } as MediaTrackConstraintSet],
+        });
+        setTorchOn(next);
+        return;
+      } catch {
+        // Torch unsupported on this camera/browser
+      }
+    }
+    showToast('Camera flash is not supported on this device/browser.', 'info');
+  };
+
+  const handleRetake = () => {
+    setPreviewDataUrl(null);
+    setMediaUri('');
+    setMealSummary('');
+    setItems([]);
+    setEditingId(null);
   };
 
   const totalKcal = items.reduce((s, it) => s + it.calories * it.quantity, 0);
@@ -1639,18 +1950,280 @@ export const ClientAiMealPhotoView: React.FC = () => {
     }
   };
 
+  if (!previewDataUrl) {
+    return (
+      <div className="min-h-[100dvh] w-full max-w-[430px] md:max-w-[540px] mx-auto bg-black text-white flex flex-col relative overflow-hidden">
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleSelectPhoto}
+          className="hidden"
+        />
+        <input
+          ref={captureInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleSelectPhoto}
+          className="hidden"
+        />
+
+        {/* Viewfinder Container */}
+        <div className="relative flex-1 flex flex-col justify-between bg-[#0E1116] overflow-hidden">
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`absolute inset-0 w-full h-full object-cover ${
+              facingMode === 'user' ? '-scale-x-100' : ''
+            } ${cameraStatus === 'ready' ? 'opacity-100' : 'opacity-0'}`}
+          />
+
+          {/* Top & Bottom Scrims for Contrast */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/75" />
+
+          {/* Top Bar */}
+          <header className="relative z-20 px-4 pt-4 pb-2 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setCurrentView('client_nutrition')}
+              aria-label="Close camera"
+              className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-md text-white flex items-center justify-center active:scale-95 transition-transform"
+            >
+              <Icon name="close" className="text-[22px]" />
+            </button>
+
+            <div className="flex flex-col items-center">
+              <span className="font-display text-[22px] font-bold tracking-tight text-white drop-shadow-sm">
+                Calotrix
+              </span>
+              <span className="text-label-sm text-white/75">
+                {activeSlotMeta?.label || 'Meal'}
+              </span>
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSlotPickerOpen((prev) => !prev)}
+                aria-label="Choose meal slot"
+                aria-expanded={slotPickerOpen}
+                className="w-11 h-11 rounded-full bg-white/15 backdrop-blur-md border border-white/15 text-white flex items-center justify-center active:scale-95 transition-transform"
+              >
+                <Icon name="layers" className="text-[20px]" />
+              </button>
+
+              {slotPickerOpen && (
+                <div className="absolute right-0 top-full mt-2 w-48 rounded-lg bg-[#171B22]/95 backdrop-blur-md border border-white/15 shadow-2xl py-1.5 z-30">
+                  <p className="px-3 py-1 text-label-sm uppercase tracking-wider text-white/55">
+                    Log to slot
+                  </p>
+                  {mealSlotConfigs.map((slot) => {
+                    const selected = slot.id === mealSlot;
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => {
+                          setMealSlot(slot.id);
+                          setSlotPickerOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-label-md flex items-center justify-between ${
+                          selected ? 'text-dark-primary font-semibold bg-white/10' : 'text-white/90 hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="truncate">{slot.label}</span>
+                        {selected && <Icon name="check" className="text-[16px]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </header>
+
+          {/* Center Viewfinder Corner Brackets / Fallback */}
+          <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-8">
+            <div
+              className={`relative w-full max-w-[295px] transition-all duration-200 ${
+                scanMode === 'barcode' ? 'h-[175px]' : 'aspect-[4/4.3]'
+              }`}
+            >
+              <span className="absolute top-0 left-0 w-9 h-9 border-t-[3px] border-l-[3px] border-white rounded-tl-xl" />
+              <span className="absolute top-0 right-0 w-9 h-9 border-t-[3px] border-r-[3px] border-white rounded-tr-xl" />
+              <span className="absolute bottom-0 left-0 w-9 h-9 border-b-[3px] border-l-[3px] border-white rounded-bl-xl" />
+              <span className="absolute bottom-0 right-0 w-9 h-9 border-b-[3px] border-r-[3px] border-white rounded-br-xl" />
+
+              {scanMode === 'barcode' && (
+                <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 h-0.5 bg-dark-primary/85 shadow-[0_0_12px_rgba(198,242,78,0.85)]" />
+              )}
+
+              {cameraStatus !== 'ready' && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4 gap-3">
+                  <Icon
+                    name={cameraStatus === 'initializing' ? 'photo_camera' : 'no_photography'}
+                    className="text-[36px] text-white/75"
+                  />
+                  <p className="text-label-md text-white/85">
+                    {cameraStatus === 'initializing'
+                      ? 'Starting camera...'
+                      : 'Camera unavailable or permission blocked'}
+                  </p>
+                  {cameraStatus === 'unavailable' && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => galleryInputRef.current?.click()}
+                        className="px-3.5 py-2 rounded-md bg-dark-primary text-dark-on-primary text-label-sm font-semibold"
+                      >
+                        Upload photo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCameraRetryTick((n) => n + 1)}
+                        className="px-3 py-2 rounded-md bg-white/15 border border-white/25 text-white text-label-sm font-semibold"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {scanMode === 'barcode' && (
+              <button
+                type="button"
+                onClick={() => onOpenBarcodeModal?.()}
+                className="mt-4 px-4 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-label-md font-medium text-white hover:border-dark-primary transition-colors"
+              >
+                Enter barcode manually
+              </button>
+            )}
+
+            {scanMode === 'label' && (
+              <span className="mt-4 px-3.5 py-1.5 rounded-full bg-black/50 backdrop-blur-md text-label-sm text-white/90">
+                Align Nutrition Facts label inside frame
+              </span>
+            )}
+          </div>
+
+          {/* Floating 4-Card Mode Selector Row (Food Scan | Label | Barcode | Photos) */}
+          <div className="relative z-20 px-3 pb-4">
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={() => setScanMode('food')}
+                className={`min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all ${
+                  scanMode === 'food'
+                    ? 'bg-white/20 border-2 border-white text-white shadow-md'
+                    : 'bg-black/45 border border-white/20 text-white/85 hover:bg-black/60'
+                }`}
+              >
+                <Icon name="center_focus_weak" className="text-[22px]" />
+                <span className="text-label-sm font-medium whitespace-nowrap">Food Scan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScanMode('label')}
+                className={`min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all ${
+                  scanMode === 'label'
+                    ? 'bg-white/20 border-2 border-white text-white shadow-md'
+                    : 'bg-black/45 border border-white/20 text-white/85 hover:bg-black/60'
+                }`}
+              >
+                <Icon name="dehaze" className="text-[22px]" />
+                <span className="text-label-sm font-medium whitespace-nowrap">Label</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScanMode('barcode')}
+                className={`min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all ${
+                  scanMode === 'barcode'
+                    ? 'bg-white/20 border-2 border-white text-white shadow-md'
+                    : 'bg-black/45 border border-white/20 text-white/85 hover:bg-black/60'
+                }`}
+              >
+                <svg viewBox="0 0 24 20" className="w-[22px] h-[20px]" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 3V17M7 3V17M11 3V17M15 3V17M19 3V17"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span className="text-label-sm font-medium whitespace-nowrap">Barcode</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => galleryInputRef.current?.click()}
+                className="min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md bg-black/45 border border-white/20 text-white/85 hover:bg-black/60 flex flex-col items-center justify-center gap-1.5 transition-all"
+              >
+                <Icon name="photo_library" className="text-[22px]" />
+                <span className="text-label-sm font-medium whitespace-nowrap">Photos</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Black Bottom Shutter Footer */}
+        <footer className="relative z-20 bg-black px-6 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] flex items-center justify-between">
+          <div className="w-12 flex items-center justify-start">
+            <button
+              type="button"
+              onClick={handleToggleTorch}
+              aria-label="Toggle flash"
+              className={`w-11 h-11 rounded-full flex items-center justify-center active:scale-95 transition-transform ${
+                torchOn ? 'text-dark-primary bg-white/10' : 'text-white/90 hover:bg-white/10'
+              }`}
+            >
+              <Icon name={torchOn ? 'flash_on' : 'bolt'} className="text-[24px]" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleShutterTap}
+            aria-label={scanMode === 'barcode' ? 'Scan barcode' : 'Capture photo'}
+            className="w-[74px] h-[74px] rounded-full border-[3px] border-white p-1 flex items-center justify-center active:scale-90 transition-transform"
+          >
+            <span className="w-full h-full rounded-full bg-white" />
+          </button>
+
+          <div className="w-12 flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))}
+              aria-label="Switch camera"
+              className="w-11 h-11 rounded-full text-white/80 hover:bg-white/10 flex items-center justify-center active:scale-95 transition-transform"
+            >
+              <Icon name="cameraswitch" className="text-[22px]" />
+            </button>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => setCurrentView('client_nutrition')}
-          aria-label="Back"
+          onClick={handleRetake}
+          aria-label="Retake photo"
           className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
         >
           <Icon name="arrow_back" />
         </button>
-        <h1 className="font-headline text-title-md">Snap a meal</h1>
+        <h1 className="font-headline text-title-md">
+          {scanMode === 'label' ? 'Nutrition label review' : 'Snap a meal'}
+        </h1>
         <select
           value={mealSlot}
           onChange={(e) => setMealSlot(e.target.value as MealSlot)}
@@ -1666,77 +2239,64 @@ export const ClientAiMealPhotoView: React.FC = () => {
 
       <main className="px-page-margin pb-10 flex-1 flex flex-col gap-4">
         <input
-          ref={fileRef}
+          ref={galleryInputRef}
           type="file"
           accept="image/*"
-          capture="environment"
           onChange={handleSelectPhoto}
           className="hidden"
         />
 
-        {!previewDataUrl ? (
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="flex-1 min-h-[300px] rounded-xl border-2 border-dashed border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface flex flex-col items-center justify-center gap-3 p-6 text-center"
-          >
-            <div className="w-16 h-16 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
-              <Icon name="photo_camera" className="text-[32px]" />
-            </div>
-            <p className="font-headline text-headline-lg">Take or upload plate photo</p>
-            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary max-w-xs">
-              AI matches dishes against verified foods, labels estimates clearly, and lets you log unmatched items too.
-            </p>
-          </button>
-        ) : (
-          <>
-            <div className="relative rounded-xl overflow-hidden border border-light-border dark:border-dark-border bg-black aspect-[4/3]">
-              <img src={previewDataUrl} alt="Meal preview" className="w-full h-full object-cover" />
-              {items.map((it, idx) => (
-                <button
-                  key={it.id}
-                  type="button"
-                  onClick={() => setEditingId(it.id)}
-                  style={{ left: `${it.xPercent}%`, top: `${it.yPercent}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-label-md font-bold shadow-md border-2 border-white dark:border-dark-background"
-                >
-                  {idx + 1}
-                </button>
-              ))}
-              {analyzing && (
-                <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 text-white">
-                  <Icon name="auto_awesome" className="text-[32px] animate-pulse text-dark-primary" />
-                  <p className="font-headline text-title-md">Identifying foods &amp; portions...</p>
-                </div>
-              )}
-            </div>
-
-            {mealSummary && (
-              <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-center justify-between">
-                <div>
-                  <p className="font-headline text-title-md">{mealSummary}</p>
-                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                    {totalKcal} kcal · {totalProtein} g protein
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="px-3 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md"
-                >
-                  Retake
-                </button>
+        <div className="relative rounded-xl overflow-hidden border border-light-border dark:border-dark-border bg-black aspect-[4/3]">
+            <img src={previewDataUrl} alt="Meal preview" className="w-full h-full object-cover" />
+            {items.map((it, idx) => (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => setEditingId(it.id)}
+                style={{ left: `${it.xPercent}%`, top: `${it.yPercent}%` }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-label-md font-bold shadow-md border-2 border-white dark:border-dark-background"
+              >
+                {idx + 1}
+              </button>
+            ))}
+            {analyzing && (
+              <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 text-white">
+                <Icon name="auto_awesome" className="text-[32px] animate-pulse text-dark-primary" />
+                <p className="font-headline text-title-md">
+                  {scanMode === 'label'
+                    ? 'Reading nutrition label...'
+                    : 'Identifying foods & portions...'}
+                </p>
               </div>
             )}
+          </div>
 
-            <div className="flex flex-col gap-2">
-              {items.map((it, idx) => {
-                const isEditing = editingId === it.id;
-                const catalogSuggestions = isEditing
-                  ? allFoods
-                      .filter((f) => f.name.toLowerCase().includes(it.name.trim().toLowerCase().split(' ')[0] || ''))
-                      .slice(0, 4)
-                  : [];
+          {mealSummary && (
+            <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-headline text-title-md truncate">{mealSummary}</p>
+                <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                  {totalKcal} kcal · {totalProtein} g protein
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRetake}
+                className="px-3 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md shrink-0"
+              >
+                Retake
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            {items.map((it, idx) => {
+              const isEditing = editingId === it.id;
+              const catalogSuggestions = isEditing
+                ? allFoods
+                    .filter((f) => f.name.toLowerCase().includes(it.name.trim().toLowerCase().split(' ')[0] || ''))
+                    .slice(0, 4)
+                : [];
 
                 return (
                   <div
@@ -1905,8 +2465,6 @@ export const ClientAiMealPhotoView: React.FC = () => {
                 {saving ? 'Logging...' : `Log ${items.length} items (${totalKcal} kcal)`}
               </button>
             )}
-          </>
-        )}
       </main>
     </div>
   );

@@ -1473,6 +1473,121 @@ describe.skipIf(!HAS_EMULATOR)('Calotrix Firestore Security Rules (Dirty Dozen +
     await assertFails(getDoc(doc(admin.firestore(), 'chatThreads/t_1_u_secret')));
     await assertFails(getDoc(doc(admin.firestore(), 'chatThreads/t_1_u_secret/messages/msg_secret')));
   });
+
+  it('37. Allows owner savedMeals list query and trainer list queries for shared mealLogs/workoutSessions/progressLogs/weeklyCheckIns', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'savedMeals/sm_list_1'), {
+        userId: 'client_1',
+        name: 'Morning Eggs & Oats',
+        defaultSlot: 'breakfast',
+        items: [{ foodName: 'Oats', servingLabel: '1 bowl', quantity: 1, calories: 250, protein: 10, carbs: 40, fat: 5 }],
+        totalCalories: 250,
+        totalProtein: 10,
+        totalCarbs: 40,
+        totalFat: 5,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'mealLogs/ml_shared_list'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        logDate: '2026-12-03',
+        mealSlot: 'lunch',
+        foodName: 'Dal Bowl',
+        calories: 320,
+        protein: 15,
+        carbs: 45,
+        fat: 8,
+        source: 'manual',
+        status: 'logged',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const client = testEnv.authenticatedContext('client_1', { email_verified: true });
+    const trainer = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+
+    await assertSucceeds(getDocs(query(collection(client.firestore(), 'savedMeals'), where('userId', '==', 'client_1'))));
+    await assertSucceeds(
+      getDocs(query(collection(trainer.firestore(), 'mealLogs'), where('trainerId', '==', 'trainer_1'), where('sharedWithTrainer', '==', true)))
+    );
+    await assertSucceeds(
+      getDocs(query(collection(trainer.firestore(), 'workoutSessions'), where('trainerId', '==', 'trainer_1'), where('sharedWithTrainer', '==', true)))
+    );
+    await assertSucceeds(
+      getDocs(query(collection(trainer.firestore(), 'progressLogs'), where('trainerId', '==', 'trainer_1'), where('sharedWithTrainer', '==', true)))
+    );
+    await assertSucceeds(
+      getDocs(query(collection(trainer.firestore(), 'weeklyCheckIns'), where('trainerId', '==', 'trainer_1'), where('sharedWithTrainer', '==', true)))
+    );
+  });
+
+  it('38. Validates waterLogs ml fields (amountMl, goalMl, lastAddedMl) and UserProfile.waterGoalMl bounds', async () => {
+    const client = testEnv.authenticatedContext('client_water_1', { email_verified: true });
+    const other = testEnv.authenticatedContext('other_water_2', { email_verified: true });
+
+    await assertSucceeds(
+      setDoc(doc(client.firestore(), 'users/client_water_1'), {
+        uid: 'client_water_1',
+        displayName: 'Water User',
+        role: 'client',
+        activeMode: 'client',
+        waterGoalMl: 3200,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(getDoc(doc(client.firestore(), 'waterLogs/client_water_1_2026-12-04')));
+    await assertFails(getDoc(doc(other.firestore(), 'waterLogs/client_water_1_2026-12-04')));
+
+    await assertSucceeds(
+      setDoc(
+        doc(client.firestore(), 'waterLogs/client_water_1_2026-12-04'),
+        {
+          userId: 'client_water_1',
+          logDate: '2026-12-04',
+          glasses: 1,
+          amountMl: 250,
+          goalMl: 3200,
+          lastAddedMl: 250,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
+    );
+
+    await assertSucceeds(
+      setDoc(
+        doc(client.firestore(), 'waterLogs/client_water_1_2026-12-04'),
+        {
+          userId: 'client_water_1',
+          logDate: '2026-12-04',
+          glasses: 2,
+          amountMl: 500,
+          lastAddedMl: 250,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
+    );
+
+    await assertFails(getDoc(doc(other.firestore(), 'waterLogs/client_water_1_2026-12-04')));
+    await assertFails(
+      updateDoc(doc(client.firestore(), 'waterLogs/client_water_1_2026-12-04'), {
+        amountMl: 99999,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(client.firestore(), 'users/client_water_1'), {
+        waterGoalMl: 100,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
 
 

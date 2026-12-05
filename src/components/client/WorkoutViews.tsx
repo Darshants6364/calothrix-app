@@ -100,13 +100,15 @@ const ExerciseVideoPanel: React.FC<{
   trainerVideoUrl,
   defaultSource,
 }) => {
-  const clipUrl = getExerciseClipUrl(clipId || exerciseId);
+  const clipUrl = getExerciseClipUrl(clipId || exerciseId, exerciseName);
   const resolvedTrainerUrl = (trainerVideoUrl || '').trim();
+  const [videoFailed, setVideoFailed] = useState(false);
   const [source, setSource] = useState<'calotrix_3d' | 'trainer'>(
     () => defaultSource || (clipUrl ? 'calotrix_3d' : resolvedTrainerUrl ? 'trainer' : 'calotrix_3d')
   );
 
   useEffect(() => {
+    setVideoFailed(false);
     setSource(defaultSource || (clipUrl ? 'calotrix_3d' : resolvedTrainerUrl ? 'trainer' : 'calotrix_3d'));
   }, [exerciseId, clipId, resolvedTrainerUrl, defaultSource, clipUrl]);
 
@@ -181,7 +183,7 @@ const ExerciseVideoPanel: React.FC<{
       </div>
 
       {source === 'calotrix_3d' ? (
-        clipUrl ? (
+        clipUrl && !videoFailed ? (
           <div className="flex flex-col gap-2">
             <div className="w-full aspect-video rounded-lg overflow-hidden bg-black border border-light-border dark:border-dark-border">
               <video
@@ -191,6 +193,12 @@ const ExerciseVideoPanel: React.FC<{
                 loop
                 muted
                 playsInline
+                controls
+                preload="auto"
+                onLoadedData={(e) => {
+                  e.currentTarget.play().catch(() => {});
+                }}
+                onError={() => setVideoFailed(true)}
                 className="w-full h-full object-cover"
               />
             </div>
@@ -210,7 +218,12 @@ const ExerciseVideoPanel: React.FC<{
             </div>
           </div>
         ) : (
-          renderNoClipPlaceholder('3D animation clip coming soon — target muscle guide below.', true)
+          renderNoClipPlaceholder(
+            videoFailed
+              ? 'Could not load 3D video clip in this view — use target muscle guide below.'
+              : '3D animation clip coming soon — target muscle guide below.',
+            true
+          )
         )
       ) : resolvedTrainerUrl ? (
         <div className="flex flex-col gap-2">
@@ -1322,12 +1335,16 @@ export const ClientExerciseDetailView: React.FC = () => {
     return undefined;
   }, [activeWorkoutPlan, ex.id, ex.name]);
 
-  const clipUrl = getExerciseClipUrl(ex.clipId || ex.id);
+  const clipUrl = getExerciseClipUrl(ex.clipId || ex.id, ex.name);
   const resolvedTrainerUrl = matchedPlanExercise?.videoUrl || ex.trainerVideoUrl || '';
 
   const [mediaTab, setMediaTab] = useState<'diagram' | 'video'>(
     () => (clipUrl || resolvedTrainerUrl ? 'video' : 'diagram')
   );
+
+  useEffect(() => {
+    setMediaTab(clipUrl || resolvedTrainerUrl ? 'video' : 'diagram');
+  }, [ex.id, clipUrl, resolvedTrainerUrl]);
 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">

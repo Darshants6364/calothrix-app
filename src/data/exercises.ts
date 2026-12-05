@@ -1,4 +1,4 @@
-import { ExerciseDef, ExerciseDifficulty } from '../types/calotrix.ts';
+import type { ExerciseDef, ExerciseDifficulty } from '../types/calotrix.ts';
 
 type ExerciseSeedTuple = [
   id: string,

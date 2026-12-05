@@ -22,7 +22,7 @@ const FIREBASE_DATABASE_ID =
   '(default)';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '8mb' }));
 
@@ -369,10 +369,11 @@ app.get('/api/barcode/:code', requireAuth, async (req: AuthRequest, res) => {
 
 app.post('/api/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { imageBase64, mimeType, mealSlot } = req.body as {
+    const { imageBase64, mimeType, mealSlot, scanMode } = req.body as {
       imageBase64?: string;
       mimeType?: string;
       mealSlot?: string;
+      scanMode?: 'food' | 'label';
     };
 
     if (!imageBase64 || typeof imageBase64 !== 'string') {
@@ -421,7 +422,10 @@ app.post('/api/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res
               },
             },
             {
-              text: `Analyze this ${mealSlot || 'meal'} food photo (focus on Indian and global dishes). Identify each distinct food item on the plate/thali/bowl. For each item, estimate a realistic portion description (e.g., "150 g", "2 pieces", "1 katori"), integer quantity multiplier (usually 1 or 2), calories (kcal), protein (g), carbs (g), fat (g), and approximate xPercent (15-85) and yPercent (15-85) center location on the image so numbered markers match the plate.`,
+              text:
+                scanMode === 'label'
+                  ? `Read this packaged food Nutrition Facts / Nutritional Information label carefully. Extract the product name (or "Packaged Food Label" if brand/name isn't visible), exact serving size (e.g., "30 g", "1 bar", "200 ml"), quantity 1, calories (kcal), protein (g), carbs (g), fat (g) for one serving, and place xPercent: 50, yPercent: 50. Return a single item in items and a concise mealSummary.`
+                  : `Analyze this ${mealSlot || 'meal'} food photo (focus on Indian and global dishes). Identify each distinct food item on the plate/thali/bowl. For each item, estimate a realistic portion description (e.g., "150 g", "2 pieces", "1 katori"), integer quantity multiplier (usually 1 or 2), calories (kcal), protein (g), carbs (g), fat (g), and approximate xPercent (15-85) and yPercent (15-85) center location on the image so numbered markers match the plate.`,
             },
           ],
         },
@@ -761,11 +765,44 @@ Return JSON with:
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     // TEMPORARY DEV HOSTING: serves re-encoded 720p demo loops without bundling into dist/
-    app.use('/__dev-clips', express.static(path.resolve(__dirname, 'dev-media/exercises')));
+    app.use(
+      '/__dev-clips',
+      express.static(path.resolve(__dirname, 'dev-media/exercises'), {
+        maxAge: '1d',
+        fallthrough: false,
+      })
+    );
+    app.use(
+      '/__dev-clips',
+      (
+        _err: unknown,
+        _req: express.Request,
+        res: express.Response,
+        _next: express.NextFunction
+      ) => {
+        res.status(404).json({ error: 'Exercise clip not found in temporary dev media directory.' });
+      }
+    );
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
+    });
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const patched = result.code.replace(
+          /let wsTransport = createWebSocketModuleRunnerTransport\(\{[\s\S]*?\}\);/,
+          'let wsTransport = { async connect() {}, async disconnect() {}, send() {} };'
+        );
+        res.type('application/javascript').send(patched);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {

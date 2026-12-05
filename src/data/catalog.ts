@@ -1,4 +1,10 @@
-import { BiologicalSex, ExerciseDef, FoodItem, Recipe, SAFETY_CALORIE_FLOORS } from '../types/calotrix.ts';
+import {
+  SAFETY_CALORIE_FLOORS,
+  type BiologicalSex,
+  type ExerciseDef,
+  type FoodItem,
+  type Recipe,
+} from '../types/calotrix.ts';
 import { VERIFIED_INDIAN_FOODS_DATA, scaleFoodByGrams } from './indianFoods.ts';
 import { EXERCISE_LIBRARY_DATA, ALL_TARGET_MUSCLES } from './exercises.ts';
 

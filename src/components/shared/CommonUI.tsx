@@ -6,9 +6,10 @@ import {
   createCustomFood,
   createMealLog,
   createProgressLog,
+  getWaterLogStats,
   markAllNotificationsRead,
   markNotificationRead,
-  setWaterLog,
+  setWaterMlLog,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
 import { resolveMediaSrc } from '../../services/storageService.ts';
@@ -276,7 +277,10 @@ export const QuickAddSheet: React.FC<{
   if (!quickAddOpen) return null;
 
   const activeLink = clientLinks.find((l) => l.status === 'active');
-  const todayWater = waterLogs.find((w) => w.logDate === selectedDate)?.glasses ?? 0;
+  const todayWaterStats = getWaterLogStats(
+    waterLogs.find((w) => w.logDate === selectedDate) || null,
+    profile?.waterGoalMl
+  );
 
   const handleQuickLogRecent = async (foodName: string) => {
     if (!firebaseUser) return;
@@ -375,10 +379,25 @@ export const QuickAddSheet: React.FC<{
             type="button"
             onClick={async () => {
               if (!firebaseUser) return;
-              const next = Math.min(8, todayWater + 1);
-              await setWaterLog(firebaseUser.uid, selectedDate, next);
+              const prevMl = todayWaterStats.consumedMl;
+              const nextMl = Math.min(10000, prevMl + 250);
+              await setWaterMlLog({
+                userId: firebaseUser.uid,
+                logDate: selectedDate,
+                amountMl: nextMl,
+                goalMl: todayWaterStats.goalMl,
+                lastAddedMl: 250,
+              });
               setQuickAddOpen(false);
-              showToast(`Water: ${next} of 8 glasses`, 'success');
+              showToast(`Added 250 ml water (${nextMl} ml)`, 'success', async () => {
+                await setWaterMlLog({
+                  userId: firebaseUser.uid,
+                  logDate: selectedDate,
+                  amountMl: prevMl,
+                  goalMl: todayWaterStats.goalMl,
+                  lastAddedMl: 0,
+                });
+              });
             }}
             className="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex flex-col items-center justify-center gap-2"
           >
