@@ -91,8 +91,24 @@ const AppRouter: React.FC = () => {
   const renderScreen = () => {
     switch (currentView) {
       case 'welcome':
-      case 'role_choice':
+      case 'onboarding_entry':
       case 'onboarding_goal':
+      case 'onboarding_age':
+      case 'onboarding_sex':
+      case 'onboarding_height':
+      case 'onboarding_weight':
+      case 'onboarding_body_fat':
+      case 'onboarding_activity':
+      case 'onboarding_training':
+      case 'onboarding_movement':
+      case 'onboarding_review':
+      case 'onboarding_results':
+      case 'onboarding_about_you':
+      case 'trainer_invite':
+      case 'auth_account':
+      case 'auth_signin':
+      case 'trainer_auth':
+      case 'role_choice':
       case 'onboarding_your_body':
       case 'onboarding_preferences':
       case 'onboarding_daily_plan':
@@ -175,11 +191,39 @@ const AppRouter: React.FC = () => {
     }
   };
 
+  const isOnboardingScreen = [
+    'welcome',
+    'onboarding_entry',
+    'onboarding_goal',
+    'onboarding_age',
+    'onboarding_sex',
+    'onboarding_height',
+    'onboarding_weight',
+    'onboarding_body_fat',
+    'onboarding_activity',
+    'onboarding_training',
+    'onboarding_movement',
+    'onboarding_review',
+    'onboarding_results',
+    'onboarding_about_you',
+    'onboarding_your_body',
+    'onboarding_preferences',
+    'onboarding_daily_plan',
+    'trainer_invite',
+    'auth_account',
+    'auth_signin',
+    'trainer_auth',
+  ].includes(currentView);
+
   return (
-    <div className="min-h-screen w-full bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body safe-top">
+    <div
+      className={`${
+        isOnboardingScreen ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh] safe-top'
+      } w-full bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text font-body`}
+    >
       <OfflineIndicator />
       <ToastBanner />
-      {currentView !== 'admin_dashboard' && <PWAInstallBanner />}
+      {currentView !== 'admin_dashboard' && !isOnboardingScreen && <PWAInstallBanner />}
       {renderScreen()}
       <QuickAddSheet
         onOpenWeightModal={() => setWeightModalOpen(true)}

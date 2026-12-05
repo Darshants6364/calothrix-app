@@ -16,7 +16,14 @@
         "appearance": { "type": "string", "enum": ["dark", "light", "system"] },
         "units": { "type": "string", "enum": ["metric", "imperial"] },
         "onboardingCompleted": { "type": "boolean" },
-        "goal": { "type": "string", "enum": ["lose_fat", "build_muscle", "stay_fit", "eat_better"] },
+        "onboardingSource": { "type": "string", "enum": ["self_individual", "trainer_assigned", "trainer_self"] },
+        "goal": { "type": "string", "enum": ["lose_fat", "build_muscle", "maintain", "recomposition", "stay_fit", "eat_better"] },
+        "progressRate": { "type": "string", "enum": ["conservative", "moderate", "steady"] },
+        "activityLevel": { "type": "string", "enum": ["sedentary", "lightly_active", "moderately_active", "very_active", "extremely_active"] },
+        "trainingType": { "type": "string", "enum": ["strength", "cardio", "mixed", "sports", "other"] },
+        "workoutDurationMin": { "type": "number" },
+        "dailyStepsAvg": { "type": "number" },
+        "bodyFatPct": { "type": "number" },
         "birthYear": { "type": "number" },
         "sex": { "type": "string", "enum": ["male", "female", "other"] },
         "weightKg": { "type": "number" },
@@ -26,10 +33,16 @@
         "trainingPlace": { "type": "string", "maxLength": 40 },
         "trainingDaysPerWeek": { "type": "number" },
         "injuries": { "type": "string", "maxLength": 300 },
+        "bmr": { "type": "number" },
+        "tdee": { "type": "number" },
         "calorieTarget": { "type": "number" },
         "proteinTarget": { "type": "number" },
         "carbsTarget": { "type": "number" },
         "fatTarget": { "type": "number" },
+        "fiberTargetG": { "type": "number" },
+        "calculationVersion": { "type": "string", "maxLength": 40 },
+        "acceptedInviteId": { "type": "string", "maxLength": 128 },
+        "trainerAcceptedAt": { "type": "string", "format": "date-time" },
         "streakDays": { "type": "number" },
         "isPro": { "type": "boolean" },
         "proPlan": { "type": "string", "enum": ["free", "monthly", "yearly"] },
@@ -73,6 +86,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "trainerUid", "trainerName", "updatedAt"]
+    },
+    "InvitePreview": {
+      "title": "InvitePreview",
+      "description": "Non-PII trainer invitation verification metadata used prior to signup without exposing client contact PII.",
+      "type": "object",
+      "properties": {
+        "previewId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trainerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trainerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "trainerPhotoUrl": { "type": "string", "maxLength": 2000 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "referralCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "forRole": { "type": "string", "enum": ["client"] },
+        "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "expired", "cancelled"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["previewId", "inviteId", "trainerUid", "trainerName", "referralCode", "forRole", "status", "updatedAt"]
     },
     "TrainerLink": {
       "title": "TrainerLink",
@@ -618,6 +650,10 @@
     "/pendingInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/PendingInvite" },
       "description": "Trainer client invitations."
+    },
+    "/invitePreviews/{previewId}": {
+      "schema": { "$ref": "#/entities/InvitePreview" },
+      "description": "Sanitized non-PII invitation lookup previews keyed by inviteId or token."
     },
     "/commissionLedger/{entryId}": {
       "schema": { "$ref": "#/entities/CommissionEntry" },

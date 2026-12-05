@@ -1588,6 +1588,111 @@ describe.skipIf(!HAS_EMULATOR)('Calotrix Firestore Security Rules (Dirty Dozen +
       })
     );
   });
+
+  it('39. Validates extended onboarding UserProfile fields and rejects out-of-range metrics', async () => {
+    const client = testEnv.authenticatedContext('onb_user_1', { email_verified: true });
+    await assertSucceeds(
+      setDoc(doc(client.firestore(), 'users/onb_user_1'), {
+        uid: 'onb_user_1',
+        displayName: 'Ananya',
+        role: 'client',
+        activeMode: 'client',
+        onboardingCompleted: true,
+        onboardingSource: 'self_individual',
+        goal: 'recomposition',
+        progressRate: 'moderate',
+        activityLevel: 'moderately_active',
+        trainingType: 'strength',
+        workoutDurationMin: 55,
+        dailyStepsAvg: 8500,
+        bodyFatPct: 24,
+        birthYear: 1996,
+        sex: 'female',
+        weightKg: 62,
+        heightCm: 164,
+        bmr: 1345,
+        tdee: 2085,
+        calorieTarget: 1980,
+        proteinTarget: 124,
+        carbsTarget: 224,
+        fatTarget: 65,
+        fiberTargetG: 28,
+        waterGoalMl: 2000,
+        calculationVersion: 'calotrix-mifflin-v2',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(client.firestore(), 'users/onb_user_1'), {
+        activityLevel: 'hyper_ultra',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(client.firestore(), 'users/onb_user_1'), {
+        bodyFatPct: 95,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('40. Enforces non-PII invitePreviews exact-ID read, blocks list, rejects PII fields, and limits recipient accept', async () => {
+    const t1 = testEnv.authenticatedContext('trainer_inv_1', { email_verified: true });
+    const c1 = testEnv.authenticatedContext('client_inv_1', { email_verified: true });
+    const unauth = testEnv.unauthenticatedContext();
+
+    // Reject PII (contact / clientName) in invitePreviews
+    await assertFails(
+      setDoc(doc(t1.firestore(), 'invitePreviews/inv_pii'), {
+        previewId: 'inv_pii',
+        inviteId: 'inv_pii',
+        trainerUid: 'trainer_inv_1',
+        trainerName: 'Coach Vikram',
+        referralCode: 'VIKRAM-FIT',
+        forRole: 'client',
+        status: 'pending',
+        contact: 'secret@client.com',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Valid non-PII invitePreview create by trainer succeeds
+    await assertSucceeds(
+      setDoc(doc(t1.firestore(), 'invitePreviews/inv_ok_1'), {
+        previewId: 'inv_ok_1',
+        inviteId: 'inv_ok_1',
+        trainerUid: 'trainer_inv_1',
+        trainerName: 'Coach Vikram',
+        specialty: 'Strength & Fat Loss',
+        referralCode: 'VIKRAM-FIT',
+        forRole: 'client',
+        expiresAt: '2026-12-30',
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Unauthenticated exact-ID get succeeds, blanket list fails
+    await assertSucceeds(getDoc(doc(unauth.firestore(), 'invitePreviews/inv_ok_1')));
+    await assertFails(getDocs(collection(unauth.firestore(), 'invitePreviews')));
+    await assertFails(getDocs(collection(c1.firestore(), 'invitePreviews')));
+
+    // Client can mark pending -> accepted once, cannot accept twice or alter trainerUid
+    await assertSucceeds(
+      updateDoc(doc(c1.firestore(), 'invitePreviews/inv_ok_1'), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(c1.firestore(), 'invitePreviews/inv_ok_1'), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
 
 

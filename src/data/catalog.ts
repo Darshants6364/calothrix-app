@@ -1,12 +1,16 @@
 import {
-  SAFETY_CALORIE_FLOORS,
   type BiologicalSex,
   type ExerciseDef,
+  type FitnessGoal,
   type FoodItem,
   type Recipe,
 } from '../types/calotrix.ts';
 import { VERIFIED_INDIAN_FOODS_DATA, scaleFoodByGrams } from './indianFoods.ts';
 import { EXERCISE_LIBRARY_DATA, ALL_TARGET_MUSCLES } from './exercises.ts';
+import {
+  calculateNutritionPlan,
+  inferActivityLevelFromDays,
+} from '../utils/nutritionCalculator.ts';
 
 export { scaleFoodByGrams, ALL_TARGET_MUSCLES };
 
@@ -169,68 +173,39 @@ export function calculateMacroTargets(params: {
   proteinTarget: number;
   carbsTarget: number;
   fatTarget: number;
+  fiberTargetG: number;
+  waterGoalMl: number;
+  bmr: number;
+  tdee: number;
   calorieFloorApplied: number;
   isMinor: boolean;
   blockedAggressiveLoss: boolean;
   safetyNote?: string;
 } {
-  const weight = Math.max(35, Math.min(200, params.weightKg || 70));
-  const height = Math.max(120, Math.min(220, params.heightCm || 170));
-  const sex: BiologicalSex = params.sex || 'other';
-  const age = calculateAgeFromBirthYear(params.birthYear) ?? 28;
-  const isMinor = age < 18;
-
-  // Mifflin-St Jeor BMR with sex-specific constant
-  const sexOffset = sex === 'male' ? 5 : sex === 'female' ? -161 : -78;
-  const bmr = 10 * weight + 6.25 * height - 5 * age + sexOffset;
-  const activityMult =
-    params.trainingDaysPerWeek >= 5 ? 1.55 : params.trainingDaysPerWeek >= 3 ? 1.42 : 1.28;
-  let tdee = Math.round(bmr * activityMult);
-
-  const floors: Record<BiologicalSex, number> = {
-    ...SAFETY_CALORIE_FLOORS,
-    ...(params.calorieFloors || {}),
-  };
-  const baseFloor = floors[sex] ?? SAFETY_CALORIE_FLOORS.other;
-  const effectiveFloor = isMinor ? Math.max(baseFloor, 1600) : baseFloor;
-
-  let blockedAggressiveLoss = false;
-  let safetyNote: string | undefined;
-
-  if (params.goal === 'lose_fat') {
-    if (isMinor) {
-      // Block aggressive weight-loss deficit for users under 18
-      blockedAggressiveLoss = true;
-      safetyNote =
-        'Weight-loss calorie deficits are disabled for users under 18. Your plan uses balanced maintenance fuel — consult a doctor or parent for personal guidance.';
-    } else {
-      tdee -= 400;
-    }
-  } else if (params.goal === 'build_muscle') {
-    tdee += 250;
-  }
-
-  const rounded = Math.round(tdee / 10) * 10;
-  const calorieTarget = Math.max(effectiveFloor, Math.min(4000, rounded));
-  if (rounded < effectiveFloor && !safetyNote) {
-    safetyNote = `Adjusted to the minimum safe daily floor of ${effectiveFloor.toLocaleString()} kcal.`;
-  }
-
-  const proteinTarget = Math.round(weight * (params.goal === 'build_muscle' ? 2.0 : 1.8));
-  const fatTarget = Math.round((calorieTarget * 0.25) / 9);
-  const carbsTarget = Math.max(
-    60,
-    Math.round((calorieTarget - proteinTarget * 4 - fatTarget * 9) / 4)
-  );
+  const ageYears = calculateAgeFromBirthYear(params.birthYear) ?? 28;
+  const plan = calculateNutritionPlan({
+    ageYears,
+    sex: params.sex || 'other',
+    heightCm: params.heightCm,
+    weightKg: params.weightKg,
+    goal: (params.goal as FitnessGoal) || 'maintain',
+    activityLevel: inferActivityLevelFromDays(params.trainingDaysPerWeek),
+    workoutsPerWeek: params.trainingDaysPerWeek,
+    calorieFloors: params.calorieFloors,
+  });
 
   return {
-    calorieTarget,
-    proteinTarget,
-    carbsTarget,
-    fatTarget,
-    calorieFloorApplied: effectiveFloor,
-    isMinor,
-    blockedAggressiveLoss,
-    safetyNote,
+    calorieTarget: plan.calorieTarget,
+    proteinTarget: plan.proteinTarget,
+    carbsTarget: plan.carbsTarget,
+    fatTarget: plan.fatTarget,
+    fiberTargetG: plan.fiberTargetG,
+    waterGoalMl: plan.waterGoalMl,
+    bmr: plan.bmr,
+    tdee: plan.tdee,
+    calorieFloorApplied: plan.calorieFloorApplied,
+    isMinor: plan.isMinor,
+    blockedAggressiveLoss: plan.blockedAggressiveLoss,
+    safetyNote: plan.safetyNote,
   };
 }

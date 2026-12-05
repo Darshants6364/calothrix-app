@@ -28,6 +28,7 @@ import {
   DPDP_CONSENT_VERSION,
   ExerciseDef,
   FoodItem,
+  InviteValidationResult,
   MealLog,
   NotificationCategory,
   PendingInvite,
@@ -166,22 +167,47 @@ export async function updateUserProfile(
     const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
     const allowed = [
       'displayName', 'photoUrl', 'role', 'activeMode', 'referralCode', 'referralTrainerId',
-      'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
-      'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
-      'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-      'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted',
-      'notificationPrefs', 'timezone', 'dpdpConsentAt', 'dpdpConsentVersion',
+      'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'onboardingSource', 'goal',
+      'progressRate', 'activityLevel', 'trainingType', 'workoutDurationMin', 'dailyStepsAvg',
+      'bodyFatPct', 'birthYear', 'sex', 'weightKg', 'targetWeightKg', 'heightCm', 'dietType',
+      'trainingPlace', 'trainingDaysPerWeek', 'injuries', 'bmr', 'tdee', 'calorieTarget',
+      'proteinTarget', 'carbsTarget', 'fatTarget', 'fiberTargetG', 'calculationVersion',
+      'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'coachAlerts',
+      'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted', 'notificationPrefs',
+      'timezone', 'dpdpConsentAt', 'dpdpConsentVersion',
     ];
     for (const key of allowed) {
       if (key in updates && (updates as Record<string, unknown>)[key] !== undefined) {
-        if (key === 'referralTrainerId' && (updates as Record<string, unknown>)[key] === uid) {
+        const val = (updates as Record<string, unknown>)[key];
+        if (key === 'referralTrainerId' && val === uid) {
           continue;
         }
         if (key === 'waterGoalMl') {
-          clean[key] = Math.max(500, Math.min(8000, Math.round(Number((updates as Record<string, unknown>)[key]) || 3200)));
+          clean[key] = Math.max(500, Math.min(8000, Math.round(Number(val) || 3200)));
           continue;
         }
-        clean[key] = (updates as Record<string, unknown>)[key];
+        if (key === 'bodyFatPct') {
+          const bf = Number(val);
+          if (Number.isFinite(bf) && bf >= 3 && bf <= 70) {
+            clean[key] = Number(bf.toFixed(1));
+          }
+          continue;
+        }
+        if (key === 'workoutDurationMin') {
+          const dur = Math.round(Number(val));
+          if (Number.isFinite(dur) && dur >= 0 && dur <= 360) clean[key] = dur;
+          continue;
+        }
+        if (key === 'dailyStepsAvg') {
+          const steps = Math.round(Number(val));
+          if (Number.isFinite(steps) && steps >= 0 && steps <= 100000) clean[key] = steps;
+          continue;
+        }
+        if (key === 'trainerAcceptedAt' && val === 'SERVER_TIMESTAMP') {
+          clean[key] = serverTimestamp();
+          continue;
+        }
+        clean[key] = val;
       }
     }
     await updateDoc(doc(db, 'users', uid), clean);
@@ -267,6 +293,277 @@ export async function lookupTrainerByCode(code: string): Promise<TrainerCodeEntr
   } catch {
     return null;
   }
+}
+
+export function parseInvitationInput(rawInput: string): {
+  inviteId: string;
+  code: string;
+  rawToken: string;
+} {
+  const trimmed = (rawInput || '').trim();
+  if (!trimmed) return { inviteId: '', code: '', rawToken: '' };
+
+  let inviteId = '';
+  let code = '';
+
+  if (trimmed.includes('invite=') || trimmed.includes('coach=') || trimmed.includes('://') || trimmed.startsWith('/?')) {
+    try {
+      const normalizedUrl = trimmed.startsWith('http')
+        ? trimmed
+        : trimmed.startsWith('/')
+          ? `https://calotrix.app${trimmed}`
+          : `https://calotrix.app/?${trimmed.replace(/^\?/, '')}`;
+      const url = new URL(normalizedUrl);
+      inviteId = (url.searchParams.get('invite') || '').trim();
+      code = (url.searchParams.get('coach') || '').trim().toUpperCase();
+    } catch {
+      // Fall back to regex extraction
+      const invMatch = trimmed.match(/invite=([a-zA-Z0-9_\-]+)/);
+      const coachMatch = trimmed.match(/coach=([a-zA-Z0-9_\-]+)/i);
+      if (invMatch) inviteId = invMatch[1].trim();
+      if (coachMatch) code = coachMatch[1].trim().toUpperCase();
+    }
+  } else {
+    code = trimmed.toUpperCase();
+  }
+
+  return {
+    inviteId,
+    code,
+    rawToken: trimmed,
+  };
+}
+
+export async function validateInvitation(params: {
+  rawInput?: string;
+  inviteId?: string;
+  code?: string;
+  currentUid?: string;
+}): Promise<InviteValidationResult> {
+  const parsed = parseInvitationInput(params.rawInput || '');
+  const inviteId = (params.inviteId || parsed.inviteId || '').trim();
+  const code = (params.code || parsed.code || '').trim().toUpperCase();
+  const rawToken = (parsed.rawToken || params.rawInput || '').trim();
+
+  try {
+    const res = await fetch('/api/invites/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inviteId, code, rawInput: rawToken }),
+    });
+    const data = (await res.json()) as InviteValidationResult;
+    if (data && typeof data.valid === 'boolean') {
+      if (data.valid && params.currentUid && data.trainerUid === params.currentUid) {
+        return {
+          ...data,
+          valid: false,
+          errorCode: 'self_referral',
+          errorMessage: 'You cannot accept your own trainer invitation code.',
+        };
+      }
+      return data;
+    }
+  } catch {
+    // Fallback to direct exact-ID Firestore lookup if API unavailable
+  }
+
+  // Fallback exact-ID lookup on non-PII invitePreviews or trainerCodes
+  const candidatePreviewIds = Array.from(
+    new Set([inviteId, rawToken, code].filter((v) => v && /^[a-zA-Z0-9_\-]{3,128}$/.test(v)))
+  );
+  for (const pid of candidatePreviewIds) {
+    try {
+      const snap = await getDoc(doc(db, 'invitePreviews', pid));
+      if (snap.exists()) {
+        const preview = snap.data() as Record<string, unknown>;
+        const status = String(preview.status || 'pending');
+        const expiresAt = typeof preview.expiresAt === 'string' ? preview.expiresAt : undefined;
+        const trainerUid = String(preview.trainerUid || '');
+        const base: InviteValidationResult = {
+          valid: false,
+          type: 'personal_invite',
+          inviteId: String(preview.inviteId || pid),
+          referralCode: String(preview.referralCode || code),
+          trainerUid,
+          trainerName: String(preview.trainerName || 'Trainer'),
+          trainerPhotoUrl: typeof preview.trainerPhotoUrl === 'string' ? preview.trainerPhotoUrl : undefined,
+          specialty: typeof preview.specialty === 'string' ? preview.specialty : undefined,
+          expiresAt,
+        };
+        if (params.currentUid && trainerUid === params.currentUid) {
+          return {
+            ...base,
+            errorCode: 'self_referral',
+            errorMessage: 'You cannot accept your own trainer invitation code.',
+          };
+        }
+        if (status === 'accepted') {
+          return {
+            ...base,
+            errorCode: 'already_accepted',
+            errorMessage: 'This invitation has already been accepted. Sign in with your account to continue.',
+          };
+        }
+        if (status === 'cancelled') {
+          return {
+            ...base,
+            errorCode: 'cancelled',
+            errorMessage: 'This invitation was cancelled by the trainer.',
+          };
+        }
+        if (status === 'expired' || (expiresAt && expiresAt < todayDateIso())) {
+          return {
+            ...base,
+            errorCode: 'expired',
+            errorMessage: 'This invitation has expired. Ask your trainer for a new invitation.',
+          };
+        }
+        return { ...base, valid: true };
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  if (code && BLUEPRINT_LIMITS.REFERRAL_CODE_REGEX.test(code)) {
+    const trainerEntry = await lookupTrainerByCode(code);
+    if (trainerEntry) {
+      if (params.currentUid && trainerEntry.trainerUid === params.currentUid) {
+        return {
+          valid: false,
+          errorCode: 'self_referral',
+          errorMessage: 'You cannot accept your own trainer invitation code.',
+          type: 'trainer_code',
+          referralCode: trainerEntry.code,
+          trainerUid: trainerEntry.trainerUid,
+          trainerName: trainerEntry.trainerName,
+          trainerPhotoUrl: trainerEntry.trainerPhotoUrl,
+          specialty: trainerEntry.specialty,
+        };
+      }
+      return {
+        valid: true,
+        type: 'trainer_code',
+        referralCode: trainerEntry.code,
+        trainerUid: trainerEntry.trainerUid,
+        trainerName: trainerEntry.trainerName,
+        trainerPhotoUrl: trainerEntry.trainerPhotoUrl,
+        specialty: trainerEntry.specialty,
+      };
+    }
+  }
+
+  return {
+    valid: false,
+    errorCode: 'invalid',
+    errorMessage: 'This invitation code is invalid. Please check with your trainer.',
+    referralCode: code,
+    trainerUid: '',
+    trainerName: '',
+  };
+}
+
+export async function acceptInvitation(params: {
+  idToken?: string;
+  clientUid: string;
+  clientName: string;
+  clientGoal?: string;
+  code: string;
+  inviteId?: string;
+  sharing?: {
+    shareFood?: boolean;
+    shareWorkouts?: boolean;
+    shareWeight?: boolean;
+    sharePhotos?: boolean;
+  };
+}): Promise<TrainerLink> {
+  if (params.idToken) {
+    try {
+      const res = await fetch('/api/invites/accept', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.idToken}`,
+        },
+        body: JSON.stringify({
+          code: params.code,
+          inviteId: params.inviteId,
+          clientName: params.clientName,
+          clientGoal: params.clientGoal,
+          sharing: params.sharing,
+        }),
+      });
+      const body = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+        trainerLink?: TrainerLink;
+        trainerUid?: string;
+        trainerName?: string;
+      };
+      if (res.ok && body.ok && body.trainerLink) {
+        const shareFood = params.sharing?.shareFood ?? true;
+        const shareWorkouts = params.sharing?.shareWorkouts ?? true;
+        const shareWeight = params.sharing?.shareWeight ?? true;
+        const sharePhotos = params.sharing?.sharePhotos ?? false;
+        await syncClientSharingFlags(
+          params.clientUid,
+          { shareFood, shareWorkouts, shareWeight, sharePhotos },
+          body.trainerLink.trainerId
+        ).catch(() => {});
+        await ensureChatThread({
+          trainerId: body.trainerLink.trainerId,
+          clientId: params.clientUid,
+          trainerName: body.trainerLink.trainerName,
+          clientName: params.clientName,
+        }).catch(() => {});
+        await createNotification({
+          userId: body.trainerLink.trainerId,
+          senderId: params.clientUid,
+          category: 'invites',
+          title: `${params.clientName} joined via invite`,
+          body: `Connected using code ${params.code.trim().toUpperCase()}.`,
+          targetView: 'trainer_clients',
+          relatedId: params.clientUid,
+        }).catch(() => {});
+        return body.trainerLink;
+      }
+      if ([400, 403, 404, 409, 410].includes(res.status)) {
+        throw new Error(body.error || 'Could not accept invitation.');
+      }
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('expired') ||
+          err.message.includes('already') ||
+          err.message.includes('cancelled') ||
+          err.message.includes('own trainer') ||
+          err.message.includes('invalid') ||
+          err.message.includes('No trainer'))
+      ) {
+        throw err;
+      }
+      // Fall through to client SDK fallback if server REST commit encountered a transient issue
+    }
+  }
+
+  const link = await connectClientToTrainerCode({
+    clientUid: params.clientUid,
+    clientName: params.clientName,
+    clientGoal: params.clientGoal,
+    code: params.code,
+    inviteId: params.inviteId,
+    sharing: params.sharing,
+  });
+
+  await updateUserProfile(params.clientUid, {
+    onboardingCompleted: true,
+    onboardingSource: 'trainer_assigned',
+    ...(params.inviteId ? { acceptedInviteId: params.inviteId } : {}),
+    trainerAcceptedAt: 'SERVER_TIMESTAMP',
+  }).catch(() => {});
+
+  return link;
 }
 
 export async function connectClientToTrainerCode(params: {
@@ -1517,26 +1814,54 @@ export async function deleteTrainerNote(noteId: string): Promise<void> {
   }
 }
 
-export async function createPendingInvite(input: Omit<PendingInvite, 'id' | 'createdAt'>): Promise<string> {
+export async function createPendingInvite(
+  input: Omit<PendingInvite, 'id' | 'createdAt'> & { trainerPhotoUrl?: string; specialty?: string }
+): Promise<string> {
   const ref = doc(collection(db, 'pendingInvites'));
   try {
     const token =
       input.inviteToken ||
       `${ref.id.slice(0, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const cleanCode = clamp(input.referralCode, 32).toUpperCase();
+    const cleanToken = clamp(token, 64).toUpperCase();
+    const validExpiresAt =
+      input.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt) ? input.expiresAt : undefined;
+
     const payload: Record<string, unknown> = {
       trainerId: input.trainerId,
       trainerName: clamp(input.trainerName || '', 100),
       clientName: clamp(input.clientName, 100),
       contact: clamp(input.contact, 150),
-      referralCode: clamp(input.referralCode, 32),
-      inviteToken: clamp(token, 64),
+      referralCode: cleanCode,
+      inviteToken: cleanToken,
       status: 'pending',
       createdAt: serverTimestamp(),
     };
-    if (input.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt)) {
-      payload.expiresAt = input.expiresAt;
+    if (validExpiresAt) {
+      payload.expiresAt = validExpiresAt;
     }
-    await setDoc(ref, payload);
+
+    const buildPreview = (previewId: string) => ({
+      previewId,
+      inviteId: ref.id,
+      trainerUid: input.trainerId,
+      trainerName: clamp(input.trainerName || 'Trainer', 100),
+      ...(input.trainerPhotoUrl ? { trainerPhotoUrl: clamp(input.trainerPhotoUrl, 2000) } : {}),
+      ...(input.specialty ? { specialty: clamp(input.specialty, 120) } : {}),
+      referralCode: cleanCode,
+      forRole: 'client' as const,
+      ...(validExpiresAt ? { expiresAt: validExpiresAt } : {}),
+      status: 'pending' as const,
+      updatedAt: serverTimestamp(),
+    });
+
+    const batch = writeBatch(db);
+    batch.set(ref, payload);
+    batch.set(doc(db, 'invitePreviews', ref.id), buildPreview(ref.id));
+    if (cleanToken && /^[a-zA-Z0-9_\-]+$/.test(cleanToken) && cleanToken !== ref.id) {
+      batch.set(doc(db, 'invitePreviews', cleanToken), buildPreview(cleanToken));
+    }
+    await batch.commit();
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `pendingInvites/${ref.id}`);
@@ -1576,6 +1901,17 @@ export async function acceptPendingInvite(inviteId: string, clientUid: string): 
       acceptedBy: clientUid,
       acceptedAt: serverTimestamp(),
     });
+    const previewIds = [inviteId, inv.inviteToken].filter(
+      (id): id is string => Boolean(id && /^[a-zA-Z0-9_\-]+$/.test(id))
+    );
+    await Promise.all(
+      previewIds.map((pid) =>
+        updateDoc(doc(db, 'invitePreviews', pid), {
+          status: 'accepted',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {})
+      )
+    );
   } catch (error) {
     if (error instanceof Error && (error.message.includes('expired') || error.message.includes('own trainer'))) {
       throw error;
@@ -1590,11 +1926,27 @@ export async function updatePendingInviteStatus(
   expiresAt?: string
 ): Promise<void> {
   try {
+    const ref = doc(db, 'pendingInvites', inviteId);
+    const snap = await getDoc(ref).catch(() => null);
+    const token = snap && snap.exists() ? (snap.data() as PendingInvite).inviteToken : undefined;
+
     const updates: Record<string, unknown> = { status };
     if (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
       updates.expiresAt = expiresAt;
     }
-    await updateDoc(doc(db, 'pendingInvites', inviteId), updates);
+    await updateDoc(ref, updates);
+
+    const previewIds = [inviteId, token].filter(
+      (id): id is string => Boolean(id && /^[a-zA-Z0-9_\-]+$/.test(id))
+    );
+    await Promise.all(
+      previewIds.map((pid) =>
+        updateDoc(doc(db, 'invitePreviews', pid), {
+          ...updates,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {})
+      )
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `pendingInvites/${inviteId}`);
   }
@@ -1810,6 +2162,7 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
     { name: 'trainerLinks', field: 'clientId' },
     { name: 'trainerLinks', field: 'trainerId' },
     { name: 'trainerCodes', field: 'trainerUid' },
+    { name: 'invitePreviews', field: 'trainerUid' },
   ];
 
   try {

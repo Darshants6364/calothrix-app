@@ -1128,10 +1128,12 @@ export const ClientSettingsView: React.FC = () => {
                 onChange={(e) => setGoal(e.target.value as FitnessGoal)}
                 className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
               >
-                <option value="lose_fat">Lose fat</option>
-                <option value="build_muscle">Build muscle</option>
-                <option value="stay_fit">Stay fit</option>
-                <option value="eat_better">Eat better</option>
+                <option value="lose_fat">Lose Body Fat</option>
+                <option value="build_muscle">Build Muscle</option>
+                <option value="maintain">Maintain Weight</option>
+                <option value="recomposition">Body Recomposition</option>
+                <option value="stay_fit">Stay Fit</option>
+                <option value="eat_better">Eat Better</option>
               </select>
               <div className="grid grid-cols-2 gap-2">
                 <select

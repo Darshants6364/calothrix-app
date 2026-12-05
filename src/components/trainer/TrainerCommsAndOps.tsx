@@ -534,6 +534,8 @@ export const TrainerInviteClientView: React.FC = () => {
             await createPendingInvite({
               trainerId: firebaseUser.uid,
               trainerName: coachDisplayName,
+              trainerPhotoUrl: profile?.photoUrl,
+              specialty: profile?.trainerBio || 'Nutrition & Strength Coaching',
               clientName: clientName.trim(),
               contact: contact.trim(),
               referralCode: code,

@@ -2,7 +2,22 @@ export type UserRole = 'client' | 'trainer' | 'both';
 export type ActiveMode = 'client' | 'trainer';
 export type AppearanceMode = 'dark' | 'light' | 'system';
 export type BiologicalSex = 'male' | 'female' | 'other';
-export type FitnessGoal = 'lose_fat' | 'build_muscle' | 'stay_fit' | 'eat_better';
+export type FitnessGoal =
+  | 'lose_fat'
+  | 'build_muscle'
+  | 'maintain'
+  | 'recomposition'
+  | 'stay_fit'
+  | 'eat_better';
+export type ActivityLevel =
+  | 'sedentary'
+  | 'lightly_active'
+  | 'moderately_active'
+  | 'very_active'
+  | 'extremely_active';
+export type ProgressRate = 'conservative' | 'moderate' | 'steady';
+export type TrainingType = 'strength' | 'cardio' | 'mixed' | 'sports' | 'other';
+export type OnboardingSource = 'self_individual' | 'trainer_assigned' | 'trainer_self';
 export type MealSlot = string;
 export type MealSource =
   | 'manual'
@@ -96,8 +111,24 @@ export interface FoodHouseholdMeasure {
 
 export type AppView =
   | 'welcome'
-  | 'role_choice'
+  | 'onboarding_entry'
   | 'onboarding_goal'
+  | 'onboarding_age'
+  | 'onboarding_sex'
+  | 'onboarding_height'
+  | 'onboarding_weight'
+  | 'onboarding_body_fat'
+  | 'onboarding_activity'
+  | 'onboarding_training'
+  | 'onboarding_movement'
+  | 'onboarding_review'
+  | 'onboarding_results'
+  | 'onboarding_about_you'
+  | 'trainer_invite'
+  | 'auth_account'
+  | 'auth_signin'
+  | 'trainer_auth'
+  | 'role_choice'
   | 'onboarding_your_body'
   | 'onboarding_preferences'
   | 'onboarding_daily_plan'
@@ -149,7 +180,14 @@ export interface UserProfile {
   appearance?: AppearanceMode;
   units?: 'metric' | 'imperial';
   onboardingCompleted?: boolean;
+  onboardingSource?: OnboardingSource;
   goal?: FitnessGoal;
+  progressRate?: ProgressRate;
+  activityLevel?: ActivityLevel;
+  trainingType?: TrainingType;
+  workoutDurationMin?: number;
+  dailyStepsAvg?: number;
+  bodyFatPct?: number;
   birthYear?: number;
   sex?: BiologicalSex;
   weightKg?: number;
@@ -159,10 +197,16 @@ export interface UserProfile {
   trainingPlace?: string;
   trainingDaysPerWeek?: number;
   injuries?: string;
+  bmr?: number;
+  tdee?: number;
   calorieTarget?: number;
   proteinTarget?: number;
   carbsTarget?: number;
   fatTarget?: number;
+  fiberTargetG?: number;
+  calculationVersion?: string;
+  acceptedInviteId?: string;
+  trainerAcceptedAt?: unknown;
   streakDays?: number;
   isPro?: boolean;
   proPlan?: 'free' | 'monthly' | 'yearly';
@@ -194,6 +238,34 @@ export interface TrainerCodeEntry {
   trainerPhotoUrl?: string;
   specialty?: string;
   updatedAt?: unknown;
+}
+
+export interface InvitePreview {
+  previewId: string;
+  inviteId: string;
+  trainerUid: string;
+  trainerName: string;
+  trainerPhotoUrl?: string;
+  specialty?: string;
+  referralCode: string;
+  forRole: 'client';
+  expiresAt?: string;
+  status: InviteStatus;
+  updatedAt?: unknown;
+}
+
+export interface InviteValidationResult {
+  valid: boolean;
+  errorCode?: 'invalid' | 'expired' | 'already_accepted' | 'cancelled' | 'self_referral' | 'rate_limited';
+  errorMessage?: string;
+  type?: 'personal_invite' | 'trainer_code';
+  inviteId?: string;
+  referralCode: string;
+  trainerUid: string;
+  trainerName: string;
+  trainerPhotoUrl?: string;
+  specialty?: string;
+  expiresAt?: string;
 }
 
 export interface FoodItem {

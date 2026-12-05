@@ -264,6 +264,15 @@ export const ClientHome: React.FC = () => {
               </span>
             </div>
           </div>
+
+          {profile?.fiberTargetG ? (
+            <div className="pt-2 border-t border-light-border dark:border-dark-border flex items-center justify-between text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              <span>Daily fiber target</span>
+              <span className="tabular-nums font-semibold text-light-text dark:text-dark-text">
+                {profile.fiberTargetG} g
+              </span>
+            </div>
+          ) : null}
         </section>
 
         {/* Card 2: Today's Workout */}

@@ -71,11 +71,14 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'activeMode', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'uid', 'displayName', 'photoUrl', 'role', 'activeMode', 'referralCode', 'referralTrainerId',
-          'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
-          'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
-          'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted',
-          'timezone', 'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
+          'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'onboardingSource', 'goal',
+          'progressRate', 'activityLevel', 'trainingType', 'workoutDurationMin', 'dailyStepsAvg',
+          'bodyFatPct', 'birthYear', 'sex', 'weightKg', 'targetWeightKg', 'heightCm', 'dietType',
+          'trainingPlace', 'trainingDaysPerWeek', 'injuries', 'bmr', 'tdee', 'calorieTarget',
+          'proteinTarget', 'carbsTarget', 'fatTarget', 'fiberTargetG', 'calculationVersion',
+          'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'coachAlerts',
+          'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted', 'timezone',
+          'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -90,7 +93,14 @@ service cloud.firestore {
         && (!('appearance' in data) || data.appearance in ['dark', 'light', 'system'])
         && (!('units' in data) || data.units in ['metric', 'imperial'])
         && isOptionalBool(data, 'onboardingCompleted')
-        && (!('goal' in data) || data.goal in ['lose_fat', 'build_muscle', 'stay_fit', 'eat_better'])
+        && (!('onboardingSource' in data) || data.onboardingSource in ['self_individual', 'trainer_assigned', 'trainer_self'])
+        && (!('goal' in data) || data.goal in ['lose_fat', 'build_muscle', 'maintain', 'recomposition', 'stay_fit', 'eat_better'])
+        && (!('progressRate' in data) || data.progressRate in ['conservative', 'moderate', 'steady'])
+        && (!('activityLevel' in data) || data.activityLevel in ['sedentary', 'lightly_active', 'moderately_active', 'very_active', 'extremely_active'])
+        && (!('trainingType' in data) || data.trainingType in ['strength', 'cardio', 'mixed', 'sports', 'other'])
+        && (!('workoutDurationMin' in data) || ((data.workoutDurationMin is int || data.workoutDurationMin is float) && data.workoutDurationMin >= 0 && data.workoutDurationMin <= 360))
+        && (!('dailyStepsAvg' in data) || ((data.dailyStepsAvg is int || data.dailyStepsAvg is float) && data.dailyStepsAvg >= 0 && data.dailyStepsAvg <= 100000))
+        && (!('bodyFatPct' in data) || ((data.bodyFatPct is int || data.bodyFatPct is float) && data.bodyFatPct >= 3 && data.bodyFatPct <= 70))
         && (!('birthYear' in data) || (data.birthYear is int && data.birthYear >= 1920 && data.birthYear <= 2020))
         && (!('sex' in data) || data.sex in ['male', 'female', 'other'])
         && isOptionalNumber(data, 'weightKg')
@@ -100,10 +110,16 @@ service cloud.firestore {
         && isOptionalBoundedString(data, 'trainingPlace', 40)
         && isOptionalNumber(data, 'trainingDaysPerWeek')
         && isOptionalBoundedString(data, 'injuries', 300)
+        && isOptionalNumber(data, 'bmr')
+        && isOptionalNumber(data, 'tdee')
         && isOptionalNumber(data, 'calorieTarget')
         && isOptionalNumber(data, 'proteinTarget')
         && isOptionalNumber(data, 'carbsTarget')
         && isOptionalNumber(data, 'fatTarget')
+        && isOptionalNumber(data, 'fiberTargetG')
+        && isOptionalBoundedString(data, 'calculationVersion', 40)
+        && isOptionalBoundedString(data, 'acceptedInviteId', 128)
+        && (!('trainerAcceptedAt' in data) || data.trainerAcceptedAt is timestamp)
         && isOptionalNumber(data, 'streakDays')
         && isOptionalBool(data, 'isPro')
         && (!('proPlan' in data) || data.proPlan in ['free', 'monthly', 'yearly'])
@@ -139,11 +155,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'photoUrl', 'role', 'activeMode', 'referralCode', 'referralTrainerId',
-          'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'goal', 'birthYear', 'sex',
-          'weightKg', 'targetWeightKg', 'heightCm', 'dietType', 'trainingPlace', 'trainingDaysPerWeek',
-          'injuries', 'calorieTarget', 'proteinTarget', 'carbsTarget', 'fatTarget', 'streakDays',
-          'isPro', 'proPlan', 'coachAlerts', 'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted',
-          'timezone', 'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
+          'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'onboardingSource', 'goal',
+          'progressRate', 'activityLevel', 'trainingType', 'workoutDurationMin', 'dailyStepsAvg',
+          'bodyFatPct', 'birthYear', 'sex', 'weightKg', 'targetWeightKg', 'heightCm', 'dietType',
+          'trainingPlace', 'trainingDaysPerWeek', 'injuries', 'bmr', 'tdee', 'calorieTarget',
+          'proteinTarget', 'carbsTarget', 'fatTarget', 'fiberTargetG', 'calculationVersion',
+          'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'coachAlerts',
+          'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted', 'timezone',
+          'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerified() && isOwner(userId);
 
@@ -186,7 +205,7 @@ service cloud.firestore {
     }
 
     match /trainerCodes/{code} {
-      allow get: if isValidId(code) && isSignedIn();
+      allow get: if isValidId(code);
       allow list: if isAdmin();
       allow create: if isValidId(code) && isVerified()
         && isValidTrainerCode(incoming(), code)
@@ -198,6 +217,53 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['trainerName', 'trainerPhotoUrl', 'specialty', 'updatedAt']);
       allow delete: if isValidId(code) && isVerified() && existing().trainerUid == request.auth.uid;
+    }
+
+    // 5b. Non-PII Invitation Previews (exact-ID lookup only, zero client contact PII)
+    function isValidInvitePreview(data, previewId) {
+      return data.keys().hasAll(['previewId', 'inviteId', 'trainerUid', 'trainerName', 'referralCode', 'forRole', 'status', 'updatedAt'])
+        && data.keys().hasOnly([
+          'previewId', 'inviteId', 'trainerUid', 'trainerName', 'trainerPhotoUrl',
+          'specialty', 'referralCode', 'forRole', 'expiresAt', 'status', 'updatedAt'
+        ])
+        && data.previewId == previewId
+        && isValidId(data.previewId)
+        && isValidId(data.inviteId)
+        && isValidId(data.trainerUid)
+        && isBoundedString(data.trainerName, 1, 100)
+        && isOptionalBoundedString(data, 'trainerPhotoUrl', 2000)
+        && isOptionalBoundedString(data, 'specialty', 120)
+        && isBoundedString(data.referralCode, 3, 32)
+        && data.forRole == 'client'
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && data.status in ['pending', 'accepted', 'expired', 'cancelled']
+        && data.updatedAt is timestamp;
+    }
+
+    match /invitePreviews/{previewId} {
+      allow get: if isValidId(previewId);
+      allow list: if isAdmin();
+      allow create: if isValidId(previewId) && isVerified()
+        && isValidInvitePreview(incoming(), previewId)
+        && incoming().trainerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(previewId) && isVerified()
+        && isValidInvitePreview(incoming(), previewId)
+        && incoming().trainerUid == existing().trainerUid
+        && incoming().inviteId == existing().inviteId
+        && incoming().referralCode == existing().referralCode
+        && incoming().updatedAt == request.time
+        && (
+          (existing().status == 'pending'
+            && existing().trainerUid != request.auth.uid
+            && incoming().status == 'accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().trainerUid == request.auth.uid
+            && incoming().status in ['pending', 'expired', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiresAt', 'trainerName', 'trainerPhotoUrl', 'specialty', 'updatedAt']))
+        );
+      allow delete: if isValidId(previewId) && isVerified() && existing().trainerUid == request.auth.uid;
     }
 
     // 6. Trainer-Client Links

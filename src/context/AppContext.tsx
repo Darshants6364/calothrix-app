@@ -54,7 +54,9 @@ import {
 } from '../types/calotrix.ts';
 import {
   acceptDpdpConsent,
+  acceptInvitation,
   checkIsAdmin,
+  createProgressLog,
   createUserDocumentsWithConsent,
   deleteAllUserAccountData,
   fetchUserDocuments,
@@ -65,6 +67,13 @@ import {
 import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
 import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
+import { calculateNutritionPlan } from '../utils/nutritionCalculator.ts';
+import {
+  clearOnboardingDraft,
+  loadOnboardingDraft,
+  OnboardingDraft,
+  saveOnboardingDraft,
+} from '../utils/onboardingStorage.ts';
 
 interface ToastState {
   id: string;
@@ -155,6 +164,9 @@ interface AppContextValue {
   pendingCoachParam: string;
   pendingInviteId: string;
   clearPendingInviteContext: () => void;
+  onboardingDraft: OnboardingDraft;
+  updateOnboardingDraft: (patch: Partial<OnboardingDraft>) => void;
+  resetOnboardingDraft: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -204,9 +216,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [privateInfo, setPrivateInfo] = useState<UserPrivateInfo | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [onboardingDraft, setOnboardingDraft] = useState<OnboardingDraft>(() => loadOnboardingDraft());
+  const updateOnboardingDraft = (patch: Partial<OnboardingDraft>) => {
+    setOnboardingDraft(saveOnboardingDraft(patch));
+  };
+  const resetOnboardingDraft = () => {
+    clearOnboardingDraft();
+    setOnboardingDraft(loadOnboardingDraft());
+  };
+
+  const [pendingCoachParam, setPendingCoachParam] = useState<string>(() => {
+    try {
+      if (typeof window === 'undefined') return '';
+      const sp = new URLSearchParams(window.location.search);
+      return (sp.get('coach') || '').trim().toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [pendingInviteId, setPendingInviteId] = useState<string>(() => {
+    try {
+      if (typeof window === 'undefined') return '';
+      const sp = new URLSearchParams(window.location.search);
+      return (sp.get('invite') || '').trim();
+    } catch {
+      return '';
+    }
+  });
+
   const [currentView, setCurrentView] = useState<AppView>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
       return 'admin_dashboard';
+    }
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('invite') || sp.get('coach')) {
+        return 'trainer_invite';
+      }
     }
     return 'welcome';
   });
@@ -271,24 +317,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [trainerSharedAdherence, setTrainerSharedAdherence] = useState<DailyAdherence[]>([]);
   const [rawNotifications, setRawNotifications] = useState<AppNotification[]>([]);
 
-  const [pendingCoachParam, setPendingCoachParam] = useState<string>(() => {
-    try {
-      if (typeof window === 'undefined') return '';
-      const sp = new URLSearchParams(window.location.search);
-      return (sp.get('coach') || '').trim().toUpperCase();
-    } catch {
-      return '';
-    }
-  });
-  const [pendingInviteId, setPendingInviteId] = useState<string>(() => {
-    try {
-      if (typeof window === 'undefined') return '';
-      const sp = new URLSearchParams(window.location.search);
-      return (sp.get('invite') || '').trim();
-    } catch {
-      return '';
-    }
-  });
+  // Invite link params initialized before auth bootstrap
   const clearPendingInviteContext = () => {
     setPendingCoachParam('');
     setPendingInviteId('');
@@ -350,7 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else if (!p.dpdpConsentAt) {
       setCurrentView('dpdp_consent');
     } else if (!p.onboardingCompleted) {
-      setCurrentView('role_choice');
+      setCurrentView('onboarding_entry');
     } else if (pendingInviteId || pendingCoachParam) {
       setCurrentView('connect_trainer');
     } else if (p.activeMode === 'trainer') {
@@ -360,6 +389,164 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       setCurrentView('client_home');
     }
+  };
+
+  const applyPendingOnboardingDraft = async (
+    user: User,
+    currentProfile: UserProfile,
+    adminStatus: boolean
+  ): Promise<boolean> => {
+    const draft = loadOnboardingDraft();
+
+    // Case 1: Trainer Sign In / Sign Up link
+    if (draft.trainerAuthIntent) {
+      if (!currentProfile.onboardingCompleted || currentProfile.role !== 'trainer') {
+        const code =
+          currentProfile.referralCode ||
+          `${(currentProfile.displayName || 'COACH').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)}-${user.uid.slice(0, 4).toUpperCase()}`;
+        await updateUserProfile(user.uid, {
+          role: 'trainer',
+          activeMode: 'trainer',
+          referralCode: code,
+          onboardingSource: 'trainer_self',
+          onboardingCompleted: true,
+        });
+        await publishTrainerCode({
+          code,
+          trainerUid: user.uid,
+          trainerName: currentProfile.displayName || user.displayName || 'Coach',
+          trainerPhotoUrl: currentProfile.photoUrl || user.photoURL || '',
+        }).catch(() => {});
+        trackEvent('onboarding_complete', { role: 'trainer', source: 'trainer_self' });
+      } else if (currentProfile.activeMode !== 'trainer') {
+        await updateUserProfile(user.uid, { activeMode: 'trainer' }).catch(() => {});
+      }
+      resetOnboardingDraft();
+      const refreshed = await fetchUserDocuments(user.uid).catch(() => null);
+      if (refreshed?.profile) setProfile(refreshed.profile);
+      setCurrentView('trainer_today');
+      return true;
+    }
+
+    // Case 2: Trainer-Assigned Client Path (validated invite before account creation)
+    if (draft.entryPath === 'trainer' && draft.validatedInvite?.valid && !currentProfile.onboardingCompleted) {
+      try {
+        const idToken = await user.getIdToken().catch(() => undefined);
+        await acceptInvitation({
+          idToken,
+          clientUid: user.uid,
+          clientName: currentProfile.displayName || user.displayName || 'Calotrix Client',
+          clientGoal: currentProfile.goal || 'General fitness',
+          code: draft.validatedInvite.referralCode,
+          inviteId: draft.validatedInvite.inviteId,
+          sharing: draft.trainerSharing,
+        });
+        clearPendingInviteContext();
+        resetOnboardingDraft();
+        trackEvent('onboarding_complete', { role: 'client', source: 'trainer_assigned' });
+        const refreshed = await fetchUserDocuments(user.uid).catch(() => null);
+        if (refreshed?.profile) setProfile(refreshed.profile);
+        setCurrentView('client_home');
+        showToast(`Connected with ${draft.validatedInvite.trainerName}!`, 'success');
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Could not accept trainer invitation.';
+        showToast(message, 'error');
+        updateOnboardingDraft({ validatedInvite: null });
+        setCurrentView('trainer_invite');
+        return true;
+      }
+    }
+
+    // Case 3: Self Individual Path (completed onboarding before account creation)
+    if (
+      draft.entryPath === 'self' &&
+      (draft.calculatedPlan !== null || draft.currentStep === 'auth_account' || draft.currentStep === 'onboarding_results') &&
+      !currentProfile.onboardingCompleted
+    ) {
+      const plan =
+        draft.calculatedPlan ||
+        calculateNutritionPlan({
+          ageYears: draft.ageYears,
+          sex: draft.sex,
+          heightCm: draft.heightCm,
+          weightKg: draft.weightKg,
+          bodyFatPct: draft.bodyFatPct,
+          goal: draft.goal,
+          progressRate: draft.progressRate,
+          activityLevel: draft.activityLevel,
+          dailyStepsAvg: draft.dailyStepsAvg,
+          workoutsPerWeek: draft.workoutsPerWeek,
+          workoutDurationMin: draft.workoutDurationMin,
+          trainingType: draft.trainingType,
+        });
+
+      const calTarget = Math.max(
+        plan.calorieFloorApplied,
+        Math.round(draft.customTargets?.calorieTarget ?? plan.calorieTarget)
+      );
+      const proTarget = Math.max(30, Math.round(draft.customTargets?.proteinTarget ?? plan.proteinTarget));
+      const carbsTarget = Math.max(30, Math.round(draft.customTargets?.carbsTarget ?? plan.carbsTarget));
+      const fatTarget = Math.max(20, Math.round(draft.customTargets?.fatTarget ?? plan.fatTarget));
+      const birthYear = Math.max(1920, Math.min(2020, new Date().getFullYear() - Math.round(draft.ageYears)));
+
+      await updateUserProfile(user.uid, {
+        role: 'client',
+        activeMode: 'client',
+        onboardingCompleted: true,
+        onboardingSource: 'self_individual',
+        goal: draft.goal,
+        progressRate: draft.progressRate,
+        activityLevel: draft.activityLevel,
+        trainingType: draft.trainingType,
+        workoutDurationMin: draft.workoutDurationMin,
+        ...(draft.dailyStepsAvg ? { dailyStepsAvg: draft.dailyStepsAvg } : {}),
+        ...(draft.bodyFatPct ? { bodyFatPct: draft.bodyFatPct } : {}),
+        units: draft.units,
+        birthYear,
+        sex: draft.sex,
+        weightKg: draft.weightKg,
+        heightCm: draft.heightCm,
+        trainingDaysPerWeek: draft.workoutsPerWeek,
+        bmr: plan.bmr,
+        tdee: plan.tdee,
+        calorieTarget: calTarget,
+        proteinTarget: proTarget,
+        carbsTarget,
+        fatTarget,
+        fiberTargetG: plan.fiberTargetG,
+        waterGoalMl: plan.waterGoalMl,
+        coachAlerts: draft.fitnessDataConsent,
+        calculationVersion: plan.calculationVersion,
+      });
+
+      await createProgressLog({
+        userId: user.uid,
+        logDate: todayDateIso(),
+        weightKg: draft.weightKg,
+      }).catch(() => {});
+
+      trackEvent('onboarding_complete', {
+        role: 'client',
+        source: 'self_individual',
+        goal: draft.goal,
+      });
+      resetOnboardingDraft();
+      const refreshed = await fetchUserDocuments(user.uid).catch(() => null);
+      if (refreshed?.profile) setProfile(refreshed.profile);
+      setCurrentView('client_home');
+      showToast('Your personalized CALOTHRIX plan is live!', 'success');
+      return true;
+    }
+
+    // Existing completed user signing back in: clear stale pre-auth onboarding draft
+    if (currentProfile.onboardingCompleted) {
+      resetOnboardingDraft();
+      routeAfterProfileLoad(currentProfile, adminStatus);
+      return true;
+    }
+
+    return false;
   };
 
   const isUnverifiedEmailUser = (user: User | null): boolean =>
@@ -379,7 +566,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProfile(existing.profile);
       setPrivateInfo(existing.privateInfo);
       identifyUser(user.uid, { role: existing.profile.role });
-      routeAfterProfileLoad(existing.profile, adminStatus);
+      const handled = await applyPendingOnboardingDraft(user, existing.profile, adminStatus);
+      if (!handled) {
+        routeAfterProfileLoad(existing.profile, adminStatus);
+      }
       return;
     }
 
@@ -398,7 +588,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           provider: user.providerData?.[0]?.providerId || 'unknown',
         });
       }
-      routeAfterProfileLoad(created.profile, adminStatus);
+      const handled = await applyPendingOnboardingDraft(user, created.profile, adminStatus);
+      if (!handled) {
+        routeAfterProfileLoad(created.profile, adminStatus);
+      }
       return;
     }
 
@@ -448,7 +641,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTrainerSharedAdherence([]);
         setRawNotifications([]);
         resetAnalyticsUser();
-        setCurrentView(isAdminPathRequested() ? 'admin_dashboard' : 'welcome');
+        const hasInviteParams =
+          typeof window !== 'undefined' &&
+          (window.location.search.includes('invite=') || window.location.search.includes('coach='));
+        setCurrentView(
+          isAdminPathRequested()
+            ? 'admin_dashboard'
+            : hasInviteParams
+              ? 'trainer_invite'
+              : 'welcome'
+        );
         setAuthLoading(false);
         return;
       }
@@ -457,7 +659,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setEmailVerificationPending(true);
         setProfile(null);
         setPrivateInfo(null);
-        setCurrentView('welcome');
+        const draft = loadOnboardingDraft();
+        setCurrentView(draft.trainerAuthIntent ? 'trainer_auth' : 'auth_account');
         setAuthLoading(false);
         return;
       }
@@ -964,7 +1167,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           provider: firebaseUser.providerData?.[0]?.providerId || 'unknown',
         });
       }
-      routeAfterProfileLoad(savedProfile);
+      const handled = await applyPendingOnboardingDraft(firebaseUser, savedProfile, isAdmin);
+      if (!handled) {
+        routeAfterProfileLoad(savedProfile);
+      }
       showToast('Privacy consent saved', 'success');
     } catch (err) {
       captureError(err, { scope: 'dpdp_consent' });
@@ -974,6 +1180,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signOutUser = async () => {
     setPreAuthConsentAccepted(false);
+    resetOnboardingDraft();
     await signOut(auth);
     resetAnalyticsUser();
     setCurrentView('welcome');
@@ -986,6 +1193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       await deleteAllUserAccountData(uid);
       clearWorkoutDraft(uid);
+      resetOnboardingDraft();
       try {
         await deleteUser(firebaseUser);
         showToast('Account and all data permanently deleted.', 'info');
@@ -1157,6 +1365,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pendingCoachParam,
     pendingInviteId,
     clearPendingInviteContext,
+    onboardingDraft,
+    updateOnboardingDraft,
+    resetOnboardingDraft,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
