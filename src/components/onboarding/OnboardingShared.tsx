@@ -564,7 +564,7 @@ export const AuthProvidersBlock: React.FC<AuthProvidersBlockProps> = ({
           </span>
         </label>
 
-        {defaultEmailMode === 'signup' && (
+        {defaultEmailMode === 'signup' && isTrainerAssigned && (
           <label className="flex items-start gap-2.5 pt-2 border-t border-light-border dark:border-dark-border cursor-pointer">
             <input
               type="checkbox"
@@ -573,10 +573,7 @@ export const AuthProvidersBlock: React.FC<AuthProvidersBlockProps> = ({
               className="w-4 h-4 mt-0.5 accent-[#C6F24E] shrink-0 rounded"
             />
             <span className="text-[12px] text-light-text-secondary dark:text-dark-text-secondary leading-snug">
-              Optional:{' '}
-              {isTrainerAssigned
-                ? 'Allow fitness insights and apply my selected trainer sharing preferences (editable anytime).'
-                : 'Use my nutrition and workout logs for personalized fitness insights.'}
+              Optional: Allow fitness insights and apply my selected trainer sharing preferences (editable anytime).
             </span>
           </label>
         )}

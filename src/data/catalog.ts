@@ -1,4 +1,5 @@
 import {
+  type ActivityLevel,
   type BiologicalSex,
   type ExerciseDef,
   type FitnessGoal,
@@ -9,7 +10,7 @@ import { VERIFIED_INDIAN_FOODS_DATA, scaleFoodByGrams } from './indianFoods.ts';
 import { EXERCISE_LIBRARY_DATA, ALL_TARGET_MUSCLES } from './exercises.ts';
 import {
   calculateNutritionPlan,
-  inferActivityLevelFromDays,
+  inferActivityLevel,
 } from '../utils/nutritionCalculator.ts';
 
 export { scaleFoodByGrams, ALL_TARGET_MUSCLES };
@@ -165,6 +166,10 @@ export function calculateMacroTargets(params: {
   weightKg: number;
   heightCm: number;
   trainingDaysPerWeek: number;
+  activityLevel?: ActivityLevel;
+  dailyStepsAvg?: number;
+  workoutDurationMin?: number;
+  bodyFatPct?: number;
   birthYear?: number;
   sex?: BiologicalSex;
   calorieFloors?: Partial<Record<BiologicalSex, number>>;
@@ -188,9 +193,17 @@ export function calculateMacroTargets(params: {
     sex: params.sex || 'other',
     heightCm: params.heightCm,
     weightKg: params.weightKg,
+    bodyFatPct: params.bodyFatPct,
     goal: (params.goal as FitnessGoal) || 'maintain',
-    activityLevel: inferActivityLevelFromDays(params.trainingDaysPerWeek),
+    activityLevel: inferActivityLevel({
+      activityLevel: params.activityLevel,
+      trainingDaysPerWeek: params.trainingDaysPerWeek,
+      dailyStepsAvg: params.dailyStepsAvg,
+      workoutDurationMin: params.workoutDurationMin,
+    }),
+    dailyStepsAvg: params.dailyStepsAvg,
     workoutsPerWeek: params.trainingDaysPerWeek,
+    workoutDurationMin: params.workoutDurationMin,
     calorieFloors: params.calorieFloors,
   });
 

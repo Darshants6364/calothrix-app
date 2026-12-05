@@ -20,7 +20,7 @@
         "goal": { "type": "string", "enum": ["lose_fat", "build_muscle", "maintain", "recomposition", "stay_fit", "eat_better"] },
         "progressRate": { "type": "string", "enum": ["conservative", "moderate", "steady"] },
         "activityLevel": { "type": "string", "enum": ["sedentary", "lightly_active", "moderately_active", "very_active", "extremely_active"] },
-        "trainingType": { "type": "string", "enum": ["strength", "cardio", "mixed", "sports", "other"] },
+        "trainingType": { "type": "string", "enum": ["strength", "cardio", "mixed", "sports", "yoga", "other"] },
         "workoutDurationMin": { "type": "number" },
         "dailyStepsAvg": { "type": "number" },
         "bodyFatPct": { "type": "number" },

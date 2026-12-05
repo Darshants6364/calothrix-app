@@ -16,7 +16,7 @@ export type ActivityLevel =
   | 'very_active'
   | 'extremely_active';
 export type ProgressRate = 'conservative' | 'moderate' | 'steady';
-export type TrainingType = 'strength' | 'cardio' | 'mixed' | 'sports' | 'other';
+export type TrainingType = 'strength' | 'cardio' | 'mixed' | 'sports' | 'yoga' | 'other';
 export type OnboardingSource = 'self_individual' | 'trainer_assigned' | 'trainer_self';
 export type MealSlot = string;
 export type MealSource =

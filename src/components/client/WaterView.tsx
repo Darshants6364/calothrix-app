@@ -5,7 +5,12 @@ import {
   setWaterMlLog,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
+import type { ActivityLevel } from '../../types/calotrix.ts';
 import { formatReadableDate, todayDateIso } from '../../utils/image.ts';
+import {
+  calculateDailyWaterIntake,
+  WATER_ACTIVITY_ADJUSTMENTS,
+} from '../../utils/nutritionCalculator.ts';
 import { ClientBottomNav, Icon } from '../shared/CommonUI.tsx';
 
 export const QUICK_WATER_SIP_ML = 250;
@@ -292,8 +297,35 @@ export const ClientWaterView: React.FC = () => {
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
+  const [goalTab, setGoalTab] = useState<'calculator' | 'manual'>('calculator');
   const [draftGoalMl, setDraftGoalMl] = useState<number>(goalMl);
+  const [calcWeightInput, setCalcWeightInput] = useState<string>(
+    String(profile?.weightKg || 70)
+  );
+  const [calcActivity, setCalcActivity] = useState<ActivityLevel>(
+    profile?.activityLevel || 'moderately_active'
+  );
   const [localLastAdded, setLocalLastAdded] = useState<{ date: string; amount: number } | null>(null);
+
+  const parsedCalcWeight = Number(calcWeightInput);
+  const validCalcWeight =
+    Number.isFinite(parsedCalcWeight) && parsedCalcWeight >= 25 && parsedCalcWeight <= 250;
+  const calcWaterResult = useMemo(
+    () =>
+      calculateDailyWaterIntake({
+        weightKg: validCalcWeight ? parsedCalcWeight : profile?.weightKg || 70,
+        activityLevel: calcActivity,
+      }),
+    [validCalcWeight, parsedCalcWeight, profile?.weightKg, calcActivity]
+  );
+
+  const openGoalModal = (tab: 'calculator' | 'manual') => {
+    setDraftGoalMl(goalMl);
+    setCalcWeightInput(String(profile?.weightKg || 70));
+    setCalcActivity(profile?.activityLevel || 'moderately_active');
+    setGoalTab(tab);
+    setGoalOpen(true);
+  };
 
   const recentDates = useMemo(
     () =>
@@ -372,10 +404,10 @@ export const ClientWaterView: React.FC = () => {
     }
   };
 
-  const handleSaveGoal = async () => {
+  const saveGoalValue = async (targetMl: number) => {
     if (!firebaseUser || saving) return;
     setSaving(true);
-    const safeGoal = Math.max(500, Math.min(8000, Math.round(draftGoalMl)));
+    const safeGoal = Math.max(500, Math.min(8000, Math.round(targetMl)));
     try {
       await Promise.all([
         updateUserProfile(firebaseUser.uid, { waterGoalMl: safeGoal }),
@@ -388,12 +420,25 @@ export const ClientWaterView: React.FC = () => {
         }),
       ]);
       setGoalOpen(false);
-      showToast(`Daily hydration goal set to ${(safeGoal / 1000).toFixed(1)} L`, 'success');
+      showToast(`Daily hydration goal set to ${(safeGoal / 1000).toFixed(1)} L (${safeGoal} ml)`, 'success');
     } catch {
       showToast('Could not update hydration goal.', 'error');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveGoal = async () => {
+    await saveGoalValue(draftGoalMl);
+  };
+
+  const handleApplyCalculatedGoal = async () => {
+    if (!validCalcWeight) {
+      showToast('Enter a body weight between 25 and 250 kg.', 'error');
+      return;
+    }
+    setDraftGoalMl(calcWaterResult.totalMl);
+    await saveGoalValue(calcWaterResult.totalMl);
   };
 
   const historyRows = useMemo(() => {
@@ -481,6 +526,14 @@ export const ClientWaterView: React.FC = () => {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => openGoalModal('calculator')}
+            aria-label="Water intake calculator"
+            className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center active:scale-95 transition-transform"
+          >
+            <Icon name="calculate" className="text-[20px]" />
+          </button>
+          <button
+            type="button"
             onClick={() => setHistoryOpen(true)}
             aria-label="Hydration history"
             className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center active:scale-95 transition-transform"
@@ -489,10 +542,7 @@ export const ClientWaterView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => {
-              setDraftGoalMl(goalMl);
-              setGoalOpen(true);
-            }}
+            onClick={() => openGoalModal('manual')}
             aria-label="Hydration goal settings"
             className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center active:scale-95 transition-transform"
           >
@@ -524,12 +574,9 @@ export const ClientWaterView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => {
-                setDraftGoalMl(goalMl);
-                setGoalOpen(true);
-              }}
+              onClick={() => openGoalModal('calculator')}
               className="flex flex-col items-end group"
-              aria-label="Edit daily water goal"
+              aria-label="Open water intake calculator and goal settings"
             >
               <span className="font-display text-[26px] font-bold tabular-nums leading-none tracking-tight group-hover:text-light-fat dark:group-hover:text-dark-fat transition-colors">
                 {(goalMl / 1000).toFixed(1)}
@@ -750,7 +797,7 @@ export const ClientWaterView: React.FC = () => {
         </div>
       )}
 
-      {/* Daily Goal Settings Modal */}
+      {/* Daily Goal & Personalized Water Calculator Modal */}
       {goalOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center"
@@ -762,75 +809,224 @@ export const ClientWaterView: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-labelledby="water-goal-title"
-            className="w-full max-w-[430px] rounded-t-xl sm:rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-5"
+            className="w-full max-w-[430px] max-h-[90vh] overflow-y-auto rounded-t-xl sm:rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-4"
           >
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 id="water-goal-title" className="font-headline text-headline-lg">
-                  Daily water goal
+                  {goalTab === 'calculator' ? 'Water intake calculator' : 'Daily water goal'}
                 </h2>
                 <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-                  Choose your target daily hydration volume
+                  {goalTab === 'calculator'
+                    ? 'Personalized target from body weight and activity'
+                    : 'Choose your target daily hydration volume'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setGoalOpen(false)}
                 aria-label="Close goal settings"
-                className="w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center"
+                className="w-11 h-11 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
               >
                 <Icon name="close" className="text-[20px]" />
               </button>
             </div>
 
-            <div className="text-center">
-              <span className="font-display text-[36px] font-bold text-light-fat dark:text-dark-fat tabular-nums">
-                {(draftGoalMl / 1000).toFixed(1)} L
-              </span>
-              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {draftGoalMl} ml per day
-              </p>
-            </div>
-
-            <input
-              type="range"
-              min={1500}
-              max={5000}
-              step={100}
-              value={draftGoalMl}
-              onChange={(e) => setDraftGoalMl(Number(e.target.value))}
-              aria-label="Daily water goal in milliliters"
-              className="w-full accent-light-fat dark:accent-dark-fat cursor-pointer"
-            />
-
-            <div className="grid grid-cols-3 gap-2">
-              {[2000, 2500, 3000, 3200, 3500, 4000].map((preset) => {
-                const active = draftGoalMl === preset;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setDraftGoalMl(preset)}
-                    className={`min-h-[44px] rounded-md border text-label-md font-semibold tabular-nums transition-colors ${
-                      active
-                        ? 'bg-light-fat/15 dark:bg-dark-fat/20 border-light-fat dark:border-dark-fat text-light-fat dark:text-dark-fat'
-                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text dark:text-dark-text'
-                    }`}
-                  >
-                    {(preset / 1000).toFixed(1)} L
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleSaveGoal}
-              className="w-full min-h-[48px] rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline font-bold text-body-md active:scale-[0.98] transition-transform disabled:opacity-60"
+            {/* Calculator / Manual Switch */}
+            <div
+              role="tablist"
+              aria-label="Water goal mode"
+              className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border"
             >
-              {saving ? 'Saving...' : 'Save goal'}
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={goalTab === 'calculator'}
+                onClick={() => setGoalTab('calculator')}
+                className={`min-h-[38px] rounded-md text-label-md font-semibold transition-colors ${
+                  goalTab === 'calculator'
+                    ? 'bg-light-surface dark:bg-dark-surface text-light-text dark:text-dark-text shadow-xs'
+                    : 'text-light-text-secondary dark:text-dark-text-secondary'
+                }`}
+              >
+                Calculator
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={goalTab === 'manual'}
+                onClick={() => setGoalTab('manual')}
+                className={`min-h-[38px] rounded-md text-label-md font-semibold transition-colors ${
+                  goalTab === 'manual'
+                    ? 'bg-light-surface dark:bg-dark-surface text-light-text dark:text-dark-text shadow-xs'
+                    : 'text-light-text-secondary dark:text-dark-text-secondary'
+                }`}
+              >
+                Manual
+              </button>
+            </div>
+
+            {goalTab === 'calculator' ? (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="water-calc-weight"
+                    className="text-label-md font-semibold text-light-text dark:text-dark-text"
+                  >
+                    Body weight (kg)
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      id="water-calc-weight"
+                      type="number"
+                      min={25}
+                      max={250}
+                      step={0.5}
+                      value={calcWeightInput}
+                      onChange={(e) => setCalcWeightInput(e.target.value)}
+                      placeholder="70"
+                      className="w-full min-h-[46px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3.5 pr-12 text-body-md font-semibold tabular-nums focus:outline-none focus:border-light-fat dark:focus:border-dark-fat"
+                    />
+                    <span className="absolute right-3.5 text-label-md font-semibold text-light-text-secondary dark:text-dark-text-secondary">
+                      kg
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-label-md font-semibold text-light-text dark:text-dark-text">
+                    Activity level
+                  </span>
+                  <div className="flex flex-col gap-1.5">
+                    {(
+                      [
+                        'sedentary',
+                        'lightly_active',
+                        'moderately_active',
+                        'very_active',
+                        'extremely_active',
+                      ] as ActivityLevel[]
+                    ).map((lvl) => {
+                      const meta = WATER_ACTIVITY_ADJUSTMENTS[lvl];
+                      const active = calcActivity === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setCalcActivity(lvl)}
+                          className={`w-full min-h-[42px] px-3.5 rounded-md border flex items-center justify-between text-left transition-colors ${
+                            active
+                              ? 'bg-light-fat/15 dark:bg-dark-fat/20 border-light-fat dark:border-dark-fat text-light-text dark:text-dark-text font-semibold'
+                              : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text dark:text-dark-text'
+                          }`}
+                        >
+                          <span className="text-label-md">{meta.label}</span>
+                          <span
+                            className={`text-label-md tabular-nums font-semibold ${
+                              active
+                                ? 'text-light-fat dark:text-dark-fat'
+                                : 'text-light-text-secondary dark:text-dark-text-secondary'
+                            }`}
+                          >
+                            +{meta.bonusMl} ml
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-label-md">
+                    <span className="text-light-text-secondary dark:text-dark-text-secondary">
+                      Base ({calcWaterResult.weightKg} kg × 35 ml)
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      {calcWaterResult.baseWaterMl} ml
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-label-md">
+                    <span className="text-light-text-secondary dark:text-dark-text-secondary">
+                      Activity ({calcWaterResult.activityLabel})
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      +{calcWaterResult.activityBonusMl} ml
+                    </span>
+                  </div>
+                  <div className="pt-2 border-t border-light-border dark:border-dark-border flex items-baseline justify-between">
+                    <span className="font-headline text-title-md">Daily target</span>
+                    <div className="text-right">
+                      <span className="font-display text-[26px] font-bold text-light-fat dark:text-dark-fat tabular-nums">
+                        {calcWaterResult.totalMl} ml
+                      </span>
+                      <span className="ml-1.5 text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                        ({(calcWaterResult.totalMl / 1000).toFixed(1)} L)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={saving || !validCalcWeight}
+                  onClick={handleApplyCalculatedGoal}
+                  className="w-full min-h-[48px] rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline font-bold text-body-md active:scale-[0.98] transition-transform disabled:opacity-60"
+                >
+                  {saving ? 'Saving...' : `Apply & save ${calcWaterResult.totalMl} ml`}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                <div className="text-center">
+                  <span className="font-display text-[36px] font-bold text-light-fat dark:text-dark-fat tabular-nums">
+                    {(draftGoalMl / 1000).toFixed(1)} L
+                  </span>
+                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                    {draftGoalMl} ml per day
+                  </p>
+                </div>
+
+                <input
+                  type="range"
+                  min={1500}
+                  max={5000}
+                  step={50}
+                  value={draftGoalMl}
+                  onChange={(e) => setDraftGoalMl(Number(e.target.value))}
+                  aria-label="Daily water goal in milliliters"
+                  className="w-full accent-light-fat dark:accent-dark-fat cursor-pointer"
+                />
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[2000, 2500, 3000, 3200, 3500, 4000].map((preset) => {
+                    const active = draftGoalMl === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDraftGoalMl(preset)}
+                        className={`min-h-[44px] rounded-md border text-label-md font-semibold tabular-nums transition-colors ${
+                          active
+                            ? 'bg-light-fat/15 dark:bg-dark-fat/20 border-light-fat dark:border-dark-fat text-light-fat dark:text-dark-fat'
+                            : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text dark:text-dark-text'
+                        }`}
+                      >
+                        {(preset / 1000).toFixed(1)} L
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSaveGoal}
+                  className="w-full min-h-[48px] rounded-xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline font-bold text-body-md active:scale-[0.98] transition-transform disabled:opacity-60"
+                >
+                  {saving ? 'Saving...' : 'Save goal'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
