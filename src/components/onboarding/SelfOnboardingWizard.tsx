@@ -358,7 +358,7 @@ export const SelfOnboardingWizard: React.FC = () => {
                           : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text dark:text-dark-text hover:border-light-primary/45 dark:hover:border-dark-primary/45'
                       }`}
                     >
-                      <span className="text-[11.5px] sm:text-[12.5px] font-semibold leading-tight text-balance">
+                      <span className="text-[10.5px] sm:text-[11.5px] font-semibold leading-tight text-balance">
                         {opt.label}
                       </span>
                       {opt.sub && (
