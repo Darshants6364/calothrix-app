@@ -57,6 +57,51 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.status == 'active';
     }
 
+    function hasTrainerFoodShare(trainerId, clientId) {
+      return hasActiveTrainerLink(trainerId, clientId)
+        && get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.shareFood == true;
+    }
+
+    function hasTrainerWorkoutsShare(trainerId, clientId) {
+      return hasActiveTrainerLink(trainerId, clientId)
+        && get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.shareWorkouts == true;
+    }
+
+    function hasTrainerWeightShare(trainerId, clientId) {
+      return hasActiveTrainerLink(trainerId, clientId)
+        && get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.shareWeight == true;
+    }
+
+    function hasTrainerPhotosShare(trainerId, clientId) {
+      return hasActiveTrainerLink(trainerId, clientId)
+        && get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.sharePhotos == true;
+    }
+
+    function hasTrainerCheckInShare(trainerId, clientId) {
+      return hasActiveTrainerLink(trainerId, clientId)
+        && (
+          get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.shareWeight == true ||
+          get(/databases/$(database)/documents/trainerLinks/$(trainerId + '_' + clientId)).data.sharePhotos == true
+        );
+    }
+
+    function isOptionalVersionMeta(data) {
+      return !('versionMeta' in data) || (
+        data.versionMeta is map
+        && data.versionMeta.keys().hasAll(['version', 'source', 'approvalStatus'])
+        && data.versionMeta.keys().hasOnly([
+          'version', 'parentPlanId', 'source', 'approvalStatus', 'approvedBy', 'approvedAt', 'changeSummary'
+        ])
+        && data.versionMeta.version is int && data.versionMeta.version >= 1
+        && data.versionMeta.source in ['ai_coach', 'trainer', 'client_custom', 'imported']
+        && data.versionMeta.approvalStatus in ['pending', 'approved', 'needs_revision', 'auto_applied']
+        && isOptionalBoundedString(data.versionMeta, 'parentPlanId', 128)
+        && isOptionalBoundedString(data.versionMeta, 'approvedBy', 128)
+        && isOptionalBoundedString(data.versionMeta, 'approvedAt', 64)
+        && isOptionalBoundedString(data.versionMeta, 'changeSummary', 300)
+      );
+    }
+
     function isAdmin() {
       return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
@@ -482,7 +527,7 @@ service cloud.firestore {
 
     match /mealLogs/{logId} {
       allow get: if isValidId(logId) && isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasTrainerFoodShare(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(logId) && isVerified()
@@ -505,7 +550,7 @@ service cloud.firestore {
             ])) ||
           (existing().trainerId == request.auth.uid
             && existing().sharedWithTrainer == true
-            && hasActiveTrainerLink(request.auth.uid, existing().userId)
+            && hasTrainerFoodShare(request.auth.uid, existing().userId)
             && incoming().trainerCommentBy == request.auth.uid
             && incoming().trainerCommentAt == request.time
             && isBoundedString(incoming().trainerComment, 1, 500)
@@ -656,7 +701,7 @@ service cloud.firestore {
     // 12. Workout Plans & Diet Plans
     function isValidWorkoutPlan(data) {
       return data.keys().hasAll(['ownerId', 'title', 'weeksCount', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBoundedString(data, 'clientId', 128)
@@ -670,31 +715,39 @@ service cloud.firestore {
         && data.days is list && data.days.size() <= 14
         && (data.days.size() == 0 || data.days[0] is map)
         && data.status in ['active', 'draft', 'archived']
+        && isOptionalVersionMeta(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     match /workoutPlans/{planId} {
       allow get: if isValidId(planId) && isSignedIn()
-        && (existing().ownerId == request.auth.uid || existing().trainerId == request.auth.uid || existing().clientId == request.auth.uid);
+        && (
+          existing().ownerId == request.auth.uid ||
+          existing().clientId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && (!('clientId' in existing()) || existing().clientId == '' || hasActiveTrainerLink(request.auth.uid, existing().clientId)))
+        );
       allow list: if isSignedIn()
         && (existing().ownerId == request.auth.uid || existing().trainerId == request.auth.uid || existing().clientId == request.auth.uid);
       allow create: if isValidId(planId) && isVerified()
         && isValidWorkoutPlan(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(planId) && isVerified()
-        && (existing().ownerId == request.auth.uid || existing().trainerId == request.auth.uid)
+        && (
+          existing().ownerId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && (!('clientId' in existing()) || existing().clientId == '' || hasActiveTrainerLink(request.auth.uid, existing().clientId)))
+        )
         && isValidWorkoutPlan(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'updatedAt']);
       allow delete: if isValidId(planId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
     function isValidDietPlan(data) {
       return data.keys().hasAll(['ownerId', 'title', 'targetKcal', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBoundedString(data, 'clientId', 128)
@@ -710,25 +763,33 @@ service cloud.firestore {
         && data.days is list && data.days.size() <= 14
         && (data.days.size() == 0 || data.days[0] is map)
         && data.status in ['active', 'draft', 'archived']
+        && isOptionalVersionMeta(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     match /dietPlans/{planId} {
       allow get: if isValidId(planId) && isSignedIn()
-        && (existing().ownerId == request.auth.uid || existing().trainerId == request.auth.uid || existing().clientId == request.auth.uid);
+        && (
+          existing().ownerId == request.auth.uid ||
+          existing().clientId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && (!('clientId' in existing()) || existing().clientId == '' || hasActiveTrainerLink(request.auth.uid, existing().clientId)))
+        );
       allow list: if isSignedIn()
         && (existing().ownerId == request.auth.uid || existing().trainerId == request.auth.uid || existing().clientId == request.auth.uid);
       allow create: if isValidId(planId) && isVerified()
         && isValidDietPlan(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(planId) && isVerified()
-        && (existing().ownerId == request.auth.uid || existing().trainerId == request.auth.uid)
+        && (
+          existing().ownerId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && (!('clientId' in existing()) || existing().clientId == '' || hasActiveTrainerLink(request.auth.uid, existing().clientId)))
+        )
         && isValidDietPlan(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'updatedAt']);
       allow delete: if isValidId(planId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
@@ -760,7 +821,7 @@ service cloud.firestore {
 
     match /workoutSessions/{sessionId} {
       allow get: if isValidId(sessionId) && isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasTrainerWorkoutsShare(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(sessionId) && isVerified()
@@ -776,7 +837,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'sharedWithTrainer', 'notes', 'durationSec', 'totalVolumeKg', 'prsCount', 'exercises'])) ||
           (existing().trainerId == request.auth.uid
             && existing().sharedWithTrainer == true
-            && hasActiveTrainerLink(request.auth.uid, existing().userId)
+            && hasTrainerWorkoutsShare(request.auth.uid, existing().userId)
             && incoming().trainerCommentBy == request.auth.uid
             && incoming().trainerCommentAt == request.time
             && isBoundedString(incoming().trainerComment, 1, 500)
@@ -802,7 +863,7 @@ service cloud.firestore {
 
     match /progressLogs/{logId} {
       allow get: if isValidId(logId) && isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasTrainerWeightShare(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(logId) && isVerified() && isValidProgressLog(incoming()) && incoming().createdAt == request.time;
@@ -843,7 +904,7 @@ service cloud.firestore {
 
     match /weeklyCheckIns/{checkInId} {
       allow get: if isValidId(checkInId) && isSignedIn()
-        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+        && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasTrainerCheckInShare(request.auth.uid, existing().userId)));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(checkInId) && isVerified()
@@ -860,7 +921,7 @@ service cloud.firestore {
           (existing().userId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['sharedWithTrainer', 'weightKg', 'waistCm', 'energyLevel', 'mood', 'frontPhotoId', 'sidePhotoId', 'backPhotoId', 'note', 'updatedAt'])) ||
           (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true
-            && hasActiveTrainerLink(request.auth.uid, existing().userId)
+            && hasTrainerCheckInShare(request.auth.uid, existing().userId)
             && (!('trainerComment' in incoming()) || (incoming().trainerCommentBy == request.auth.uid && incoming().trainerCommentAt == request.time))
             && incoming().diff(existing()).affectedKeys().hasOnly(['reviewedByTrainer', 'trainerComment', 'trainerCommentAt', 'trainerCommentBy', 'updatedAt']))
         );
@@ -1000,7 +1061,7 @@ service cloud.firestore {
     // 18. Media Assets (Compressed image payloads)
     match /media/{mediaId} {
       allow get: if isValidId(mediaId) && isSignedIn()
-        && (existing().ownerId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().ownerId)));
+        && (existing().ownerId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasTrainerPhotosShare(request.auth.uid, existing().ownerId)));
       allow list: if isSignedIn()
         && (existing().ownerId == request.auth.uid || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
       allow create: if isValidId(mediaId) && isVerified()
@@ -1036,7 +1097,7 @@ service cloud.firestore {
         && incoming().keys().hasAll(['userId', 'scanType', 'model', 'itemCount', 'estimatedCostUsd', 'estimatedCostInr', 'createdAt'])
         && incoming().keys().hasOnly(['userId', 'scanType', 'model', 'itemCount', 'promptTokens', 'outputTokens', 'estimatedCostUsd', 'estimatedCostInr', 'unmatchedFoods', 'createdAt'])
         && incoming().userId == request.auth.uid
-        && incoming().scanType in ['meal_photo', 'import_plan', 'weekly_summary']
+        && incoming().scanType in ['meal_photo', 'import_plan', 'weekly_summary', 'assistant_chat']
         && isBoundedString(incoming().model, 2, 80)
         && (incoming().itemCount is int && incoming().itemCount >= 0 && incoming().itemCount <= 100)
         && isOptionalNumber(incoming(), 'promptTokens')
@@ -1080,7 +1141,7 @@ service cloud.firestore {
     match /dailyAdherence/{docId} {
       allow get: if isValidId(docId) && isSignedIn()
         && (existing().userId == request.auth.uid
-          || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId)));
+          || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && (hasTrainerFoodShare(request.auth.uid, existing().userId) || hasTrainerWorkoutsShare(request.auth.uid, existing().userId))));
       allow list: if isSignedIn()
         && (existing().userId == request.auth.uid
           || (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true));
@@ -1177,6 +1238,105 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
       allow delete: if isValidId(notificationId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    // 23. Personal AI Fitness Assistant Threads & Messages (Owner-Only + Master Gate)
+    function isValidAiAssistantThread(data) {
+      return data.keys().hasAll(['userId', 'title', 'topicFocus', 'lastMessage', 'messageCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'topicFocus', 'lastMessage', 'messageCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && isBoundedString(data.title, 1, 120)
+        && data.topicFocus in ['general', 'nutrition', 'workout', 'progress']
+        && data.lastMessage is string && data.lastMessage.size() <= 500
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isAssistantThreadOwner(threadId) {
+      return isValidId(threadId)
+        && exists(/databases/$(database)/documents/aiAssistantThreads/$(threadId))
+        && get(/databases/$(database)/documents/aiAssistantThreads/$(threadId)).data.userId == request.auth.uid;
+    }
+
+    function isValidAiAssistantDraftObject(draft) {
+      return draft is map
+        && draft.keys().hasAll(['id', 'draftType', 'title', 'summary', 'rationale', 'requiresConfirmation', 'status', 'payload'])
+        && draft.keys().hasOnly(['id', 'draftType', 'title', 'summary', 'rationale', 'requiresConfirmation', 'status', 'payload'])
+        && isBoundedString(draft.id, 1, 128)
+        && draft.draftType in ['diet_plan', 'workout_plan', 'meal_suggestion', 'exercise_substitution', 'goal_adjustment', 'weekly_action_plan']
+        && isBoundedString(draft.title, 1, 140)
+        && isBoundedString(draft.summary, 1, 400)
+        && isBoundedString(draft.rationale, 1, 500)
+        && draft.requiresConfirmation == true
+        && draft.status in ['pending', 'approved', 'dismissed', 'edited']
+        && draft.payload is map;
+    }
+
+    function isValidAiAssistantMessage(data, threadId) {
+      return data.keys().hasAll(['threadId', 'userId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly([
+          'threadId', 'userId', 'role', 'content', 'topicFocus',
+          'knownFactsUsed', 'estimatesNote', 'missingInfoQuestions',
+          'suggestedFollowUps', 'draft', 'draftStatus', 'createdAt'
+        ])
+        && data.threadId == threadId
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.role in ['user', 'assistant']
+        && isBoundedString(data.content, 1, 6000)
+        && (!('topicFocus' in data) || data.topicFocus in ['general', 'nutrition', 'workout', 'progress'])
+        && (!('knownFactsUsed' in data) || (data.knownFactsUsed is list && data.knownFactsUsed.size() <= 12 && (data.knownFactsUsed.size() == 0 || data.knownFactsUsed[0] is string)))
+        && isOptionalBoundedString(data, 'estimatesNote', 800)
+        && (!('missingInfoQuestions' in data) || (data.missingInfoQuestions is list && data.missingInfoQuestions.size() <= 6 && (data.missingInfoQuestions.size() == 0 || data.missingInfoQuestions[0] is string)))
+        && (!('suggestedFollowUps' in data) || (data.suggestedFollowUps is list && data.suggestedFollowUps.size() <= 6 && (data.suggestedFollowUps.size() == 0 || data.suggestedFollowUps[0] is string)))
+        && (!('draft' in data) || data.draft == null || isValidAiAssistantDraftObject(data.draft))
+        && (!('draftStatus' in data) || data.draftStatus in ['pending', 'approved', 'dismissed', 'edited'])
+        && data.createdAt is timestamp;
+    }
+
+    match /aiAssistantThreads/{threadId} {
+      allow get: if isValidId(threadId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isValidId(threadId) && isVerified()
+        && isValidAiAssistantThread(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(threadId) && isVerified()
+        && existing().userId == request.auth.uid
+        && isValidAiAssistantThread(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topicFocus', 'lastMessage', 'messageCount', 'updatedAt']);
+      allow delete: if isValidId(threadId) && isVerified() && existing().userId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && isSignedIn()
+          && existing().userId == request.auth.uid
+          && isAssistantThreadOwner(threadId);
+        allow list: if isValidId(threadId) && isSignedIn()
+          && existing().userId == request.auth.uid
+          && isAssistantThreadOwner(threadId);
+        allow create: if isValidId(threadId) && isValidId(messageId) && isVerified()
+          && isAssistantThreadOwner(threadId)
+          && isValidAiAssistantMessage(incoming(), threadId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(threadId) && isValidId(messageId) && isVerified()
+          && existing().userId == request.auth.uid
+          && isAssistantThreadOwner(threadId)
+          && isValidAiAssistantMessage(incoming(), threadId)
+          && incoming().threadId == existing().threadId
+          && incoming().userId == existing().userId
+          && incoming().role == existing().role
+          && incoming().content == existing().content
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['draft', 'draftStatus']);
+        allow delete: if isValidId(threadId) && isValidId(messageId) && isVerified()
+          && existing().userId == request.auth.uid
+          && isAssistantThreadOwner(threadId);
+      }
     }
   }
 }

@@ -1693,7 +1693,140 @@ describe.skipIf(!HAS_EMULATOR)('Calotrix Firestore Security Rules (Dirty Dozen +
       })
     );
   });
+
+  it('41. Enforces granular per-category sharing flags and optional versionMeta on plans', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        trainerName: 'Coach Vikram',
+        clientName: 'Aarav',
+        status: 'active',
+        shareFood: false,
+        shareWorkouts: false,
+        shareWeight: false,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'mealLogs/m_flag_test'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        logDate: '2026-12-06',
+        mealSlot: 'lunch',
+        foodName: 'Paneer Bowl',
+        calories: 420,
+        protein: 28,
+        carbs: 35,
+        fat: 16,
+        source: 'manual',
+        status: 'logged',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'workoutSessions/ws_flag_test'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        title: 'Upper Body',
+        sessionDate: '2026-12-06',
+        durationSec: 2400,
+        totalVolumeKg: 3000,
+        exercises: [],
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'progressLogs/pl_flag_test'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        logDate: '2026-12-06',
+        weightKg: 70.5,
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(ctx.firestore(), 'media/med_flag_test'), {
+        ownerId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        category: 'checkin_front',
+        mimeType: 'image/jpeg',
+        dataUrl: 'data:image/jpeg;base64,AAAAAAAAAAAA',
+        createdAt: Timestamp.now(),
+      });
+    });
+
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+
+    // Even when doc has sharedWithTrainer: true, disabled per-category flags block trainer get & comment
+    await assertFails(getDoc(doc(t1.firestore(), 'mealLogs/m_flag_test')));
+    await assertFails(
+      updateDoc(doc(t1.firestore(), 'mealLogs/m_flag_test'), {
+        trainerComment: 'Blocked food comment',
+        trainerCommentAt: serverTimestamp(),
+        trainerCommentBy: 'trainer_1',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(getDoc(doc(t1.firestore(), 'workoutSessions/ws_flag_test')));
+    await assertFails(getDoc(doc(t1.firestore(), 'progressLogs/pl_flag_test')));
+    await assertFails(getDoc(doc(t1.firestore(), 'media/med_flag_test')));
+
+    // Client enables shareFood & shareWorkouts -> trainer access immediately succeeds for those scopes only
+    await assertSucceeds(
+      updateDoc(doc(c1.firestore(), 'trainerLinks/trainer_1_client_1'), {
+        shareFood: true,
+        shareWorkouts: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDoc(doc(t1.firestore(), 'mealLogs/m_flag_test')));
+    await assertSucceeds(getDoc(doc(t1.firestore(), 'workoutSessions/ws_flag_test')));
+    await assertFails(getDoc(doc(t1.firestore(), 'progressLogs/pl_flag_test')));
+    await assertFails(getDoc(doc(t1.firestore(), 'media/med_flag_test')));
+
+    // WorkoutPlan supports valid optional versionMeta and rejects malformed versionMeta
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'workoutPlans/wp_versioned'), {
+        ownerId: 'client_1',
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        title: 'AI Adapted Week 2',
+        weeksCount: 1,
+        startDate: '2026-12-07',
+        isTemplate: false,
+        days: [],
+        status: 'active',
+        versionMeta: {
+          version: 2,
+          source: 'ai_coach',
+          approvalStatus: 'auto_applied',
+          changeSummary: 'Increased compound sets from 3 to 4.',
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(c1.firestore(), 'workoutPlans/wp_bad_version'), {
+        ownerId: 'client_1',
+        title: 'Bad Version Meta',
+        weeksCount: 1,
+        isTemplate: false,
+        days: [],
+        status: 'active',
+        versionMeta: {
+          version: 0,
+          source: 'unknown_source',
+          approvalStatus: 'pending',
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
 });
+
 
 
 

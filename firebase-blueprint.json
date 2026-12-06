@@ -288,6 +288,7 @@
         "isTemplate": { "type": "boolean" },
         "days": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "draft", "archived"] },
+        "versionMeta": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -312,6 +313,7 @@
         "isTemplate": { "type": "boolean" },
         "days": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "draft", "archived"] },
+        "versionMeta": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -486,7 +488,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "scanType": { "type": "string", "enum": ["meal_photo", "import_plan", "weekly_summary"] },
+        "scanType": { "type": "string", "enum": ["meal_photo", "import_plan", "weekly_summary", "assistant_chat"] },
         "model": { "type": "string", "maxLength": 80 },
         "itemCount": { "type": "number" },
         "promptTokens": { "type": "number" },
@@ -572,6 +574,41 @@
         "count": { "type": "number" }
       },
       "required": ["senderId", "lastSentAt", "windowStart", "count"]
+    },
+    "AiAssistantThread": {
+      "title": "AiAssistantThread",
+      "type": "object",
+      "description": "Private personal AI fitness assistant conversation thread owned by an individual user.",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "topicFocus": { "type": "string", "enum": ["general", "nutrition", "workout", "progress"] },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "topicFocus", "lastMessage", "messageCount", "createdAt", "updatedAt"]
+    },
+    "AiAssistantMessage": {
+      "title": "AiAssistantMessage",
+      "type": "object",
+      "description": "Message in a user's personal AI fitness assistant conversation, including optional editable plan drafts.",
+      "properties": {
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "topicFocus": { "type": "string", "enum": ["general", "nutrition", "workout", "progress"] },
+        "knownFactsUsed": { "type": "array", "items": { "type": "string" } },
+        "estimatesNote": { "type": "string", "maxLength": 800 },
+        "missingInfoQuestions": { "type": "array", "items": { "type": "string" } },
+        "suggestedFollowUps": { "type": "array", "items": { "type": "string" } },
+        "draft": { "type": "object" },
+        "draftStatus": { "type": "string", "enum": ["pending", "approved", "dismissed", "edited"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "userId", "role", "content", "createdAt"]
     }
   },
   "firestore": {
@@ -690,6 +727,14 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Manually provisioned admin role allowlist (console-managed, no client writes)."
+    },
+    "/aiAssistantThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/AiAssistantThread" },
+      "description": "Owner-only personal AI fitness assistant conversation threads."
+    },
+    "/aiAssistantThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiAssistantMessage" },
+      "description": "Messages and editable coach drafts inside an AI assistant thread."
     }
   }
 }

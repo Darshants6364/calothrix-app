@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { trackEvent } from '../lib/analytics.ts';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
+import { ApiClientError, acceptInviteApi, validateInviteApi } from './api/index.ts';
 import {
   AiScanLog,
   AppNotification,
@@ -346,12 +347,7 @@ export async function validateInvitation(params: {
   const rawToken = (parsed.rawToken || params.rawInput || '').trim();
 
   try {
-    const res = await fetch('/api/invites/validate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ inviteId, code, rawInput: rawToken }),
-    });
-    const data = (await res.json()) as InviteValidationResult;
+    const data = await validateInviteApi({ inviteId, code, rawInput: rawToken });
     if (data && typeof data.valid === 'boolean') {
       if (data.valid && params.currentUid && data.trainerUid === params.currentUid) {
         return {
@@ -363,7 +359,14 @@ export async function validateInvitation(params: {
       }
       return data;
     }
-  } catch {
+  } catch (err) {
+    if (
+      err instanceof ApiClientError &&
+      err.payload &&
+      typeof (err.payload as { valid?: unknown }).valid === 'boolean'
+    ) {
+      return err.payload as InviteValidationResult;
+    }
     // Fallback to direct exact-ID Firestore lookup if API unavailable
   }
 
@@ -479,29 +482,15 @@ export async function acceptInvitation(params: {
 }): Promise<TrainerLink> {
   if (params.idToken) {
     try {
-      const res = await fetch('/api/invites/accept', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${params.idToken}`,
-        },
-        body: JSON.stringify({
-          code: params.code,
-          inviteId: params.inviteId,
-          clientName: params.clientName,
-          clientGoal: params.clientGoal,
-          sharing: params.sharing,
-        }),
+      const body = await acceptInviteApi({
+        idToken: params.idToken,
+        code: params.code,
+        inviteId: params.inviteId,
+        clientName: params.clientName,
+        clientGoal: params.clientGoal,
+        sharing: params.sharing,
       });
-      const body = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        code?: string;
-        trainerLink?: TrainerLink;
-        trainerUid?: string;
-        trainerName?: string;
-      };
-      if (res.ok && body.ok && body.trainerLink) {
+      if (body.ok && body.trainerLink) {
         const shareFood = params.sharing?.shareFood ?? true;
         const shareWorkouts = params.sharing?.shareWorkouts ?? true;
         const shareWeight = params.sharing?.shareWeight ?? true;
@@ -528,10 +517,10 @@ export async function acceptInvitation(params: {
         }).catch(() => {});
         return body.trainerLink;
       }
-      if ([400, 403, 404, 409, 410].includes(res.status)) {
-        throw new Error(body.error || 'Could not accept invitation.');
-      }
     } catch (err) {
+      if (err instanceof ApiClientError && [400, 403, 404, 409, 410].includes(err.status)) {
+        throw new Error(err.message || 'Could not accept invitation.');
+      }
       if (
         err instanceof Error &&
         (err.message.includes('expired') ||
@@ -2186,6 +2175,16 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
         await commitDeleteDocsInChunks(msgsSnap.docs.map((d) => d.ref));
       }
       await deleteDoc(doc(db, 'chatThreads', tid)).catch(() => {});
+    }
+
+    // Delete personal AI assistant threads & nested messages
+    const aiThreadsSnap = await getDocs(query(collection(db, 'aiAssistantThreads'), where('userId', '==', uid)));
+    for (const aiThreadDoc of aiThreadsSnap.docs) {
+      const aiMsgsSnap = await getDocs(collection(db, 'aiAssistantThreads', aiThreadDoc.id, 'messages'));
+      if (!aiMsgsSnap.empty) {
+        await commitDeleteDocsInChunks(aiMsgsSnap.docs.map((d) => d.ref));
+      }
+      await deleteDoc(doc(db, 'aiAssistantThreads', aiThreadDoc.id)).catch(() => {});
     }
 
     await deleteUserStorageMedia(uid).catch(() => {});

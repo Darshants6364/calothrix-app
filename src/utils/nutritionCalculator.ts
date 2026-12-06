@@ -188,6 +188,15 @@ export const GOAL_PREFERENCE_META: Record<
   },
 };
 
+export const TRAINING_TYPE_META: Record<TrainingType, { label: string; shortDesc: string }> = {
+  strength: { label: 'Gym / Weights', shortDesc: 'Strength training' },
+  cardio: { label: 'Cardio / Running', shortDesc: 'Running, cycling, walking' },
+  mixed: { label: 'Mixed Training', shortDesc: 'Weights + cardio' },
+  sports: { label: 'Sports', shortDesc: 'Court, field & athletic drills' },
+  yoga: { label: 'Yoga / Mobility', shortDesc: 'Flexibility & bodyweight flow' },
+  other: { label: 'Other', shortDesc: 'Swimming, classes & active movement' },
+};
+
 export function getGoalPreferenceLabel(goal: FitnessGoal, rate: ProgressRate): string {
   const cfg =
     goal === 'lose_fat' || goal === 'build_muscle' || goal === 'maintain' || goal === 'recomposition'

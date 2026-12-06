@@ -4,7 +4,9 @@ import {
   type ExerciseDef,
   type FitnessGoal,
   type FoodItem,
+  type ProgressRate,
   type Recipe,
+  type TrainingType,
 } from '../types/calotrix.ts';
 import { VERIFIED_INDIAN_FOODS_DATA, scaleFoodByGrams } from './indianFoods.ts';
 import { EXERCISE_LIBRARY_DATA, ALL_TARGET_MUSCLES } from './exercises.ts';
@@ -163,12 +165,14 @@ export function calculateAgeFromBirthYear(birthYear?: number): number | null {
 
 export function calculateMacroTargets(params: {
   goal: string;
+  progressRate?: ProgressRate;
   weightKg: number;
   heightCm: number;
   trainingDaysPerWeek: number;
   activityLevel?: ActivityLevel;
   dailyStepsAvg?: number;
   workoutDurationMin?: number;
+  trainingType?: TrainingType;
   bodyFatPct?: number;
   birthYear?: number;
   sex?: BiologicalSex;
@@ -195,6 +199,7 @@ export function calculateMacroTargets(params: {
     weightKg: params.weightKg,
     bodyFatPct: params.bodyFatPct,
     goal: (params.goal as FitnessGoal) || 'maintain',
+    progressRate: params.progressRate,
     activityLevel: inferActivityLevel({
       activityLevel: params.activityLevel,
       trainingDaysPerWeek: params.trainingDaysPerWeek,
@@ -204,6 +209,7 @@ export function calculateMacroTargets(params: {
     dailyStepsAvg: params.dailyStepsAvg,
     workoutsPerWeek: params.trainingDaysPerWeek,
     workoutDurationMin: params.workoutDurationMin,
+    trainingType: params.trainingType,
     calorieFloors: params.calorieFloors,
   });
 

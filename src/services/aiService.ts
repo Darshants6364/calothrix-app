@@ -1,34 +1,22 @@
-import { trackEvent } from '../lib/analytics.ts';
 import { matchFoodInCatalog } from '../data/catalog.ts';
+import { trackEvent } from '../lib/analytics.ts';
 import { auth } from '../lib/firebase.ts';
-import {
+import type {
   AiDetectedFoodItem,
+  AiGeneratedWorkoutPlan,
   AiImportedPlanDraft,
   FoodItem,
   MealSlot,
   WeeklyAiSummaryResult,
+  WorkoutProgressContextPayload,
 } from '../types/calotrix.ts';
+import {
+  analyzeMealPhotoApi,
+  generateWeeklySummaryApi,
+  generateWorkoutPlanApi,
+  importPlanApi,
+} from './api/aiApi.ts';
 import { recordAiScanLog } from './firestoreService.ts';
-
-interface AiUsageInfo {
-  model: string;
-  promptTokens: number;
-  outputTokens: number;
-  estimatedCostUsd: number;
-  estimatedCostInr: number;
-}
-
-async function getBearerHeader(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in to use AI features.');
-  }
-  const token = await user.getIdToken();
-  return {
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-  };
-}
 
 export async function analyzeMealPhotoWithAI(params: {
   imageBase64: string;
@@ -37,27 +25,12 @@ export async function analyzeMealPhotoWithAI(params: {
   scanMode?: 'food' | 'label';
   catalogFoods?: FoodItem[];
 }): Promise<{ mealSummary: string; items: AiDetectedFoodItem[] }> {
-  const headers = await getBearerHeader();
-  const res = await fetch('/api/ai/analyze-meal-photo', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      imageBase64: params.imageBase64,
-      mimeType: params.mimeType,
-      mealSlot: params.mealSlot,
-      scanMode: params.scanMode || 'food',
-    }),
+  const payload = await analyzeMealPhotoApi({
+    imageBase64: params.imageBase64,
+    mimeType: params.mimeType,
+    mealSlot: params.mealSlot,
+    scanMode: params.scanMode,
   });
-
-  const payload = (await res.json()) as {
-    mealSummary: string;
-    items: AiDetectedFoodItem[];
-    usage?: AiUsageInfo;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(payload.error || 'Could not analyze meal photo.');
-  }
 
   const enrichedItems = (payload.items || []).map((item) => {
     if (!params.catalogFoods?.length) {
@@ -113,20 +86,7 @@ export async function importPlanWithAI(params: {
   mimeType?: string;
   planType?: 'auto' | 'diet' | 'workout';
 }): Promise<AiImportedPlanDraft> {
-  const headers = await getBearerHeader();
-  const res = await fetch('/api/ai/import-plan', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
-
-  const payload = (await res.json()) as AiImportedPlanDraft & {
-    usage?: AiUsageInfo;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(payload.error || 'Could not parse the uploaded plan.');
-  }
+  const payload = await importPlanApi(params);
 
   const uid = auth.currentUser?.uid;
   const itemCount =
@@ -165,20 +125,7 @@ export async function generateWeeklySummaryWithAI(params: {
   weightDeltaKg?: number;
   checkInNotes?: string;
 }): Promise<WeeklyAiSummaryResult> {
-  const headers = await getBearerHeader();
-  const res = await fetch('/api/ai/weekly-summary', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
-
-  const payload = (await res.json()) as WeeklyAiSummaryResult & {
-    usage?: AiUsageInfo;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(payload.error || 'Could not generate weekly AI summary.');
-  }
+  const payload = await generateWeeklySummaryApi(params);
 
   const uid = auth.currentUser?.uid;
   if (uid && payload.usage) {
@@ -207,5 +154,54 @@ export async function generateWeeklySummaryWithAI(params: {
     focusAreas: Array.isArray(payload.focusAreas) ? payload.focusAreas : [],
     coachTip: payload.coachTip || '',
     generatedAt: payload.generatedAt || new Date().toISOString(),
+  };
+}
+
+export async function generateWorkoutPlanWithAI(params: {
+  goal?: string;
+  progressRate?: string;
+  activityLevel?: string;
+  trainingType?: string;
+  trainingDaysPerWeek?: number;
+  workoutDurationMin?: number;
+  weightKg?: number;
+  heightCm?: number;
+  bodyFatPct?: number;
+  trainingPlace?: string;
+  injuries?: string;
+  experienceLevel?: 'Beginner' | 'Intermediate' | 'Advanced';
+  progressContext?: WorkoutProgressContextPayload;
+}): Promise<AiGeneratedWorkoutPlan> {
+  const payload = await generateWorkoutPlanApi(params);
+
+  const uid = auth.currentUser?.uid;
+  const itemCount = Array.isArray(payload.days) ? payload.days.length : 0;
+  if (uid && payload.usage) {
+    recordAiScanLog({
+      userId: uid,
+      scanType: 'import_plan',
+      model: payload.usage.model,
+      itemCount,
+      promptTokens: payload.usage.promptTokens,
+      outputTokens: payload.usage.outputTokens,
+      estimatedCostUsd: payload.usage.estimatedCostUsd,
+      estimatedCostInr: payload.usage.estimatedCostInr,
+    }).catch(() => {});
+  }
+  trackEvent('ai_scan', { scanType: 'workout_plan', itemCount });
+
+  return {
+    isAiGenerated: true,
+    disclaimer: payload.disclaimer || 'AI-generated, not medical advice',
+    isMinor: payload.isMinor,
+    weekNumber: payload.weekNumber || params.progressContext?.weekNumber || 1,
+    planAction: payload.planAction === 'continue' ? 'continue' : 'update',
+    adaptationNote: payload.adaptationNote,
+    title: payload.title,
+    goalTag: payload.goalTag,
+    level: payload.level,
+    weeksCount: payload.weeksCount || 1,
+    coachSummary: payload.coachSummary || '',
+    days: Array.isArray(payload.days) ? payload.days : [],
   };
 }

@@ -1,8 +1,13 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { useApp } from '../../context/AppContext.tsx';
+import {
+  useNutritionSummary,
+  useTrainerCoaching,
+  useWorkoutSchedule,
+} from '../../hooks/index.ts';
 import { createMealLog, getWaterLogStats, setWaterMlLog, updateMealLogStatus } from '../../services/firestoreService.ts';
 import { MealLog, MealSlot } from '../../types/calotrix.ts';
-import { formatReadableDate, todayDateIso } from '../../utils/image.ts';
+import { formatReadableDate } from '../../utils/image.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
 import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
 
@@ -10,63 +15,52 @@ export const ClientHome: React.FC = () => {
   const {
     profile,
     firebaseUser,
-    selectedDate,
-    mealLogs,
-    mealSlotConfigs,
     waterLogs,
-    activeWorkoutPlan,
-    dietPlans,
-    clientLinks,
-    chatThreads,
     setSelectedMealSlot,
     setCurrentView,
     showToast,
   } = useApp();
 
-  const today = selectedDate || todayDateIso();
-  const activeLink = clientLinks.find((l) => l.status === 'active');
+  const {
+    date: today,
+    dayLogs,
+    totals,
+    calTarget,
+    calLeft,
+    progressPct,
+    proteinTarget,
+    carbsTarget,
+    fatTarget,
+    assignedDiet,
+    todayDietDay,
+    mealSlotConfigs,
+  } = useNutritionSummary();
 
-  const dayLogs = useMemo(
-    () => mealLogs.filter((m) => m.logDate === today && m.status !== 'planned'),
-    [mealLogs, today]
-  );
+  const {
+    activeWorkoutPlan,
+    autoGeneratingWorkoutPlan,
+    weeklyPlanStatus,
+    weekRangeLabel,
+    todayWorkoutDay,
+    activeTrainingLabel,
+    trainingDays,
+    sessionMinutes,
+  } = useWorkoutSchedule();
 
-  const totals = useMemo(
-    () =>
-      dayLogs.reduce(
-        (acc, m) => ({
-          calories: acc.calories + m.calories,
-          protein: acc.protein + m.protein,
-          carbs: acc.carbs + m.carbs,
-          fat: acc.fat + m.fat,
-        }),
-        { calories: 0, protein: 0, carbs: 0, fat: 0 }
-      ),
-    [dayLogs]
-  );
+  const {
+    activeClientLink: activeLink,
+    latestThread,
+    clientUnreadCount: unreadCount,
+  } = useTrainerCoaching();
 
-  const calTarget = profile?.calorieTarget || 2200;
-  const calLeft = Math.max(0, calTarget - totals.calories);
-  const progressPct = Math.min(1, totals.calories / Math.max(1, calTarget));
   const circumference = 314.16;
   const strokeDashoffset = circumference * (1 - progressPct);
-
-  const proteinTarget = profile?.proteinTarget || 140;
-  const carbsTarget = profile?.carbsTarget || 250;
-  const fatTarget = profile?.fatTarget || 70;
 
   const todayWaterLog = waterLogs.find((w) => w.logDate === today) || null;
   const { consumedMl: waterConsumedMl, goalMl: waterGoalMl, pct: waterPct } = getWaterLogStats(
     todayWaterLog,
     profile?.waterGoalMl
   );
-  const latestThread = chatThreads.find((t) => t.clientId === firebaseUser?.uid);
-  const unreadCount = latestThread?.unreadForClient || 0;
-
-  const assignedDiet = dietPlans.find((d) => !d.isTemplate && d.status === 'active');
-  const todayDietDay = assignedDiet?.days?.[0];
-
-  const todayWorkoutDay = activeWorkoutPlan?.days?.[0];
 
   const handleToggleSlot = async (slot: MealSlot) => {
     if (!firebaseUser) return;
@@ -277,31 +271,67 @@ export const ClientHome: React.FC = () => {
 
         {/* Card 2: Today's Workout */}
         <article className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex items-center justify-between gap-gutter-md">
-          <div className="flex items-center gap-gutter-md min-w-0">
-            <div className="w-16 h-16 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0">
-              <Icon name="fitness_center" className="text-[28px] text-light-primary-text dark:text-dark-primary-text" />
-            </div>
-            <div className="flex flex-col gap-1 min-w-0">
-              <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider">
-                Today&apos;s workout
-              </span>
-              <h2 className="font-headline text-title-md truncate">
-                {todayWorkoutDay?.label || activeWorkoutPlan?.title || 'Upper Push'}
-              </h2>
-              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
-                {todayWorkoutDay
-                  ? `${todayWorkoutDay.focus} · ${todayWorkoutDay.durationMin} min`
-                  : 'Chest, shoulders, triceps · 45 min'}
-              </p>
-            </div>
-          </div>
           <button
             type="button"
-            onClick={() => setCurrentView('client_workout_player')}
-            className="min-h-[48px] px-gutter-lg py-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md shrink-0"
+            onClick={() => setCurrentView('client_workout')}
+            className="flex items-center gap-gutter-md min-w-0 flex-1 text-left"
           >
-            Start
+            <div className="w-14 h-14 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0">
+              {autoGeneratingWorkoutPlan ? (
+                <span className="w-5 h-5 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin" />
+              ) : (
+                <Icon
+                  name={activeWorkoutPlan ? 'fitness_center' : 'auto_awesome'}
+                  className="text-[26px] text-light-primary-text dark:text-dark-primary-text"
+                />
+              )}
+            </div>
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider truncate">
+                {autoGeneratingWorkoutPlan
+                  ? `Checking Week ${weeklyPlanStatus.weekNumber}...`
+                  : activeWorkoutPlan
+                    ? weeklyPlanStatus.isAiPlan
+                      ? `Week ${weeklyPlanStatus.weekNumber} · ${weekRangeLabel}`
+                      : "Today's workout"
+                    : 'AI weekly workout'}
+              </span>
+              <h2 className="font-headline text-title-md truncate">
+                {activeWorkoutPlan
+                  ? todayWorkoutDay?.label || activeWorkoutPlan.title
+                  : `${activeTrainingLabel} Plan`}
+              </h2>
+              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
+                {autoGeneratingWorkoutPlan
+                  ? 'Adapting from your onboarding & progress'
+                  : activeWorkoutPlan && todayWorkoutDay
+                    ? `${todayWorkoutDay.focus} · ${todayWorkoutDay.durationMin} min`
+                    : `${trainingDays}×/wk · ${sessionMinutes} min · Mon–Sun`}
+              </p>
+            </div>
           </button>
+          {activeWorkoutPlan ? (
+            <button
+              type="button"
+              onClick={() => setCurrentView('client_workout_player')}
+              className="min-h-[44px] px-gutter-md py-2.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md shrink-0"
+            >
+              Start
+            </button>
+          ) : autoGeneratingWorkoutPlan ? (
+            <span className="min-h-[44px] px-3.5 py-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium text-light-text-secondary dark:text-dark-text-secondary inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+              <span>Preparing</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCurrentView('client_workout')}
+              className="min-h-[44px] px-3.5 py-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-semibold text-label-md shrink-0"
+            >
+              View
+            </button>
+          )}
         </article>
 
         {/* Card 3: Today's Meals */}

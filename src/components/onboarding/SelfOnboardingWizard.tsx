@@ -83,10 +83,14 @@ const STEP_PRESETS: Array<{ label: string; value: number }> = [
 
 export const SelfOnboardingWizard: React.FC = () => {
   const {
+    firebaseUser,
+    emailVerificationPending,
+    profile,
     currentView,
     setCurrentView,
     onboardingDraft,
     updateOnboardingDraft,
+    completeSelfOnboarding,
     showToast,
   } = useApp();
 
@@ -97,6 +101,7 @@ export const SelfOnboardingWizard: React.FC = () => {
   const [isCalculating, setIsCalculating] = useState(false);
   const [calcStageIdx, setCalcStageIdx] = useState(0);
   const [adjustSheetOpen, setAdjustSheetOpen] = useState(false);
+  const [savingToAccount, setSavingToAccount] = useState(false);
 
   const imperialHeight = cmToFeetInches(onboardingDraft.heightCm);
   const weightLbs = kgToLbs(onboardingDraft.weightKg);
@@ -1498,16 +1503,30 @@ export const SelfOnboardingWizard: React.FC = () => {
       footer={
         <button
           type="button"
-          onClick={() => {
+          disabled={savingToAccount}
+          onClick={async () => {
             updateOnboardingDraft({
               calculatedPlan: plan,
               currentStep: 'auth_account',
             });
-            setCurrentView('auth_account');
+            if (firebaseUser && !emailVerificationPending && profile?.dpdpConsentAt) {
+              setSavingToAccount(true);
+              try {
+                await completeSelfOnboarding();
+              } finally {
+                setSavingToAccount(false);
+              }
+            } else {
+              setCurrentView('auth_account');
+            }
           }}
-          className="w-full min-h-[50px] rounded-2xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md active:scale-[0.98] transition-transform duration-150"
+          className="w-full min-h-[50px] rounded-2xl bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md disabled:opacity-60 active:scale-[0.98] transition-transform duration-150"
         >
-          Continue to Create Account
+          {firebaseUser && !emailVerificationPending && profile?.dpdpConsentAt
+            ? savingToAccount
+              ? 'Saving your targets...'
+              : 'Save & Go to Dashboard'
+            : 'Continue to Create Account'}
         </button>
       }
     >

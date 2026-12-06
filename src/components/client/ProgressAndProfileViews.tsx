@@ -22,6 +22,7 @@ import {
 import { uploadMediaFile } from '../../services/storageService.ts';
 import { migrateLegacyMediaDocsForUser } from '../../services/mediaMigrationService.ts';
 import {
+  ActivityLevel,
   AppearanceMode,
   BiologicalSex,
   ChatMessage,
@@ -29,9 +30,20 @@ import {
   FitnessGoal,
   GRIEVANCE_OFFICER,
   NotificationPrefs,
+  ProgressRate,
+  TrainingType,
   WeeklyAiSummaryResult,
 } from '../../types/calotrix.ts';
 import { compressImageFile, DEFAULT_TIMEZONE, dateOffsetIso, todayDateIso } from '../../utils/image.ts';
+import {
+  ACTIVITY_LEVEL_META,
+  cmToFeetInches,
+  FITNESS_GOAL_META,
+  getGoalPreferenceLabel,
+  GOAL_PREFERENCE_META,
+  kgToLbs,
+  TRAINING_TYPE_META,
+} from '../../utils/nutritionCalculator.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, MediaImage } from '../shared/CommonUI.tsx';
 
 // 1. Client Progress View
@@ -1033,13 +1045,52 @@ export const ClientSettingsView: React.FC = () => {
   const { canInstall, promptInstall } = usePWAInstall();
   const activeLink = clientLinks.find((l) => l.status === 'active');
   const [editGoalsOpen, setEditGoalsOpen] = useState(false);
-  const [goal, setGoal] = useState<FitnessGoal>(profile?.goal || 'lose_fat');
-  const [sex, setSex] = useState<BiologicalSex>(profile?.sex || 'male');
+  const [goal, setGoal] = useState<FitnessGoal>(profile?.goal || 'maintain');
+  const [progressRate, setProgressRate] = useState<ProgressRate>(profile?.progressRate || 'moderate');
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>(
+    profile?.activityLevel || 'moderately_active'
+  );
+  const [trainingType, setTrainingType] = useState<TrainingType>(profile?.trainingType || 'strength');
+  const [trainingDaysPerWeek, setTrainingDaysPerWeek] = useState(
+    String(profile?.trainingDaysPerWeek ?? 4)
+  );
+  const [workoutDurationMin, setWorkoutDurationMin] = useState(
+    String(profile?.workoutDurationMin ?? 45)
+  );
+  const [weightKgInput, setWeightKgInput] = useState(String(profile?.weightKg ?? 70));
+  const [heightCmInput, setHeightCmInput] = useState(String(profile?.heightCm ?? 170));
+  const [bodyFatInput, setBodyFatInput] = useState(
+    profile?.bodyFatPct ? String(profile.bodyFatPct) : ''
+  );
+  const [sex, setSex] = useState<BiologicalSex>(profile?.sex === 'female' ? 'female' : 'male');
   const [birthYear, setBirthYear] = useState(profile?.birthYear ? String(profile.birthYear) : '');
   const [calTarget, setCalTarget] = useState(String(profile?.calorieTarget || 2200));
   const [proTarget, setProTarget] = useState(String(profile?.proteinTarget || 140));
+  const [carbsTargetInput, setCarbsTargetInput] = useState(String(profile?.carbsTarget || 250));
+  const [fatTargetInput, setFatTargetInput] = useState(String(profile?.fatTarget || 70));
+  const [waterGoalInput, setWaterGoalInput] = useState(String(profile?.waterGoalMl || 2450));
   const [goalSafetyNote, setGoalSafetyNote] = useState<string | undefined>(undefined);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!profile || editGoalsOpen) return;
+    setGoal(profile.goal || 'maintain');
+    setProgressRate(profile.progressRate || 'moderate');
+    setActivityLevel(profile.activityLevel || 'moderately_active');
+    setTrainingType(profile.trainingType || 'strength');
+    setTrainingDaysPerWeek(String(profile.trainingDaysPerWeek ?? 4));
+    setWorkoutDurationMin(String(profile.workoutDurationMin ?? 45));
+    setWeightKgInput(String(profile.weightKg ?? 70));
+    setHeightCmInput(String(profile.heightCm ?? 170));
+    setBodyFatInput(profile.bodyFatPct ? String(profile.bodyFatPct) : '');
+    setSex(profile.sex === 'female' ? 'female' : 'male');
+    setBirthYear(profile.birthYear ? String(profile.birthYear) : '');
+    setCalTarget(String(profile.calorieTarget || 2200));
+    setProTarget(String(profile.proteinTarget || 140));
+    setCarbsTargetInput(String(profile.carbsTarget || 250));
+    setFatTargetInput(String(profile.fatTarget || 70));
+    setWaterGoalInput(String(profile.waterGoalMl || 2450));
+  }, [profile, editGoalsOpen]);
 
   const toggleSharing = async (
     field: 'shareFood' | 'shareWorkouts' | 'shareWeight' | 'sharePhotos',
@@ -1104,38 +1155,246 @@ export const ClientSettingsView: React.FC = () => {
           </span>
         </section>
 
-        {/* Daily Goals */}
+        {/* Daily Goals & Synced Onboarding Profile */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="font-headline text-title-md">Goals &amp; targets</h2>
-              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {profile?.calorieTarget || 2200} kcal · {profile?.proteinTarget || 140} g protein ·{' '}
-                {((profile?.waterGoalMl || 2450) / 1000).toFixed(1)} L water
+              <h2 className="font-headline text-title-md">Goals &amp; profile</h2>
+              <p className="text-label-md font-medium text-light-primary-text dark:text-dark-primary-text mt-0.5">
+                {FITNESS_GOAL_META[profile?.goal || 'maintain']?.label || 'Maintain Weight'}
+                {profile?.progressRate && getGoalPreferenceLabel(profile?.goal || 'maintain', profile.progressRate)
+                  ? ` · ${getGoalPreferenceLabel(profile?.goal || 'maintain', profile.progressRate)}`
+                  : ''}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setEditGoalsOpen((v) => !v)}
-              className="text-label-md font-semibold text-light-primary-text dark:text-dark-primary-text"
+              className="text-label-md font-semibold text-light-primary-text dark:text-dark-primary-text shrink-0"
             >
               {editGoalsOpen ? 'Cancel' : 'Edit'}
             </button>
           </div>
+
+          {!editGoalsOpen && (
+            <div className="flex flex-col gap-2.5 pt-1">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2">
+                  <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">Calories</p>
+                  <p className="font-headline text-label-md font-bold tabular-nums">
+                    {(profile?.calorieTarget || 2200).toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2">
+                  <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">Protein</p>
+                  <p className="font-headline text-label-md font-bold tabular-nums">
+                    {profile?.proteinTarget || 140} g
+                  </p>
+                </div>
+                <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2">
+                  <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">Carbs / Fat</p>
+                  <p className="font-headline text-label-md font-bold tabular-nums">
+                    {profile?.carbsTarget || 250} / {profile?.fatTarget || 70} g
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-light-border dark:border-dark-border text-label-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-light-text-secondary dark:text-dark-text-secondary">Body</span>
+                  <span className="font-medium tabular-nums">
+                    {profile?.weightKg
+                      ? profile.units === 'imperial'
+                        ? `${Math.round(kgToLbs(profile.weightKg))} lb`
+                        : `${profile.weightKg} kg`
+                      : '—'}
+                    {' · '}
+                    {profile?.heightCm
+                      ? profile.units === 'imperial'
+                        ? (() => {
+                            const fi = cmToFeetInches(profile.heightCm);
+                            return `${fi.feet}'${fi.inches}"`;
+                          })()
+                        : `${profile.heightCm} cm`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-light-text-secondary dark:text-dark-text-secondary">Water / Fiber</span>
+                  <span className="font-medium tabular-nums">
+                    {((profile?.waterGoalMl || 2450) / 1000).toFixed(1)} L · {profile?.fiberTargetG || 30} g
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-light-text-secondary dark:text-dark-text-secondary">Training</span>
+                  <span className="font-medium truncate">
+                    {TRAINING_TYPE_META[profile?.trainingType || 'strength']?.label || 'Gym / Weights'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-light-text-secondary dark:text-dark-text-secondary">Schedule</span>
+                  <span className="font-medium tabular-nums">
+                    {profile?.trainingDaysPerWeek ?? 4}×/wk · {profile?.workoutDurationMin ?? 45}m
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-light-text-secondary dark:text-dark-text-secondary">Activity</span>
+                  <span className="font-medium truncate">
+                    {ACTIVITY_LEVEL_META[profile?.activityLevel || 'moderately_active']?.label || 'Moderately Active'}
+                  </span>
+                </div>
+                {profile?.bodyFatPct ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-light-text-secondary dark:text-dark-text-secondary">Body fat</span>
+                    <span className="font-medium tabular-nums">{profile.bodyFatPct}%</span>
+                  </div>
+                ) : profile?.tdee ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-light-text-secondary dark:text-dark-text-secondary">TDEE</span>
+                    <span className="font-medium tabular-nums">{profile.tdee.toLocaleString()} kcal</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+
           {editGoalsOpen && (
-            <div className="flex flex-col gap-2 pt-2 border-t border-light-border dark:border-dark-border">
-              <select
-                value={goal}
-                onChange={(e) => setGoal(e.target.value as FitnessGoal)}
-                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
-              >
-                <option value="lose_fat">Lose Body Fat</option>
-                <option value="build_muscle">Build Muscle</option>
-                <option value="maintain">Maintain Weight</option>
-                <option value="recomposition">Body Recomposition</option>
-                <option value="stay_fit">Stay Fit</option>
-                <option value="eat_better">Eat Better</option>
-              </select>
+            <div className="flex flex-col gap-2.5 pt-2 border-t border-light-border dark:border-dark-border">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Fitness Goal
+                  <select
+                    value={goal}
+                    onChange={(e) => setGoal(e.target.value as FitnessGoal)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text"
+                  >
+                    <option value="lose_fat">Lose Body Fat</option>
+                    <option value="build_muscle">Build Muscle</option>
+                    <option value="maintain">Maintain Weight</option>
+                    <option value="recomposition">Body Recomposition</option>
+                    <option value="stay_fit">Stay Fit</option>
+                    <option value="eat_better">Eat Better</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Approach / Pace
+                  <select
+                    value={progressRate}
+                    onChange={(e) => setProgressRate(e.target.value as ProgressRate)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text"
+                  >
+                    {(
+                      GOAL_PREFERENCE_META[
+                        goal === 'lose_fat' || goal === 'build_muscle' || goal === 'maintain' || goal === 'recomposition'
+                          ? goal
+                          : 'maintain'
+                      ].options
+                    ).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.sub ? `${opt.label} (${opt.sub})` : opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Training Style
+                  <select
+                    value={trainingType}
+                    onChange={(e) => setTrainingType(e.target.value as TrainingType)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text"
+                  >
+                    <option value="strength">Gym / Weights</option>
+                    <option value="cardio">Cardio / Running</option>
+                    <option value="mixed">Mixed Training</option>
+                    <option value="sports">Sports</option>
+                    <option value="yoga">Yoga / Mobility</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Activity Level
+                  <select
+                    value={activityLevel}
+                    onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text"
+                  >
+                    <option value="sedentary">Sedentary</option>
+                    <option value="lightly_active">Lightly Active</option>
+                    <option value="moderately_active">Moderately Active</option>
+                    <option value="very_active">Very Active</option>
+                    <option value="extremely_active">Extremely Active</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Weight (kg)
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={35}
+                    max={250}
+                    value={weightKgInput}
+                    onChange={(e) => setWeightKgInput(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Height (cm)
+                  <input
+                    type="number"
+                    min={120}
+                    max={240}
+                    value={heightCmInput}
+                    onChange={(e) => setHeightCmInput(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Body Fat %
+                  <input
+                    type="number"
+                    min={3}
+                    max={70}
+                    value={bodyFatInput}
+                    onChange={(e) => setBodyFatInput(e.target.value)}
+                    placeholder="Optional"
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Workouts / week
+                  <input
+                    type="number"
+                    min={0}
+                    max={7}
+                    value={trainingDaysPerWeek}
+                    onChange={(e) => setTrainingDaysPerWeek(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Session (min)
+                  <input
+                    type="number"
+                    min={10}
+                    max={240}
+                    value={workoutDurationMin}
+                    onChange={(e) => setWorkoutDurationMin(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <select
                   value={sex}
@@ -1145,7 +1404,6 @@ export const ClientSettingsView: React.FC = () => {
                 >
                   <option value="male">Male</option>
                   <option value="female">Female</option>
-                  <option value="other">Other</option>
                 </select>
                 <input
                   type="number"
@@ -1157,22 +1415,60 @@ export const ClientSettingsView: React.FC = () => {
                   className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md tabular-nums"
                 />
               </div>
+
               <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  value={calTarget}
-                  onChange={(e) => setCalTarget(e.target.value)}
-                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md tabular-nums"
-                  placeholder="Calories"
-                />
-                <input
-                  type="number"
-                  value={proTarget}
-                  onChange={(e) => setProTarget(e.target.value)}
-                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md tabular-nums"
-                  placeholder="Protein (g)"
-                />
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Calories (kcal)
+                  <input
+                    type="number"
+                    value={calTarget}
+                    onChange={(e) => setCalTarget(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Protein (g)
+                  <input
+                    type="number"
+                    value={proTarget}
+                    onChange={(e) => setProTarget(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
               </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Carbs (g)
+                  <input
+                    type="number"
+                    value={carbsTargetInput}
+                    onChange={(e) => setCarbsTargetInput(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Fat (g)
+                  <input
+                    type="number"
+                    value={fatTargetInput}
+                    onChange={(e) => setFatTargetInput(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Water (ml)
+                  <input
+                    type="number"
+                    min={500}
+                    max={8000}
+                    value={waterGoalInput}
+                    onChange={(e) => setWaterGoalInput(e.target.value)}
+                    className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text tabular-nums"
+                  />
+                </label>
+              </div>
+
               {goalSafetyNote && (
                 <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-warning/40 dark:border-dark-warning/40 px-2.5 py-2 text-label-sm text-light-warning dark:text-dark-warning">
                   {goalSafetyNote}
@@ -1183,15 +1479,25 @@ export const ClientSettingsView: React.FC = () => {
                   type="button"
                   onClick={() => {
                     const parsedBirthYear = birthYear ? Number(birthYear) : profile?.birthYear;
+                    const safeWeight = Math.max(35, Math.min(250, Number(weightKgInput) || 70));
+                    const safeHeight = Math.max(120, Math.min(240, Number(heightCmInput) || 170));
+                    const safeDays = Math.max(0, Math.min(7, Math.round(Number(trainingDaysPerWeek) || 4)));
+                    const safeDur = Math.max(15, Math.min(240, Math.round(Number(workoutDurationMin) || 45)));
+                    const parsedBf = bodyFatInput ? Number(bodyFatInput) : undefined;
                     const calc = calculateMacroTargets({
                       goal,
-                      weightKg: profile?.weightKg || 70,
-                      heightCm: profile?.heightCm || 170,
-                      trainingDaysPerWeek: profile?.trainingDaysPerWeek || 4,
-                      activityLevel: profile?.activityLevel,
+                      progressRate,
+                      weightKg: safeWeight,
+                      heightCm: safeHeight,
+                      trainingDaysPerWeek: safeDays,
+                      activityLevel,
                       dailyStepsAvg: profile?.dailyStepsAvg,
-                      workoutDurationMin: profile?.workoutDurationMin,
-                      bodyFatPct: profile?.bodyFatPct,
+                      workoutDurationMin: safeDur,
+                      trainingType,
+                      bodyFatPct:
+                        parsedBf !== undefined && Number.isFinite(parsedBf) && parsedBf >= 3 && parsedBf <= 70
+                          ? parsedBf
+                          : undefined,
                       birthYear:
                         parsedBirthYear && parsedBirthYear >= 1920 && parsedBirthYear <= 2020
                           ? parsedBirthYear
@@ -1200,9 +1506,12 @@ export const ClientSettingsView: React.FC = () => {
                     });
                     setCalTarget(String(calc.calorieTarget));
                     setProTarget(String(calc.proteinTarget));
+                    setCarbsTargetInput(String(calc.carbsTarget));
+                    setFatTargetInput(String(calc.fatTarget));
+                    setWaterGoalInput(String(calc.waterGoalMl));
                     setGoalSafetyNote(calc.safetyNote);
                   }}
-                  className="flex-1 min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md"
+                  className="flex-1 min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
                 >
                   Recalculate
                 </button>
@@ -1218,15 +1527,25 @@ export const ClientSettingsView: React.FC = () => {
                       showToast('Enter a valid birth year between 1920 and 2020.', 'error');
                       return;
                     }
+                    const safeWeight = Math.max(35, Math.min(250, Number(weightKgInput) || 70));
+                    const safeHeight = Math.max(120, Math.min(240, Number(heightCmInput) || 170));
+                    const safeDays = Math.max(0, Math.min(7, Math.round(Number(trainingDaysPerWeek) || 4)));
+                    const safeDur = Math.max(15, Math.min(240, Math.round(Number(workoutDurationMin) || 45)));
+                    const parsedBf = bodyFatInput ? Number(bodyFatInput) : undefined;
                     const calc = calculateMacroTargets({
                       goal,
-                      weightKg: profile?.weightKg || 70,
-                      heightCm: profile?.heightCm || 170,
-                      trainingDaysPerWeek: profile?.trainingDaysPerWeek || 4,
-                      activityLevel: profile?.activityLevel,
+                      progressRate,
+                      weightKg: safeWeight,
+                      heightCm: safeHeight,
+                      trainingDaysPerWeek: safeDays,
+                      activityLevel,
                       dailyStepsAvg: profile?.dailyStepsAvg,
-                      workoutDurationMin: profile?.workoutDurationMin,
-                      bodyFatPct: profile?.bodyFatPct,
+                      workoutDurationMin: safeDur,
+                      trainingType,
+                      bodyFatPct:
+                        parsedBf !== undefined && Number.isFinite(parsedBf) && parsedBf >= 3 && parsedBf <= 70
+                          ? parsedBf
+                          : undefined,
                       birthYear: parsedBirthYear,
                       sex,
                     });
@@ -1243,14 +1562,30 @@ export const ClientSettingsView: React.FC = () => {
                     }
                     await updateUserProfile(firebaseUser.uid, {
                       goal,
+                      progressRate,
+                      activityLevel,
+                      trainingType,
+                      trainingDaysPerWeek: safeDays,
+                      workoutDurationMin: safeDur,
+                      weightKg: safeWeight,
+                      heightCm: safeHeight,
+                      ...(parsedBf !== undefined && Number.isFinite(parsedBf) && parsedBf >= 3 && parsedBf <= 70
+                        ? { bodyFatPct: parsedBf }
+                        : {}),
                       sex,
                       ...(parsedBirthYear ? { birthYear: parsedBirthYear } : {}),
+                      bmr: calc.bmr,
+                      tdee: calc.tdee,
                       calorieTarget: safeCal,
-                      proteinTarget: Number(proTarget) || calc.proteinTarget,
+                      proteinTarget: Math.max(30, Number(proTarget) || calc.proteinTarget),
+                      carbsTarget: Math.max(30, Number(carbsTargetInput) || calc.carbsTarget),
+                      fatTarget: Math.max(20, Number(fatTargetInput) || calc.fatTarget),
+                      fiberTargetG: calc.fiberTargetG,
+                      waterGoalMl: Math.max(500, Math.min(8000, Math.round(Number(waterGoalInput) || calc.waterGoalMl))),
                     });
                     setGoalSafetyNote(calc.safetyNote);
                     setEditGoalsOpen(false);
-                    showToast('Targets saved', 'success');
+                    showToast('Profile & targets updated across dashboard', 'success');
                   }}
                   className="flex-1 min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
                 >
@@ -1341,27 +1676,40 @@ export const ClientSettingsView: React.FC = () => {
           </div>
           {(
             [
-              { key: 'plans', label: 'New or updated coach plans' },
+              {
+                key: 'weeklyWorkoutCheck',
+                label: 'Sunday workout check alerts',
+                hint: 'Alert me when the automatic Sunday 1-week progress check finishes',
+              },
+              { key: 'plans', label: 'Coach & AI workout plan notifications' },
               { key: 'comments', label: 'Coach comments on meals, workouts & check-ins' },
               { key: 'checkins', label: 'Weekly check-in updates' },
               { key: 'alerts', label: 'Accountability & adherence reminders' },
               { key: 'invites', label: 'Trainer connection updates' },
-            ] as Array<{ key: keyof NotificationPrefs; label: string }>
+            ] as Array<{ key: keyof NotificationPrefs; label: string; hint?: string }>
           ).map((cat) => {
             const prefs = { ...DEFAULT_NOTIFICATION_PREFS, ...(profile?.notificationPrefs || {}) };
+            const checked = prefs[cat.key] !== false;
             return (
-              <label key={cat.key} className="flex items-center justify-between py-1 cursor-pointer">
-                <span className="text-body-md">{cat.label}</span>
+              <label key={cat.key} className="flex items-start justify-between gap-3 py-1.5 cursor-pointer">
+                <div className="min-w-0">
+                  <span className="text-body-md block">{cat.label}</span>
+                  {cat.hint && (
+                    <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary block">
+                      {cat.hint}
+                    </span>
+                  )}
+                </div>
                 <input
                   type="checkbox"
-                  checked={prefs[cat.key]}
+                  checked={checked}
                   onChange={async (e) => {
                     if (!firebaseUser) return;
                     const next = { ...prefs, [cat.key]: e.target.checked };
                     await updateUserProfile(firebaseUser.uid, { notificationPrefs: next });
                     showToast('Notification preferences updated', 'success');
                   }}
-                  className="w-5 h-5 accent-[#C6F24E]"
+                  className="w-5 h-5 mt-0.5 shrink-0 accent-[#C6F24E]"
                 />
               </label>
             );

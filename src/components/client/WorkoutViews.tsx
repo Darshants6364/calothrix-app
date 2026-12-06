@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import { ALL_TARGET_MUSCLES } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
+import { generateWorkoutPlanWithAI } from '../../services/aiService.ts';
 import {
   deleteWorkoutPlan,
   saveWorkoutPlan,
@@ -31,6 +32,12 @@ import {
   toYouTubeEmbedUrl,
 } from '../../utils/exerciseMedia.ts';
 import { dateOffsetIso, todayDateIso } from '../../utils/image.ts';
+import { FITNESS_GOAL_META, TRAINING_TYPE_META } from '../../utils/nutritionCalculator.ts';
+import {
+  buildWorkoutProgressSnapshot,
+  deriveDefaultTrainingPlace,
+  getWeeklyWorkoutPlanStatus,
+} from '../../utils/workoutProgress.ts';
 import { ClientBottomNav, Icon } from '../shared/CommonUI.tsx';
 
 const DEFAULT_DAY_EXERCISES: PlanExercise[] = [
@@ -281,7 +288,11 @@ const ExerciseVideoPanel: React.FC<{
 export const ClientWorkoutView: React.FC = () => {
   const {
     firebaseUser,
+    profile,
     activeWorkoutPlan,
+    selectedPlanDayIndex,
+    setSelectedPlanDayIndex,
+    autoGeneratingWorkoutPlan,
     workoutPlans,
     workoutSessions,
     allExercises,
@@ -298,6 +309,11 @@ export const ClientWorkoutView: React.FC = () => {
   const [difficultyFilter, setDifficultyFilter] = useState<'All' | ExerciseDifficulty>('All');
   const [pendingSyncCount, setPendingSyncCount] = useState(() =>
     firebaseUser ? getPendingWorkouts(firebaseUser.uid).length : 0
+  );
+
+  const weeklyPlanStatus = useMemo(
+    () => getWeeklyWorkoutPlanStatus(activeWorkoutPlan, workoutPlans, profile?.timezone),
+    [activeWorkoutPlan, workoutPlans, profile?.timezone]
   );
 
   useEffect(() => {
@@ -322,7 +338,17 @@ export const ClientWorkoutView: React.FC = () => {
     [workoutSessions]
   );
 
-  const todayDay = activeWorkoutPlan?.days?.[0];
+  const safeDayIdx =
+    activeWorkoutPlan?.days && selectedPlanDayIndex < activeWorkoutPlan.days.length
+      ? selectedPlanDayIndex
+      : 0;
+  const todayDay = activeWorkoutPlan?.days?.[safeDayIdx] || activeWorkoutPlan?.days?.[0];
+
+  const onboardingGoalLabel = FITNESS_GOAL_META[profile?.goal || 'maintain']?.label || 'Maintain Weight';
+  const onboardingStyleLabel =
+    TRAINING_TYPE_META[profile?.trainingType || 'strength']?.label || 'Gym / Weights';
+  const onboardingDays = profile?.trainingDaysPerWeek ?? 4;
+  const onboardingDuration = profile?.workoutDurationMin ?? 45;
 
   const filteredExercises = useMemo(() => {
     const q = libSearch.trim().toLowerCase();
@@ -348,13 +374,14 @@ export const ClientWorkoutView: React.FC = () => {
         .map((p) => saveWorkoutPlan({ ...p, status: 'draft' }, p.id))
     );
     await saveWorkoutPlan({ ...plan, status: 'active' }, plan.id);
+    setSelectedPlanDayIndex(0);
     showToast(`Activated "${plan.title}"`, 'success');
   };
 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h1 className="font-display text-headline-lg">Workout</h1>
           <div className="flex items-center gap-2">
             {pendingSyncCount > 0 && (
@@ -371,10 +398,10 @@ export const ClientWorkoutView: React.FC = () => {
                 }
                 setCurrentView('client_plan_builder');
               }}
-              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center gap-1"
+              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center gap-1 whitespace-nowrap"
             >
               <Icon name="add" className="text-[18px]" />
-              <span>Build plan</span>
+              <span>Build</span>
             </button>
           </div>
         </div>
@@ -427,64 +454,124 @@ export const ClientWorkoutView: React.FC = () => {
               ))}
             </div>
 
-            <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
+            {!activeWorkoutPlan ? (
+              <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-primary/50 dark:border-dark-primary/50 p-5 flex flex-col gap-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                      Personalized AI Workout · Week {weeklyPlanStatus.weekNumber}
+                    </span>
+                    <h2 className="font-display text-headline-lg mt-1">
+                      {autoGeneratingWorkoutPlan
+                        ? `Preparing your ${onboardingStyleLabel} plan...`
+                        : `${onboardingStyleLabel} · 1-Week Plan`}
+                    </h2>
+                    <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-1">
+                      {autoGeneratingWorkoutPlan
+                        ? `Building your Mon–Sun schedule (${onboardingGoalLabel} · ${onboardingDays}×/wk · ${onboardingDuration} min)...`
+                        : `Mon–Sun schedule (${onboardingGoalLabel} · ${onboardingDays}×/wk · ${onboardingDuration} min) prepares automatically and checks every Sunday.`}
+                    </p>
+                  </div>
+                  <div className="w-12 h-12 rounded-md bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center shrink-0">
+                    {autoGeneratingWorkoutPlan ? (
+                      <span className="w-5 h-5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                    ) : (
+                      <Icon name="auto_awesome" className="text-[26px]" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentView('client_plan_builder')}
+                    className="flex-1 min-h-[42px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
+                  >
+                    Build manually
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentView('client_workout_player')}
+                    className="flex-1 min-h-[42px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
+                  >
+                    Quick Upper Push
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
+                <div className="min-w-0">
                   <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                    {activeWorkoutPlan ? activeWorkoutPlan.title : 'Ready to lift'}
+                    {activeWorkoutPlan.title}
                   </span>
                   <h2 className="font-display text-headline-lg mt-1">
-                    {todayDay?.label || 'Upper Push'}
+                    {todayDay?.label || 'Today'}
                   </h2>
                   <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
                     {todayDay
                       ? `${todayDay.focus} · ${todayDay.exercises.length} exercises · ${todayDay.durationMin} min`
-                      : 'Chest, shoulders, triceps · 4 exercises · 45 min'}
+                      : 'Ready to train'}
                   </p>
                 </div>
-                <div className="w-12 h-12 rounded-md bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center shrink-0">
-                  <Icon name="fitness_center" className="text-[26px]" />
-                </div>
-              </div>
 
-              <ul className="divide-y divide-light-border dark:divide-dark-border">
-                {(todayDay?.exercises || DEFAULT_DAY_EXERCISES).map((ex, i) => (
-                  <li key={`${ex.name}-${i}`} className="py-2.5 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-body-md font-medium">{ex.name}</p>
-                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                        {ex.sets} sets × {ex.reps} reps · Rest {ex.restSec}s
-                        {ex.videoUrl ? ' · Video linked' : ''}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const found =
-                          allExercises.find(
-                            (e) => (ex.exerciseId && e.id === ex.exerciseId) || e.name.toLowerCase() === ex.name.toLowerCase()
-                          ) || allExercises[0];
-                        setSelectedExercise(
-                          ex.videoUrl ? { ...found, trainerVideoUrl: ex.videoUrl } : found
-                        );
-                        setCurrentView('client_exercise_detail');
-                      }}
-                      className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
-                    >
-                      Guide
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                {activeWorkoutPlan.days.length > 1 && (
+                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                    {activeWorkoutPlan.days.map((d, idx) => (
+                      <button
+                        key={`${d.label}-${idx}`}
+                        type="button"
+                        onClick={() => setSelectedPlanDayIndex(idx)}
+                        className={`px-3 py-1.5 rounded-md text-label-sm font-semibold border whitespace-nowrap ${
+                          safeDayIdx === idx
+                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
+                            : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                        }`}
+                      >
+                        Day {idx + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-              <button
-                type="button"
-                onClick={() => setCurrentView('client_workout_player')}
-                className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
-              >
-                Start workout
-              </button>
-            </section>
+                <ul className="divide-y divide-light-border dark:divide-dark-border">
+                  {(todayDay?.exercises || DEFAULT_DAY_EXERCISES).map((ex, i) => (
+                    <li key={`${ex.name}-${i}`} className="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-body-md font-medium">{ex.name}</p>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                          {ex.sets} sets × {ex.reps} reps · Rest {ex.restSec}s
+                          {ex.videoUrl ? ' · Video linked' : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const found =
+                            allExercises.find(
+                              (e) => (ex.exerciseId && e.id === ex.exerciseId) || e.name.toLowerCase() === ex.name.toLowerCase()
+                            ) || allExercises[0];
+                          setSelectedExercise(
+                            ex.videoUrl ? { ...found, trainerVideoUrl: ex.videoUrl } : found
+                          );
+                          setCurrentView('client_exercise_detail');
+                        }}
+                        className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
+                      >
+                        Guide
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+
+                <button
+                  type="button"
+                  onClick={() => setCurrentView('client_workout_player')}
+                  className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
+                >
+                  Start workout
+                </button>
+              </section>
+            )}
 
             {workoutSessions.length > 0 && (
               <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
@@ -519,68 +606,74 @@ export const ClientWorkoutView: React.FC = () => {
           <div className="flex flex-col gap-3">
             {workoutPlans.filter((p) => !p.isTemplate).length === 0 ? (
               <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-6 text-center flex flex-col gap-3">
-                <p className="text-body-md">No custom workout plans saved yet.</p>
+                <p className="text-body-md">
+                  {autoGeneratingWorkoutPlan
+                    ? 'Preparing your 1-week Mon–Sun workout plan...'
+                    : 'No custom workout plans saved yet.'}
+                </p>
                 <button
                   type="button"
                   onClick={() => setCurrentView('client_plan_builder')}
-                  className="mx-auto px-4 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
+                  className="mx-auto px-4 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-medium text-label-md"
                 >
-                  Create your first plan
+                  Build manually
                 </button>
               </div>
             ) : (
-              workoutPlans
-                .filter((p) => !p.isTemplate)
-                .map((plan) => (
-                  <div
-                    key={plan.id}
-                    className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                          {plan.status === 'active' ? 'Active plan' : plan.goalTag || 'Plan'}
-                        </span>
-                        <h2 className="font-headline text-title-md">{plan.title}</h2>
-                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                          {plan.days.length} training days · {plan.weeksCount} weeks
-                          {plan.startDate ? ` · Starts ${plan.startDate}` : ''}
-                        </p>
+              <>
+                {workoutPlans
+                  .filter((p) => !p.isTemplate)
+                  .map((plan) => (
+                    <div
+                      key={plan.id}
+                      className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                            {plan.status === 'active' ? 'Active plan' : plan.goalTag || 'Plan'}
+                          </span>
+                          <h2 className="font-headline text-title-md">{plan.title}</h2>
+                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                            {plan.days.length} training days · {plan.weeksCount} weeks
+                            {plan.startDate ? ` · Starts ${plan.startDate}` : ''}
+                          </p>
+                        </div>
+                        {plan.ownerId === firebaseUser?.uid && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteWorkoutPlan(plan.id);
+                              showToast('Plan deleted', 'info');
+                            }}
+                            aria-label="Delete plan"
+                            className="text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
+                          >
+                            <Icon name="delete_outline" />
+                          </button>
+                        )}
                       </div>
-                      {plan.ownerId === firebaseUser?.uid && (
+                      <div className="flex gap-2">
+                        {plan.status !== 'active' && plan.ownerId === firebaseUser?.uid && (
+                          <button
+                            type="button"
+                            onClick={() => handleActivatePlan(plan)}
+                            className="flex-1 min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
+                          >
+                            Set active
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={async () => {
-                            await deleteWorkoutPlan(plan.id);
-                            showToast('Plan deleted', 'info');
-                          }}
-                          aria-label="Delete plan"
-                          className="text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
+                          onClick={() => setCurrentView('client_workout_player')}
+                          className="flex-1 min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
                         >
-                          <Icon name="delete_outline" />
+                          Start session
                         </button>
-                      )}
+                      </div>
                     </div>
-                    <div className="flex gap-2">
-                      {plan.status !== 'active' && plan.ownerId === firebaseUser?.uid && (
-                        <button
-                          type="button"
-                          onClick={() => handleActivatePlan(plan)}
-                          className="flex-1 min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-                        >
-                          Set active
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setCurrentView('client_workout_player')}
-                        className="flex-1 min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
-                      >
-                        Start session
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  ))}
+              </>
             )}
           </div>
         )}
@@ -721,6 +814,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
     firebaseUser,
     profile,
     activeWorkoutPlan,
+    selectedPlanDayIndex,
     workoutSessions,
     allExercises,
     clientLinks,
@@ -730,7 +824,8 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   } = useApp();
 
   const activeLink = clientLinks.find((l) => l.status === 'active');
-  const dayDef = activeWorkoutPlan?.days?.[0];
+  const dayDef =
+    activeWorkoutPlan?.days?.[selectedPlanDayIndex] || activeWorkoutPlan?.days?.[0];
   const planExercises = dayDef?.exercises?.length ? dayDef.exercises : DEFAULT_DAY_EXERCISES;
 
   const buildFreshExLogs = (): SessionExerciseLog[] => {
@@ -1496,8 +1591,23 @@ export const ClientExerciseDetailView: React.FC = () => {
 
 // 4. Client Plan Builder
 export const ClientPlanBuilderView: React.FC = () => {
-  const { firebaseUser, allExercises, setCurrentView, showToast } = useApp();
+  const {
+    firebaseUser,
+    profile,
+    activeWorkoutPlan,
+    workoutPlans,
+    workoutSessions,
+    progressLogs,
+    weeklyCheckIns,
+    mealLogs,
+    allExercises,
+    setSelectedPlanDayIndex,
+    setCurrentView,
+    showToast,
+  } = useApp();
   const [title, setTitle] = useState('4-Day Upper / Lower Split');
+  const [goalTag, setGoalTag] = useState('Custom');
+  const [level, setLevel] = useState('Intermediate');
   const [days, setDays] = useState<WorkoutPlanDay[]>([
     { dayIndex: 0, label: 'Mon · Upper Push', focus: 'Chest & Shoulders', durationMin: 45, exercises: [...DEFAULT_DAY_EXERCISES] },
   ]);
@@ -1507,6 +1617,7 @@ export const ClientPlanBuilderView: React.FC = () => {
   const [pickerDifficulty, setPickerDifficulty] = useState<'All' | ExerciseDifficulty>('All');
   const [pickerMuscle, setPickerMuscle] = useState('All');
   const [saving, setSaving] = useState(false);
+  const [aiFilling, setAiFilling] = useState(false);
 
   const currentDay = days[activeDayIdx] || days[0];
 
@@ -1533,20 +1644,67 @@ export const ClientPlanBuilderView: React.FC = () => {
     setActiveDayIdx(idx);
   };
 
+  const handleAiAutoFill = async () => {
+    setAiFilling(true);
+    try {
+      const progressContext = buildWorkoutProgressSnapshot({
+        profile,
+        activeWorkoutPlan,
+        workoutPlans,
+        workoutSessions,
+        progressLogs,
+        weeklyCheckIns,
+        mealLogs,
+      });
+      const generated = await generateWorkoutPlanWithAI({
+        goal: profile?.goal,
+        progressRate: profile?.progressRate,
+        activityLevel: profile?.activityLevel,
+        trainingType: profile?.trainingType,
+        trainingDaysPerWeek: profile?.trainingDaysPerWeek || 4,
+        workoutDurationMin: profile?.workoutDurationMin || 45,
+        weightKg: profile?.weightKg,
+        heightCm: profile?.heightCm,
+        bodyFatPct: profile?.bodyFatPct,
+        trainingPlace: deriveDefaultTrainingPlace(profile?.trainingType, profile?.trainingPlace),
+        injuries: profile?.injuries,
+        progressContext,
+      });
+      setTitle(generated.title);
+      setGoalTag(generated.goalTag || 'AI Personalized');
+      setLevel(generated.level || 'Intermediate');
+      if (generated.days.length > 0) {
+        setDays(generated.days);
+        setActiveDayIdx(0);
+      }
+      showToast('Populated plan from your onboarding profile & progress — customize or Save!', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not auto-fill plan with AI.', 'error');
+    } finally {
+      setAiFilling(false);
+    }
+  };
+
   const handleSave = async () => {
     if (!firebaseUser || !title.trim()) return;
     setSaving(true);
     try {
+      await Promise.all(
+        workoutPlans
+          .filter((p) => !p.isTemplate && p.ownerId === firebaseUser.uid && p.status === 'active')
+          .map((p) => saveWorkoutPlan({ ...p, status: 'draft' }, p.id))
+      );
       await saveWorkoutPlan({
         ownerId: firebaseUser.uid,
         title: title.trim(),
-        goalTag: 'Custom',
-        level: 'Intermediate',
+        goalTag,
+        level,
         weeksCount: 4,
         isTemplate: false,
         status: 'active',
         days,
       });
+      setSelectedPlanDayIndex(0);
       showToast('Workout plan saved & activated!', 'success');
       setCurrentView('client_workout');
     } catch {
@@ -1579,6 +1737,16 @@ export const ClientPlanBuilderView: React.FC = () => {
       </header>
 
       <main className="px-page-margin pb-10 flex-1 flex flex-col gap-4">
+        <button
+          type="button"
+          disabled={aiFilling}
+          onClick={handleAiAutoFill}
+          className="w-full min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/60 dark:border-dark-primary/60 px-3.5 flex items-center justify-center gap-2 text-label-md font-semibold text-light-primary-text dark:text-dark-primary-text disabled:opacity-60"
+        >
+          <Icon name="auto_awesome" className="text-[18px]" />
+          <span>{aiFilling ? 'Generating from onboarding info...' : 'Auto-fill with AI from my profile'}</span>
+        </button>
+
         <input
           type="text"
           value={title}

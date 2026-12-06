@@ -40,6 +40,7 @@ export type NotificationCategory =
   | 'system';
 
 export interface NotificationPrefs {
+  weeklyWorkoutCheck?: boolean;
   plans: boolean;
   comments: boolean;
   alerts: boolean;
@@ -48,6 +49,7 @@ export interface NotificationPrefs {
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  weeklyWorkoutCheck: true,
   plans: true,
   comments: true,
   alerts: true,
@@ -151,6 +153,7 @@ export type AppView =
   | 'client_progress'
   | 'client_weekly_checkin'
   | 'client_coach_chat'
+  | 'client_ai_assistant'
   | 'client_settings'
   | 'client_paywall'
   | 'trainer_today'
@@ -415,6 +418,29 @@ export interface WorkoutPlanDay {
 
 export type WorkoutDay = WorkoutPlanDay;
 
+export type PlanApprovalStatus = 'pending' | 'approved' | 'needs_revision' | 'auto_applied';
+
+export interface PlanVersionMetadata {
+  version: number;
+  parentPlanId?: string;
+  source: 'ai_coach' | 'trainer' | 'client_custom' | 'imported';
+  approvalStatus: PlanApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  changeSummary?: string;
+}
+
+export interface PlanApprovalRecord {
+  planId: string;
+  planType: 'workout' | 'diet';
+  version: number;
+  status: PlanApprovalStatus;
+  reviewerId?: string;
+  reviewerRole?: 'trainer' | 'client' | 'ai';
+  comment?: string;
+  decidedAt?: string;
+}
+
 export interface WorkoutPlan {
   id: string;
   ownerId: string;
@@ -429,6 +455,7 @@ export interface WorkoutPlan {
   isTemplate: boolean;
   status: 'active' | 'draft' | 'archived';
   days: WorkoutPlanDay[];
+  versionMeta?: PlanVersionMetadata;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -507,6 +534,7 @@ export interface DietPlan {
   isTemplate: boolean;
   status: 'active' | 'draft' | 'archived';
   days: DietPlanDay[];
+  versionMeta?: PlanVersionMetadata;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -746,10 +774,49 @@ export interface AppLimitsConfig {
   updatedAt?: unknown;
 }
 
+export interface WorkoutProgressContextPayload {
+  weekNumber: number;
+  checkMode?: 'initial' | 'sunday_check' | 'manual_refresh';
+  sessionsLast7Days: number;
+  sessionsLast14Days: number;
+  totalVolumeLast7DaysKg: number;
+  avgDurationMin: number;
+  recentExerciseHighlights: string[];
+  latestWeightKg?: number;
+  weightChangeKg?: number;
+  latestCheckIn?: {
+    weekNumber: number;
+    energyLevel: number;
+    mood: string;
+    note?: string;
+  };
+  avgCalories7d?: number;
+  avgProtein7d?: number;
+  foodDaysLogged7d?: number;
+  previousPlanTitle?: string;
+  previousPlanFocuses?: string[];
+  hasProgressData: boolean;
+}
+
+export interface AiGeneratedWorkoutPlan {
+  isAiGenerated: true;
+  disclaimer: string;
+  isMinor?: boolean;
+  weekNumber?: number;
+  planAction?: 'update' | 'continue';
+  adaptationNote?: string;
+  title: string;
+  goalTag: string;
+  level: string;
+  weeksCount: number;
+  coachSummary: string;
+  days: WorkoutPlanDay[];
+}
+
 export interface AiScanLog {
   id: string;
   userId: string;
-  scanType: 'meal_photo' | 'import_plan' | 'weekly_summary';
+  scanType: 'meal_photo' | 'import_plan' | 'weekly_summary' | 'assistant_chat';
   model: string;
   itemCount: number;
   unmatchedFoods?: string[];
@@ -759,3 +826,193 @@ export interface AiScanLog {
   estimatedCostInr: number;
   createdAt?: unknown;
 }
+
+export type AiAssistantTopicFocus = 'general' | 'nutrition' | 'workout' | 'progress';
+
+export type AiAssistantDraftType =
+  | 'diet_plan'
+  | 'workout_plan'
+  | 'meal_suggestion'
+  | 'exercise_substitution'
+  | 'goal_adjustment'
+  | 'weekly_action_plan';
+
+export type AiAssistantDraftStatus = 'pending' | 'approved' | 'dismissed' | 'edited';
+
+export interface AiAssistantDietPlanPayload {
+  title: string;
+  targetKcal: number;
+  targetProtein: number;
+  targetCarbs: number;
+  targetFat: number;
+  isVegetarian: boolean;
+  days: DietPlanDay[];
+}
+
+export interface AiAssistantWorkoutPlanPayload {
+  title: string;
+  goalTag: string;
+  level: string;
+  weeksCount: number;
+  days: WorkoutPlanDay[];
+}
+
+export interface AiAssistantMealSuggestionPayload {
+  slot: MealSlot;
+  slotLabel: string;
+  foodName: string;
+  servingLabel: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  isEstimate: boolean;
+}
+
+export interface AiAssistantExerciseSubstitutionPayload {
+  targetExerciseName: string;
+  dayIndex: number;
+  reason: string;
+  selectedAlternativeIndex?: number;
+  alternatives: PlanExercise[];
+}
+
+export interface AiAssistantGoalAdjustmentPayload {
+  recommendedGoal: FitnessGoal;
+  recommendedRate: ProgressRate;
+  proposedWeightTargetKg?: number;
+  calorieTarget: number;
+  proteinTarget: number;
+  carbsTarget: number;
+  fatTarget: number;
+  fiberTargetG: number;
+  bmr: number;
+  tdee: number;
+  calorieFloorApplied: number;
+  isMinorBlocked?: boolean;
+  safetyNote: string;
+  requiresReview?: boolean;
+}
+
+export interface AiAssistantWeeklyActionPlanPayload {
+  weekLabel: string;
+  focusAreas: string[];
+  dailyHabits: string[];
+  targetSessions: number;
+  proteinTargetG: number;
+  calorieTarget: number;
+}
+
+export type AiAssistantDraft =
+  | {
+      id: string;
+      draftType: 'diet_plan';
+      title: string;
+      summary: string;
+      rationale: string;
+      requiresConfirmation: true;
+      status: AiAssistantDraftStatus;
+      payload: AiAssistantDietPlanPayload;
+    }
+  | {
+      id: string;
+      draftType: 'workout_plan';
+      title: string;
+      summary: string;
+      rationale: string;
+      requiresConfirmation: true;
+      status: AiAssistantDraftStatus;
+      payload: AiAssistantWorkoutPlanPayload;
+    }
+  | {
+      id: string;
+      draftType: 'meal_suggestion';
+      title: string;
+      summary: string;
+      rationale: string;
+      requiresConfirmation: true;
+      status: AiAssistantDraftStatus;
+      payload: AiAssistantMealSuggestionPayload;
+    }
+  | {
+      id: string;
+      draftType: 'exercise_substitution';
+      title: string;
+      summary: string;
+      rationale: string;
+      requiresConfirmation: true;
+      status: AiAssistantDraftStatus;
+      payload: AiAssistantExerciseSubstitutionPayload;
+    }
+  | {
+      id: string;
+      draftType: 'goal_adjustment';
+      title: string;
+      summary: string;
+      rationale: string;
+      requiresConfirmation: true;
+      status: AiAssistantDraftStatus;
+      payload: AiAssistantGoalAdjustmentPayload;
+    }
+  | {
+      id: string;
+      draftType: 'weekly_action_plan';
+      title: string;
+      summary: string;
+      rationale: string;
+      requiresConfirmation: true;
+      status: AiAssistantDraftStatus;
+      payload: AiAssistantWeeklyActionPlanPayload;
+    };
+
+export interface AiAssistantContextSummary {
+  goalLabel: string;
+  calorieTarget: number;
+  proteinTarget: number;
+  todayCalories: number;
+  todayProtein: number;
+  remainingCalories: number;
+  remainingProtein: number;
+  workoutsLast7Days: number;
+  foodDaysLogged7d: number;
+  latestWeightKg?: number;
+  weightDeltaKg?: number;
+  activeWorkoutTitle?: string;
+  activeDietTitle?: string;
+  missingFields: string[];
+}
+
+export interface AiAssistantMessage {
+  id: string;
+  threadId: string;
+  userId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  topicFocus?: AiAssistantTopicFocus;
+  knownFactsUsed?: string[];
+  estimatesNote?: string;
+  missingInfoQuestions?: string[];
+  suggestedFollowUps?: string[];
+  draft?: AiAssistantDraft | null;
+  draftStatus?: AiAssistantDraftStatus;
+  createdAt?: unknown;
+}
+
+export interface AiAssistantThread {
+  id: string;
+  userId: string;
+  title: string;
+  topicFocus: AiAssistantTopicFocus;
+  lastMessage: string;
+  messageCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AiAssistantLaunchConfig {
+  topic?: AiAssistantTopicFocus;
+  initialPrompt?: string;
+  contextExerciseName?: string;
+  contextDayIndex?: number;
+}
+

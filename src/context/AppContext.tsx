@@ -25,6 +25,7 @@ import {
 } from '../lib/firebase.ts';
 import { captureError, identifyUser, resetAnalyticsUser, trackEvent } from '../lib/analytics.ts';
 import {
+  AiGeneratedWorkoutPlan,
   AppearanceMode,
   AppNotification,
   AppView,
@@ -56,14 +57,17 @@ import {
   acceptDpdpConsent,
   acceptInvitation,
   checkIsAdmin,
+  createNotification,
   createProgressLog,
   createUserDocumentsWithConsent,
   deleteAllUserAccountData,
   fetchUserDocuments,
   publishTrainerCode,
+  saveWorkoutPlan,
   saveWorkoutSession,
   updateUserProfile,
 } from '../services/firestoreService.ts';
+import { generateWorkoutPlanWithAI } from '../services/aiService.ts';
 import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
 import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
@@ -74,6 +78,11 @@ import {
   OnboardingDraft,
   saveOnboardingDraft,
 } from '../utils/onboardingStorage.ts';
+import {
+  buildWorkoutProgressSnapshot,
+  deriveDefaultTrainingPlace,
+  getWeeklyWorkoutPlanStatus,
+} from '../utils/workoutProgress.ts';
 
 interface ToastState {
   id: string;
@@ -104,6 +113,21 @@ interface AppContextValue {
   selectedExercise: ExerciseDef | null;
   setSelectedExercise: (e: ExerciseDef | null) => void;
   activeWorkoutPlan: WorkoutPlan | null;
+  selectedPlanDayIndex: number;
+  setSelectedPlanDayIndex: (idx: number) => void;
+  autoGeneratingWorkoutPlan: boolean;
+  lastAiGeneratedWorkoutPlan: AiGeneratedWorkoutPlan | null;
+  lastWeeklyCheckResult: {
+    weekKey: string;
+    action: 'update' | 'continue';
+    note: string;
+    weekNumber: number;
+  } | null;
+  generateAndActivateWeeklyAiPlan: (options?: {
+    forceNextWeek?: boolean;
+    silent?: boolean;
+    checkMode?: 'initial' | 'sunday_check' | 'manual_refresh';
+  }) => Promise<AiGeneratedWorkoutPlan | null>;
   selectedClientLink: TrainerLink | null;
   setSelectedClientLink: (link: TrainerLink | null) => void;
   importedDraftText: string;
@@ -167,6 +191,7 @@ interface AppContextValue {
   onboardingDraft: OnboardingDraft;
   updateOnboardingDraft: (patch: Partial<OnboardingDraft>) => void;
   resetOnboardingDraft: () => void;
+  completeSelfOnboarding: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -262,6 +287,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [mealSwapContext, setMealSwapContext] = useState<{ slot: string; plannedFood: string } | null>(null);
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<ExerciseDef | null>(EXERCISE_LIBRARY[0]);
+  const [selectedPlanDayIndex, setSelectedPlanDayIndex] = useState<number>(0);
   const [selectedClientLink, setSelectedClientLink] = useState<TrainerLink | null>(null);
   const [importedDraftText, setImportedDraftText] = useState('');
   const [importedPlanDraft, setImportedPlanDraft] =
@@ -316,6 +342,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [trainerSharedCheckIns, setTrainerSharedCheckIns] = useState<WeeklyCheckIn[]>([]);
   const [trainerSharedAdherence, setTrainerSharedAdherence] = useState<DailyAdherence[]>([]);
   const [rawNotifications, setRawNotifications] = useState<AppNotification[]>([]);
+  const [ownWorkoutPlansLoaded, setOwnWorkoutPlansLoaded] = useState(false);
+  const [autoGeneratingWorkoutPlan, setAutoGeneratingWorkoutPlan] = useState(false);
+  const [lastAiGeneratedWorkoutPlan, setLastAiGeneratedWorkoutPlan] =
+    useState<AiGeneratedWorkoutPlan | null>(null);
+  const [lastWeeklyCheckResult, setLastWeeklyCheckResult] = useState<{
+    weekKey: string;
+    action: 'update' | 'continue';
+    note: string;
+    weekNumber: number;
+  } | null>(null);
+  const weeklyPlanInFlightRef = useRef<Promise<AiGeneratedWorkoutPlan | null> | null>(null);
+  const autoTriggeredWeekRef = useRef<string>('');
 
   // Invite link params initialized before auth bootstrap
   const clearPendingInviteContext = () => {
@@ -462,7 +500,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (
       draft.entryPath === 'self' &&
       (draft.calculatedPlan !== null || draft.currentStep === 'auth_account' || draft.currentStep === 'onboarding_results') &&
-      !currentProfile.onboardingCompleted
+      (!currentProfile.onboardingCompleted || draft.currentStep === 'auth_account')
     ) {
       const plan =
         (draft.calculatedPlan?.calculationVersion === CALCULATION_VERSION
@@ -496,7 +534,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const birthYear = Math.max(1920, Math.min(2020, new Date().getFullYear() - Math.round(draft.ageYears)));
 
       await updateUserProfile(user.uid, {
-        role: 'client',
+        role: currentProfile.role === 'trainer' ? 'trainer' : 'client',
         activeMode: 'client',
         onboardingCompleted: true,
         onboardingSource: 'self_individual',
@@ -536,6 +574,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         source: 'self_individual',
         goal: draft.goal,
       });
+      autoTriggeredWeekRef.current = '';
       resetOnboardingDraft();
       const refreshed = await fetchUserDocuments(user.uid).catch(() => null);
       if (refreshed?.profile) setProfile(refreshed.profile);
@@ -552,6 +591,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     return false;
+  };
+
+  const completeSelfOnboarding = async () => {
+    if (!firebaseUser || !profile) return;
+    const syncedDraft = saveOnboardingDraft({
+      entryPath: 'self',
+      currentStep: 'auth_account',
+    });
+    setOnboardingDraft(syncedDraft);
+    await applyPendingOnboardingDraft(firebaseUser, profile, isAdmin);
   };
 
   const isUnverifiedEmailUser = (user: User | null): boolean =>
@@ -645,6 +694,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTrainerSharedCheckIns([]);
         setTrainerSharedAdherence([]);
         setRawNotifications([]);
+        setOwnWorkoutPlansLoaded(false);
+        setLastAiGeneratedWorkoutPlan(null);
+        setLastWeeklyCheckResult(null);
+        autoTriggeredWeekRef.current = '';
         resetAnalyticsUser();
         const hasInviteParams =
           typeof window !== 'undefined' &&
@@ -786,6 +839,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             own.forEach((p) => byId.set(p.id, p));
             return Array.from(byId.values());
           });
+          setOwnWorkoutPlansLoaded(true);
         },
         (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
       ),
@@ -919,6 +973,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ];
 
     return () => {
+      setOwnWorkoutPlansLoaded(false);
       unsubs.forEach((u) => u());
     };
   }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt)]);
@@ -1290,6 +1345,250 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [workoutPlans]
   );
 
+  useEffect(() => {
+    if (!firebaseUser) return;
+    try {
+      const raw =
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem(`calotrix_last_weekly_check_${firebaseUser.uid}`)
+          : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          weekKey?: string;
+          action?: 'update' | 'continue';
+          note?: string;
+          weekNumber?: number;
+        };
+        if (parsed.weekKey && (parsed.action === 'update' || parsed.action === 'continue')) {
+          setLastWeeklyCheckResult({
+            weekKey: parsed.weekKey,
+            action: parsed.action,
+            note: parsed.note || '',
+            weekNumber: parsed.weekNumber || 1,
+          });
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, [firebaseUser]);
+
+  const generateAndActivateWeeklyAiPlan = async (options?: {
+    forceNextWeek?: boolean;
+    silent?: boolean;
+    checkMode?: 'initial' | 'sunday_check' | 'manual_refresh';
+  }): Promise<AiGeneratedWorkoutPlan | null> => {
+    if (!firebaseUser || !profile) return null;
+    if (weeklyPlanInFlightRef.current) {
+      return weeklyPlanInFlightRef.current;
+    }
+
+    const userTz = profile.timezone || DEFAULT_TIMEZONE;
+    const weeklyStatus = getWeeklyWorkoutPlanStatus(activeWorkoutPlan, workoutPlans, userTz);
+    const resolvedCheckMode =
+      options?.checkMode || (activeWorkoutPlan ? 'manual_refresh' : 'initial');
+    const progressContext = buildWorkoutProgressSnapshot({
+      profile,
+      activeWorkoutPlan,
+      workoutPlans,
+      workoutSessions,
+      progressLogs,
+      weeklyCheckIns,
+      mealLogs,
+      forceNextWeek: options?.forceNextWeek,
+      checkMode: resolvedCheckMode,
+    });
+    const resolvedPlace = deriveDefaultTrainingPlace(profile.trainingType, profile.trainingPlace);
+    const targetStartDate =
+      resolvedCheckMode === 'sunday_check' || (resolvedCheckMode === 'initial' && weeklyStatus.isSundayToday)
+        ? weeklyStatus.nextMondayIso
+        : weeklyStatus.currentWeekKey;
+
+    const run = (async () => {
+      setAutoGeneratingWorkoutPlan(true);
+      try {
+        const plan = await generateWorkoutPlanWithAI({
+          goal: profile.goal || 'maintain',
+          progressRate: profile.progressRate || 'moderate',
+          activityLevel: profile.activityLevel || 'moderately_active',
+          trainingType: profile.trainingType || 'strength',
+          trainingDaysPerWeek: profile.trainingDaysPerWeek || 4,
+          workoutDurationMin: profile.workoutDurationMin || 45,
+          weightKg: profile.weightKg || 70,
+          heightCm: profile.heightCm || 170,
+          bodyFatPct: profile.bodyFatPct,
+          trainingPlace: resolvedPlace,
+          injuries: profile.injuries,
+          progressContext,
+        });
+
+        const weekNum = plan.weekNumber || progressContext.weekNumber;
+        const shouldContinue =
+          resolvedCheckMode === 'sunday_check' &&
+          plan.planAction === 'continue' &&
+          Boolean(activeWorkoutPlan) &&
+          !activeWorkoutPlan?.trainerId &&
+          activeWorkoutPlan?.ownerId === firebaseUser.uid;
+
+        if (shouldContinue && activeWorkoutPlan) {
+          await saveWorkoutPlan(
+            { ...activeWorkoutPlan, startDate: targetStartDate },
+            activeWorkoutPlan.id
+          );
+        } else {
+          await Promise.all(
+            workoutPlans
+              .filter((p) => !p.isTemplate && p.ownerId === firebaseUser.uid && p.status === 'active')
+              .map((p) => saveWorkoutPlan({ ...p, status: 'draft' }, p.id))
+          );
+
+          await saveWorkoutPlan({
+            ownerId: firebaseUser.uid,
+            title: plan.title,
+            goalTag: plan.goalTag,
+            level: plan.level,
+            weeksCount: plan.weeksCount,
+            startDate: targetStartDate,
+            folder: 'AI Plans',
+            isTemplate: false,
+            status: 'active',
+            days: plan.days,
+          });
+          setSelectedPlanDayIndex(0);
+        }
+
+        const checkRecord = {
+          weekKey: targetStartDate,
+          action: (shouldContinue ? 'continue' : 'update') as 'update' | 'continue',
+          note: plan.adaptationNote || plan.coachSummary || '',
+          weekNumber: weekNum,
+        };
+        setLastWeeklyCheckResult(checkRecord);
+        setLastAiGeneratedWorkoutPlan(plan);
+
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(
+              `calotrix_ai_plan_auto_${firebaseUser.uid}_${targetStartDate}_w${weekNum}`,
+              '1'
+            );
+            localStorage.setItem(
+              `calotrix_last_weekly_check_${firebaseUser.uid}`,
+              JSON.stringify(checkRecord)
+            );
+          }
+        } catch {
+          // Ignore storage error
+        }
+
+        if (
+          resolvedCheckMode === 'sunday_check' &&
+          profile.notificationPrefs?.weeklyWorkoutCheck !== false &&
+          profile.notificationPrefs?.plans !== false
+        ) {
+          createNotification({
+            userId: firebaseUser.uid,
+            senderId: firebaseUser.uid,
+            category: 'plans',
+            title: `Sunday Progress Check · Week ${weekNum}`,
+            body: shouldContinue
+              ? plan.adaptationNote ||
+                'Your Mon–Sun progress is steady — continuing your current split for next week.'
+              : plan.adaptationNote ||
+                `AI updated your Mon–Sun workout split for Week ${weekNum} based on your progress.`,
+            targetView: 'client_workout',
+          }).catch(() => {});
+        }
+
+        if (!options?.silent) {
+          showToast(
+            shouldContinue
+              ? `Sunday check complete — continuing your Mon–Sun split`
+              : `Week ${weekNum} AI workout plan updated!`,
+            'success'
+          );
+        }
+        return plan;
+      } catch (err) {
+        if (!options?.silent) {
+          const msg = err instanceof Error ? err.message : 'Could not update your workout plan.';
+          showToast(msg, 'error');
+        }
+        throw err;
+      } finally {
+        weeklyPlanInFlightRef.current = null;
+        setAutoGeneratingWorkoutPlan(false);
+      }
+    })();
+
+    weeklyPlanInFlightRef.current = run;
+    return run;
+  };
+
+  // Mon-Sun cycle: prepare Week 1 after onboarding and automatically run Sunday 1-week progress check every weekend
+  useEffect(() => {
+    if (
+      !firebaseUser ||
+      emailVerificationPending ||
+      !profile?.dpdpConsentAt ||
+      !profile?.onboardingCompleted ||
+      profile.activeMode !== 'client' ||
+      !ownWorkoutPlansLoaded ||
+      profile.activeTrainerId ||
+      activeWorkoutPlan?.trainerId
+    ) {
+      return;
+    }
+
+    const userTz = profile.timezone || DEFAULT_TIMEZONE;
+    const ownNonTemplatePlans = workoutPlans.filter((p) => !p.isTemplate);
+    const weeklyStatus = getWeeklyWorkoutPlanStatus(activeWorkoutPlan, workoutPlans, userTz);
+    const needsInitialPlan = ownNonTemplatePlans.length === 0;
+    const needsWeeklyCheck =
+      activeWorkoutPlan?.folder === 'AI Plans' &&
+      (weeklyStatus.isSundayCheckDue || weeklyStatus.isNewWeekDue);
+
+    if (!needsInitialPlan && !needsWeeklyCheck) return;
+    if (weeklyPlanInFlightRef.current) return;
+
+    const resolvedAttemptDate =
+      needsInitialPlan && weeklyStatus.isSundayToday
+        ? weeklyStatus.nextMondayIso
+        : weeklyStatus.targetStartDate;
+    const attemptKey = `calotrix_ai_plan_auto_${firebaseUser.uid}_${resolvedAttemptDate}_w${weeklyStatus.weekNumber}`;
+    if (autoTriggeredWeekRef.current === attemptKey) return;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage.getItem(attemptKey) === '1') {
+        return;
+      }
+    } catch {
+      // Ignore storage error
+    }
+
+    const timer = setTimeout(() => {
+      if (weeklyPlanInFlightRef.current || autoTriggeredWeekRef.current === attemptKey) return;
+      autoTriggeredWeekRef.current = attemptKey;
+      generateAndActivateWeeklyAiPlan({
+        forceNextWeek: false,
+        silent: true,
+        checkMode: needsInitialPlan ? 'initial' : 'sunday_check',
+      }).catch(() => {});
+    }, 700);
+
+    return () => clearTimeout(timer);
+  }, [
+    firebaseUser,
+    emailVerificationPending,
+    profile?.dpdpConsentAt,
+    profile?.onboardingCompleted,
+    profile?.activeMode,
+    profile?.activeTrainerId,
+    profile?.timezone,
+    ownWorkoutPlansLoaded,
+    workoutPlans,
+    activeWorkoutPlan,
+  ]);
+
   const value: AppContextValue = {
     firebaseUser,
     authLoading,
@@ -1312,6 +1611,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     selectedExercise,
     setSelectedExercise,
     activeWorkoutPlan,
+    selectedPlanDayIndex,
+    setSelectedPlanDayIndex,
+    autoGeneratingWorkoutPlan,
+    lastAiGeneratedWorkoutPlan,
+    lastWeeklyCheckResult,
+    generateAndActivateWeeklyAiPlan,
     selectedClientLink,
     setSelectedClientLink,
     importedDraftText,
@@ -1373,6 +1678,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     onboardingDraft,
     updateOnboardingDraft,
     resetOnboardingDraft,
+    completeSelfOnboarding,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
