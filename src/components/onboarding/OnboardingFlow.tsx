@@ -184,7 +184,7 @@ export const OnboardingFlow: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex-1 flex flex-col justify-center gap-3.5">
+        <div className="flex-1 flex flex-col justify-center pb-12 sm:pb-16 gap-3.5">
           {/* CARD 1: AI COACH (SELF INDIVIDUAL) */}
           <button
             type="button"

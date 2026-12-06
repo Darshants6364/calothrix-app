@@ -454,7 +454,7 @@ export const SelfOnboardingWizard: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex-1 flex flex-col justify-center gap-5">
+        <div className="flex-1 flex flex-col justify-center pb-12 sm:pb-16 gap-5">
           <div className="rounded-[24px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-6 flex flex-col items-center gap-5">
             <div className="flex items-center gap-5">
               <button
@@ -571,7 +571,7 @@ export const SelfOnboardingWizard: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex-1 flex flex-col justify-center gap-3">
+        <div className="flex-1 flex flex-col justify-center pb-12 sm:pb-16 gap-3">
           {sexOptions.map((option) => {
             const active = selectedSex === option.id;
             return (
@@ -667,7 +667,7 @@ export const SelfOnboardingWizard: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col justify-center">
+        <div className="flex-1 flex flex-col justify-center pb-12 sm:pb-16">
           <div className="rounded-[24px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-6 flex flex-col items-center gap-6">
             <div className="flex items-center gap-5">
               <button
@@ -805,7 +805,7 @@ export const SelfOnboardingWizard: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 flex flex-col justify-center gap-3">
+        <div className="flex-1 flex flex-col justify-center pb-12 sm:pb-16 gap-3">
           <div className="rounded-[24px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col items-center gap-5">
             <div className="flex items-center gap-5">
               <button
