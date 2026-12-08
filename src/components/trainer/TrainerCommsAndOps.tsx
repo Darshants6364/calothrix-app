@@ -37,6 +37,7 @@ export const TrainerMessagesView: React.FC = () => {
 
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [activeThreadId, setActiveThreadId] = useState<string>('');
+  const [mobileShowChat, setMobileShowChat] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [broadcastOpen, setBroadcastOpen] = useState(false);
@@ -68,6 +69,15 @@ export const TrainerMessagesView: React.FC = () => {
     const unsub = subscribeChatMessages(activeThreadId, setMessages);
     return () => unsub();
   }, [activeThreadId]);
+
+  useEffect(() => {
+    if (!broadcastOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBroadcastOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [broadcastOpen]);
 
   const currentThread = chatThreads.find((t) => t.id === activeThreadId) || null;
   const visibleThreads = chatThreads.filter((t) =>
@@ -103,13 +113,17 @@ export const TrainerMessagesView: React.FC = () => {
     <TrainerShell activeView="trainer_messages" title="Messages">
       <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 h-[calc(100vh-140px)] min-h-[520px]">
         {/* Thread List */}
-        <aside className="lg:col-span-4 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-3 overflow-y-auto">
+        <aside
+          className={`lg:col-span-4 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex-col gap-3 overflow-y-auto ${
+            mobileShowChat && currentThread ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex gap-1">
               <button
                 type="button"
                 onClick={() => setFilter('all')}
-                className={`px-2.5 py-1 rounded-full text-label-sm ${
+                className={`min-h-[36px] px-2.5 py-1 rounded-md text-label-sm ${
                   filter === 'all' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold' : ''
                 }`}
               >
@@ -118,7 +132,7 @@ export const TrainerMessagesView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setFilter('unread')}
-                className={`px-2.5 py-1 rounded-full text-label-sm ${
+                className={`min-h-[36px] px-2.5 py-1 rounded-md text-label-sm ${
                   filter === 'unread' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold' : ''
                 }`}
               >
@@ -128,7 +142,7 @@ export const TrainerMessagesView: React.FC = () => {
             <button
               type="button"
               onClick={() => setBroadcastOpen(true)}
-              className="px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold"
+              className="min-h-[36px] px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold"
             >
               Broadcast
             </button>
@@ -143,7 +157,10 @@ export const TrainerMessagesView: React.FC = () => {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setActiveThreadId(t.id)}
+                onClick={() => {
+                  setActiveThreadId(t.id);
+                  setMobileShowChat(true);
+                }}
                 className={`p-3 rounded-md text-left flex items-center gap-3 border ${
                   t.id === activeThreadId
                     ? 'border-light-primary dark:border-dark-primary bg-light-surface-raised dark:bg-dark-surface-raised'
@@ -152,10 +169,12 @@ export const TrainerMessagesView: React.FC = () => {
               >
                 <Avatar name={t.clientName} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex justify-between items-center">
+                  <div className="flex justify-between items-center gap-2">
                     <p className="font-headline text-title-md truncate">{t.clientName}</p>
                     {(t.unreadForTrainer || 0) > 0 && (
-                      <span className="w-2.5 h-2.5 rounded-full bg-light-primary dark:bg-dark-primary" />
+                      <span className="px-1.5 py-0.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold tabular-nums shrink-0">
+                        {t.unreadForTrainer}
+                      </span>
                     )}
                   </div>
                   <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
@@ -168,7 +187,11 @@ export const TrainerMessagesView: React.FC = () => {
         </aside>
 
         {/* Active Conversation */}
-        <section className="lg:col-span-8 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex flex-col overflow-hidden">
+        <section
+          className={`lg:col-span-8 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex-col overflow-hidden ${
+            mobileShowChat && currentThread ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           {!currentThread ? (
             <div className="flex-1 flex items-center justify-center p-6 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
               Select a client conversation to start messaging.
@@ -176,6 +199,15 @@ export const TrainerMessagesView: React.FC = () => {
           ) : (
             <>
               <header className="px-4 py-3 border-b border-light-border dark:border-dark-border flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMobileShowChat(false)}
+                  aria-label="Back to thread list"
+                  className="lg:hidden min-h-[40px] px-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center gap-1 text-label-sm font-medium shrink-0"
+                >
+                  <Icon name="arrow_back" className="text-[18px]" />
+                  <span>Threads</span>
+                </button>
                 <Avatar name={currentThread.clientName} />
                 <div>
                   <h2 className="font-headline text-title-md">{currentThread.clientName}</h2>
@@ -292,12 +324,22 @@ export const TrainerMessagesView: React.FC = () => {
       </div>
 
       {broadcastOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBroadcastOpen(false);
+          }}
+        >
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="broadcast-modal-title"
             onSubmit={handleBroadcast}
             className="w-full max-w-md rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4"
           >
-            <h2 className="font-headline text-headline-lg">Broadcast to {activeClients.length} clients</h2>
+            <h2 id="broadcast-modal-title" className="font-headline text-headline-lg">
+              Broadcast to {activeClients.length} clients
+            </h2>
             <textarea
               rows={4}
               required
@@ -418,9 +460,12 @@ export const TrainerEarningsView: React.FC = () => {
             type="submit"
             className="px-4 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
           >
-            + Add entry
+            + Log pending referral
           </button>
         </form>
+        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary -mt-3">
+          Logged entries start in Active review status and settle to Paid once subscription payment verification completes.
+        </p>
 
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border overflow-hidden">
           <table className="w-full text-left border-collapse">

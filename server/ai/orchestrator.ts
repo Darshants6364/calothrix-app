@@ -10,6 +10,7 @@ import {
   estimateGeminiCost,
   logAiExecutionError,
   readAppLimitsWithCallerToken,
+  recordAiUsageEvent,
   type AppLimitsPayload,
 } from '../services/aiUsageService.ts';
 import { readCallerSafetyProfile } from '../services/authPermissionsService.ts';
@@ -212,6 +213,9 @@ export async function callGeminiWithResilience<T>(params: {
 export interface ExecuteAiTaskParams<TOutput> {
   task: AiTaskName;
   uid: string;
+  trainerId?: string;
+  targetUserId?: string;
+  requestId?: string;
   authHeader?: string;
   promptVersion: string;
   rateLimit?: {
@@ -258,11 +262,30 @@ export async function executeStructuredAiTask<TOutput>(
       const msg = params.rateLimit.limitMessage
         ? params.rateLimit.limitMessage(rate.retryAfterSec)
         : `Please wait ${rate.retryAfterSec}s before making another request.`;
+      recordAiUsageEvent({
+        requestId: params.requestId,
+        task: params.task,
+        uid: params.uid,
+        trainerId: params.trainerId,
+        targetUserId: params.targetUserId,
+        model: modelCfg.primaryModel,
+        promptVersion: params.promptVersion,
+        promptTokens: 0,
+        outputTokens: 0,
+        estimatedCostUsd: 0,
+        estimatedCostInr: 0,
+        latencyMs: Date.now() - startMs,
+        status: 'failure',
+        statusCode: 429,
+        quotaConsumed: false,
+        errorCode: 'RATE_LIMITED',
+      });
       throw new AiServiceError(429, msg);
     }
   }
 
   let selectedModel = modelCfg.primaryModel;
+  let quotaConsumed = false;
   try {
     const [limits, callerProfile] = await Promise.all([
       readAppLimitsWithCallerToken(params.authHeader),
@@ -282,6 +305,7 @@ export async function executeStructuredAiTask<TOutput>(
           : `Weekly free AI limit reached (${quota.limit}/week). Upgrade to Pro for unlimited AI access.`;
         throw new AiServiceError(429, msg);
       }
+      quotaConsumed = !callerProfile.isPro;
     }
 
     const ai = getGeminiClient();
@@ -314,12 +338,34 @@ export async function executeStructuredAiTask<TOutput>(
     }
 
     const cost = estimateGeminiCost(response.usageMetadata, selectedModel);
+    const latencyMs = Date.now() - startMs;
+    recordAiUsageEvent({
+      requestId: params.requestId,
+      task: params.task,
+      uid: params.uid,
+      trainerId: params.trainerId,
+      targetUserId: params.targetUserId,
+      model: selectedModel,
+      promptVersion: params.promptVersion,
+      promptTokens: cost.promptTokens,
+      outputTokens: cost.outputTokens,
+      estimatedCostUsd: cost.estimatedCostUsd,
+      estimatedCostInr: cost.estimatedCostInr,
+      latencyMs,
+      status: 'success',
+      statusCode: 200,
+      quotaConsumed,
+    });
+
     return {
       data: validated.data,
       usage: {
         model: selectedModel,
         promptVersion: params.promptVersion,
-        latencyMs: Date.now() - startMs,
+        latencyMs,
+        ...(params.trainerId ? { trainerId: params.trainerId } : {}),
+        status: 'success',
+        quotaConsumed,
         ...cost,
       },
       limits,
@@ -327,9 +373,40 @@ export async function executeStructuredAiTask<TOutput>(
     };
   } catch (err) {
     const formatted = formatGeminiApiError(err, params.fallbackErrorMessage);
+    const latencyMs = Date.now() - startMs;
+    const errorCode =
+      formatted.statusCode === 429
+        ? 'QUOTA_OR_RATE_LIMIT'
+        : formatted.statusCode === 504
+          ? 'TIMEOUT'
+          : formatted.statusCode === 503
+            ? 'SERVICE_UNAVAILABLE'
+            : formatted.statusCode === 502
+              ? 'INVALID_STRUCTURED_OUTPUT'
+              : 'AI_EXECUTION_ERROR';
+
+    recordAiUsageEvent({
+      requestId: params.requestId,
+      task: params.task,
+      uid: params.uid,
+      trainerId: params.trainerId,
+      targetUserId: params.targetUserId,
+      model: selectedModel,
+      promptVersion: params.promptVersion,
+      promptTokens: 0,
+      outputTokens: 0,
+      estimatedCostUsd: 0,
+      estimatedCostInr: 0,
+      latencyMs,
+      status: 'failure',
+      statusCode: formatted.statusCode,
+      quotaConsumed: false,
+      errorCode,
+    });
     logAiExecutionError({
       task: params.task,
       uid: params.uid,
+      trainerId: params.trainerId,
       model: selectedModel,
       promptVersion: params.promptVersion,
       statusCode: formatted.statusCode,

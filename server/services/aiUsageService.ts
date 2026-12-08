@@ -31,14 +31,75 @@ export interface AiErrorLogEntry {
   timestamp: string;
   task: AiTaskName;
   uid?: string;
+  trainerId?: string;
   model?: string;
   promptVersion?: string;
   statusCode: number;
   message: string;
 }
 
+export interface AiUsageTelemetryEntry {
+  timestamp: string;
+  requestId?: string;
+  task: AiTaskName;
+  uid: string;
+  trainerId?: string;
+  targetUserId?: string;
+  model: string;
+  promptVersion?: string;
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  estimatedCostInr: number;
+  latencyMs: number;
+  status: 'success' | 'failure';
+  statusCode: number;
+  quotaConsumed: boolean;
+  errorCode?: string;
+}
+
+export interface AiUsageTelemetrySummary {
+  totalRequests: number;
+  successCount: number;
+  failureCount: number;
+  failureRatePct: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  totalCostInr: number;
+  quotaConsumedCount: number;
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  byModel: Array<{
+    model: string;
+    requests: number;
+    failures: number;
+    tokens: number;
+    costInr: number;
+    avgLatencyMs: number;
+  }>;
+  byTask: Array<{
+    task: AiTaskName;
+    requests: number;
+    failures: number;
+    tokens: number;
+    costInr: number;
+    avgLatencyMs: number;
+  }>;
+  byTrainer: Array<{
+    trainerId: string;
+    requests: number;
+    failures: number;
+    tokens: number;
+    costInr: number;
+  }>;
+  recentEvents: AiUsageTelemetryEntry[];
+}
+
 const rateBuckets = new Map<string, number[]>();
 const recentAiErrors: AiErrorLogEntry[] = [];
+const recentAiTelemetry: AiUsageTelemetryEntry[] = [];
+const MAX_TELEMETRY_BUFFER = 500;
 
 export function checkUserRateLimit(
   bucketKey: string,
@@ -62,6 +123,7 @@ export function checkUserRateLimit(
 export function resetRateLimitsForTests(): void {
   rateBuckets.clear();
   recentAiErrors.length = 0;
+  recentAiTelemetry.length = 0;
 }
 
 export async function readAppLimitsWithCallerToken(authHeader?: string): Promise<AppLimitsPayload> {
@@ -146,6 +208,144 @@ export function estimateGeminiCost(
   return { promptTokens, outputTokens, estimatedCostUsd: usd, estimatedCostInr: inr };
 }
 
+export function recordAiUsageEvent(
+  entry: Omit<AiUsageTelemetryEntry, 'timestamp' | 'totalTokens'>
+): AiUsageTelemetryEntry {
+  const totalTokens = Math.max(0, entry.promptTokens) + Math.max(0, entry.outputTokens);
+  const full: AiUsageTelemetryEntry = {
+    ...entry,
+    totalTokens,
+    latencyMs: Math.max(0, Math.round(entry.latencyMs)),
+    timestamp: new Date().toISOString(),
+  };
+  recentAiTelemetry.push(full);
+  if (recentAiTelemetry.length > MAX_TELEMETRY_BUFFER) {
+    recentAiTelemetry.shift();
+  }
+  return full;
+}
+
+export function getAiUsageTelemetry(): AiUsageTelemetrySummary {
+  const totalRequests = recentAiTelemetry.length;
+  let successCount = 0;
+  let failureCount = 0;
+  let totalTokens = 0;
+  let totalCostUsd = 0;
+  let totalCostInr = 0;
+  let quotaConsumedCount = 0;
+  const latencies: number[] = [];
+
+  const modelMap = new Map<
+    string,
+    { requests: number; failures: number; tokens: number; costInr: number; latencySum: number }
+  >();
+  const taskMap = new Map<
+    AiTaskName,
+    { requests: number; failures: number; tokens: number; costInr: number; latencySum: number }
+  >();
+  const trainerMap = new Map<
+    string,
+    { requests: number; failures: number; tokens: number; costInr: number }
+  >();
+
+  for (const item of recentAiTelemetry) {
+    if (item.status === 'success') successCount += 1;
+    else failureCount += 1;
+    totalTokens += item.totalTokens;
+    totalCostUsd += item.estimatedCostUsd;
+    totalCostInr += item.estimatedCostInr;
+    if (item.quotaConsumed) quotaConsumedCount += 1;
+    latencies.push(item.latencyMs);
+
+    const m = modelMap.get(item.model) || {
+      requests: 0,
+      failures: 0,
+      tokens: 0,
+      costInr: 0,
+      latencySum: 0,
+    };
+    m.requests += 1;
+    if (item.status === 'failure') m.failures += 1;
+    m.tokens += item.totalTokens;
+    m.costInr += item.estimatedCostInr;
+    m.latencySum += item.latencyMs;
+    modelMap.set(item.model, m);
+
+    const t = taskMap.get(item.task) || {
+      requests: 0,
+      failures: 0,
+      tokens: 0,
+      costInr: 0,
+      latencySum: 0,
+    };
+    t.requests += 1;
+    if (item.status === 'failure') t.failures += 1;
+    t.tokens += item.totalTokens;
+    t.costInr += item.estimatedCostInr;
+    t.latencySum += item.latencyMs;
+    taskMap.set(item.task, t);
+
+    if (item.trainerId) {
+      const tr = trainerMap.get(item.trainerId) || {
+        requests: 0,
+        failures: 0,
+        tokens: 0,
+        costInr: 0,
+      };
+      tr.requests += 1;
+      if (item.status === 'failure') tr.failures += 1;
+      tr.tokens += item.totalTokens;
+      tr.costInr += item.estimatedCostInr;
+      trainerMap.set(item.trainerId, tr);
+    }
+  }
+
+  latencies.sort((a, b) => a - b);
+  const avgLatencyMs =
+    latencies.length > 0
+      ? Math.round(latencies.reduce((sum, l) => sum + l, 0) / latencies.length)
+      : 0;
+  const p95Idx = latencies.length > 0 ? Math.min(latencies.length - 1, Math.floor(latencies.length * 0.95)) : 0;
+  const p95LatencyMs = latencies.length > 0 ? latencies[p95Idx] : 0;
+
+  return {
+    totalRequests,
+    successCount,
+    failureCount,
+    failureRatePct: totalRequests > 0 ? Number(((failureCount / totalRequests) * 100).toFixed(1)) : 0,
+    totalTokens,
+    totalCostUsd: Number(totalCostUsd.toFixed(6)),
+    totalCostInr: Number(totalCostInr.toFixed(4)),
+    quotaConsumedCount,
+    avgLatencyMs,
+    p95LatencyMs,
+    byModel: Array.from(modelMap.entries()).map(([model, v]) => ({
+      model,
+      requests: v.requests,
+      failures: v.failures,
+      tokens: v.tokens,
+      costInr: Number(v.costInr.toFixed(4)),
+      avgLatencyMs: Math.round(v.latencySum / v.requests),
+    })),
+    byTask: Array.from(taskMap.entries()).map(([task, v]) => ({
+      task,
+      requests: v.requests,
+      failures: v.failures,
+      tokens: v.tokens,
+      costInr: Number(v.costInr.toFixed(4)),
+      avgLatencyMs: Math.round(v.latencySum / v.requests),
+    })),
+    byTrainer: Array.from(trainerMap.entries()).map(([trainerId, v]) => ({
+      trainerId,
+      requests: v.requests,
+      failures: v.failures,
+      tokens: v.tokens,
+      costInr: Number(v.costInr.toFixed(4)),
+    })),
+    recentEvents: recentAiTelemetry.slice(-50).reverse(),
+  };
+}
+
 export function logAiExecutionError(entry: Omit<AiErrorLogEntry, 'timestamp'>): void {
   const full: AiErrorLogEntry = {
     ...entry,
@@ -156,7 +356,18 @@ export function logAiExecutionError(entry: Omit<AiErrorLogEntry, 'timestamp'>): 
     recentAiErrors.shift();
   }
   console.error(
-    `[AI:${full.task}] (${full.statusCode}) model=${full.model || 'n/a'} prompt=${full.promptVersion || 'n/a'} uid=${full.uid || 'anon'} :: ${full.message}`
+    JSON.stringify({
+      level: 'error',
+      event: 'ai_execution_error',
+      timestamp: full.timestamp,
+      task: full.task,
+      statusCode: full.statusCode,
+      model: full.model || 'n/a',
+      promptVersion: full.promptVersion || 'n/a',
+      uid: full.uid || 'anon',
+      trainerId: full.trainerId || undefined,
+      message: full.message,
+    })
   );
 }
 

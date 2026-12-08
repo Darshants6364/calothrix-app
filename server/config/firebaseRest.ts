@@ -23,11 +23,28 @@ export function isSafeDocId(val: string): boolean {
   return /^[a-zA-Z0-9_\-]{3,128}$/.test(val);
 }
 
-export function parseFirestoreInt(field: Record<string, unknown> | undefined): number | null {
+export function parseFirestoreNumber(field: Record<string, unknown> | undefined): number | null {
   if (!field) return null;
-  if (typeof field.integerValue === 'string') return Number(field.integerValue);
-  if (typeof field.doubleValue === 'number') return field.doubleValue;
+  if (typeof field.integerValue === 'string') {
+    const n = Number(field.integerValue);
+    return Number.isFinite(n) ? n : null;
+  }
+  if (typeof field.integerValue === 'number') {
+    return Number.isFinite(field.integerValue) ? field.integerValue : null;
+  }
+  if (typeof field.doubleValue === 'number') {
+    return Number.isFinite(field.doubleValue) ? field.doubleValue : null;
+  }
+  if (typeof field.doubleValue === 'string') {
+    const n = Number(field.doubleValue);
+    return Number.isFinite(n) ? n : null;
+  }
   return null;
+}
+
+export function parseFirestoreInt(field: Record<string, unknown> | undefined): number | null {
+  const num = parseFirestoreNumber(field);
+  return num !== null ? Math.round(num) : null;
 }
 
 export function parseFirestoreBool(field: Record<string, unknown> | undefined): boolean | null {
@@ -39,6 +56,44 @@ export function parseFirestoreBool(field: Record<string, unknown> | undefined): 
 export function parseFirestoreString(field: Record<string, unknown> | undefined): string {
   if (!field) return '';
   return typeof field.stringValue === 'string' ? field.stringValue : '';
+}
+
+export function parseFirestoreTimestampIso(field: Record<string, unknown> | undefined): string {
+  if (!field) return '';
+  if (typeof field.timestampValue === 'string') return field.timestampValue;
+  if (typeof field.stringValue === 'string') return field.stringValue;
+  return '';
+}
+
+export function decodeFirestoreValue(val: Record<string, unknown> | undefined): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('nullValue' in val) return null;
+  if ('stringValue' in val) return String(val.stringValue ?? '');
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return String(val.timestampValue ?? '');
+  if ('arrayValue' in val && val.arrayValue && typeof val.arrayValue === 'object') {
+    const arr = (val.arrayValue as { values?: Array<Record<string, unknown>> }).values;
+    return Array.isArray(arr) ? arr.map((item) => decodeFirestoreValue(item)) : [];
+  }
+  if ('mapValue' in val && val.mapValue && typeof val.mapValue === 'object') {
+    const fields = (val.mapValue as { fields?: FirestoreFields }).fields;
+    return fields ? decodeFirestoreFields(fields) : {};
+  }
+  return undefined;
+}
+
+export function decodeFirestoreFields(fields: FirestoreFields | undefined): Record<string, unknown> {
+  if (!fields || typeof fields !== 'object') return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(fields)) {
+    const decoded = decodeFirestoreValue(val);
+    if (decoded !== undefined) {
+      out[key] = decoded;
+    }
+  }
+  return out;
 }
 
 export async function fetchFirestoreDocRest(

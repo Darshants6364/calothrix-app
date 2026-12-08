@@ -51,6 +51,43 @@ export async function initCapacitorBridge(): Promise<void> {
   }
 }
 
+export interface PushNotificationReadiness {
+  platform: string;
+  isNative: boolean;
+  supported: boolean;
+  permissionState: 'granted' | 'denied' | 'default' | 'unsupported' | 'native_pending_plugin';
+}
+
+export function getPushNotificationReadiness(): PushNotificationReadiness {
+  const isNative = Capacitor.isNativePlatform();
+  const platform = Capacitor.getPlatform();
+
+  if (isNative) {
+    return {
+      platform,
+      isNative: true,
+      supported: true,
+      permissionState: 'native_pending_plugin',
+    };
+  }
+
+  if (typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator) {
+    return {
+      platform,
+      isNative: false,
+      supported: true,
+      permissionState: window.Notification.permission,
+    };
+  }
+
+  return {
+    platform,
+    isNative: false,
+    supported: false,
+    permissionState: 'unsupported',
+  };
+}
+
 export async function syncNativeStatusBar(isDark: boolean): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {

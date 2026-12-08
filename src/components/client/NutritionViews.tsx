@@ -14,24 +14,44 @@ import {
   setWaterMlLog,
   toggleFoodFavorite,
   toggleRecipeBookmark,
+  updateSavedMeal,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
 import { uploadMediaFile } from '../../services/storageService.ts';
 import {
   AiDetectedFoodItem,
   BLUEPRINT_LIMITS,
+  BudgetPreference,
   DEFAULT_MEAL_SLOTS,
+  DietCustomizationLevel,
   EXTRA_MEAL_SLOT_PRESETS,
+  FoodAllergenTag,
   FoodItem,
+  FoodReliabilityLabel,
   MealLog,
   MealSlot,
   MealSlotConfig,
+  PreparationState,
   RecipeIngredientItem,
   SavedMeal,
   SavedMealItem,
+  SmartMealRecommendation,
 } from '../../types/calotrix.ts';
 import { compressImageFile, dateOffsetIso, formatReadableDate, todayDateIso } from '../../utils/image.ts';
-import { ClientBottomNav, Icon, MediaImage } from '../shared/CommonUI.tsx';
+import {
+  ALL_FOOD_ALLERGENS,
+  COMMON_DIET_TYPES,
+  estimateFoodFiberG,
+  findSmartMealSubstitutions,
+  generateSmartMealRecommendations,
+  inferPreparationState,
+  isFoodCompatibleWithProfile,
+  isTextCompatibleWithDietAndAllergies,
+  rawVsCookedConversion,
+  substituteSavedMeal,
+  type UserNutritionPreferences,
+} from '../../utils/nutritionIntelligence.ts';
+import { ClientBottomNav, ConfirmDialog, Icon, MediaImage } from '../shared/CommonUI.tsx';
 import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
 
 function toSlotSlug(label: string): string {
@@ -54,18 +74,57 @@ export const ClientNutritionView: React.FC<{
     selectedDate,
     setSelectedDate,
     mealLogs,
+    savedMeals,
+    recipes,
+    allFoods,
     mealSlotConfigs,
     waterLogs,
-    dietPlans,
+    dietResolution,
+    nutritionReport,
+    generatingDietPlan,
+    generateAndActivateAiDietPlan,
+    weeklySummaries,
     clientLinks,
     setSelectedMealSlot,
     setMealSwapContext,
     setCurrentView,
+    openAiAssistant,
     showToast,
   } = useApp();
 
   const [mode, setMode] = useState<'eaten' | 'plan'>('eaten');
+  const [planDayIdx, setPlanDayIdx] = useState(0);
   const [slotEditorOpen, setSlotEditorOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [intelOpen, setIntelOpen] = useState(false);
+  const [dietGenOpen, setDietGenOpen] = useState(false);
+
+  const [dietTypeDraft, setDietTypeDraft] = useState<string>(
+    profile?.dietType || 'Mixed'
+  );
+  const [allergiesDraft, setAllergiesDraft] = useState<string[]>(profile?.foodAllergies || []);
+  const [dislikedDraft, setDislikedDraft] = useState<string>(
+    (profile?.dislikedFoods || []).join(', ')
+  );
+  const [pantryDraft, setPantryDraft] = useState<string>(
+    (profile?.availableIngredients || []).join(', ')
+  );
+  const [budgetDraft, setBudgetDraft] = useState<BudgetPreference>(
+    profile?.budgetPreference || 'balanced'
+  );
+  const [budgetInrDraft, setBudgetInrDraft] = useState<string>(
+    profile?.dailyFoodBudgetInr ? String(profile.dailyFoodBudgetInr) : ''
+  );
+  const [savingPrefs, setSavingPrefs] = useState(false);
+
+  // AI Diet Plan Generator inputs
+  const [genGoal, setGenGoal] = useState<string>(profile?.goal || 'lose_fat');
+  const [genMode, setGenMode] = useState<DietCustomizationLevel>('beginner');
+  const [genMealsCount, setGenMealsCount] = useState<number>(
+    profile?.mealsPerDayPreference || 4
+  );
+  const [genNotes, setGenNotes] = useState<string>('');
+
   const [draftSlots, setDraftSlots] = useState<MealSlotConfig[]>(mealSlotConfigs);
   const [customSlotName, setCustomSlotName] = useState('');
   const [customSlotTime, setCustomSlotTime] = useState('9:30 pm');
@@ -74,6 +133,18 @@ export const ClientNutritionView: React.FC<{
   const { limits } = useEntitlements();
   const today = selectedDate || todayDateIso();
   const activeLink = clientLinks.find((l) => l.status === 'active');
+
+  const userPrefs: UserNutritionPreferences = useMemo(
+    () => ({
+      dietType: profile?.dietType || 'Mixed',
+      foodAllergies: profile?.foodAllergies,
+      dislikedFoods: profile?.dislikedFoods,
+      availableIngredients: profile?.availableIngredients,
+      budgetPreference: profile?.budgetPreference,
+      dailyFoodBudgetInr: profile?.dailyFoodBudgetInr,
+    }),
+    [profile]
+  );
 
   const weekDates = useMemo(() => {
     return [-3, -2, -1, 0, 1, 2, 3].map((offset) => {
@@ -103,8 +174,8 @@ export const ClientNutritionView: React.FC<{
     [mealLogs, today, historyCutoff]
   );
 
-  const assignedDiet = dietPlans.find((d) => !d.isTemplate && d.status === 'active');
-  const dayPlan = assignedDiet?.days?.[0];
+  const assignedDiet = dietResolution.activePlan;
+  const dayPlan = assignedDiet?.days?.[planDayIdx] || assignedDiet?.days?.[0];
 
   const effectiveSlots = useMemo<MealSlotConfig[]>(() => {
     const map = new Map<string, MealSlotConfig>();
@@ -138,8 +209,23 @@ export const ClientNutritionView: React.FC<{
           protein: acc.protein + m.protein,
           carbs: acc.carbs + m.carbs,
           fat: acc.fat + m.fat,
+          fiber: Number(
+            (
+              acc.fiber +
+              (typeof m.fiber === 'number'
+                ? m.fiber
+                : estimateFoodFiberG({
+                    name: m.foodName,
+                    servingLabel: m.servingLabel,
+                    calories: m.calories,
+                    protein: m.protein,
+                    carbs: m.carbs,
+                    fat: m.fat,
+                  }))
+            ).toFixed(1)
+          ),
         }),
-        { calories: 0, protein: 0, carbs: 0, fat: 0 }
+        { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 }
       ),
     [dayLogs]
   );
@@ -152,18 +238,122 @@ export const ClientNutritionView: React.FC<{
           protein: acc.protein + m.protein,
           carbs: acc.carbs + m.carbs,
           fat: acc.fat + m.fat,
+          fiber: Number(
+            (
+              acc.fiber +
+              (typeof m.fiber === 'number'
+                ? m.fiber
+                : estimateFoodFiberG({
+                    name: m.summary,
+                    servingLabel: '1 serving',
+                    calories: m.calories,
+                    protein: m.protein,
+                    carbs: m.carbs,
+                    fat: m.fat,
+                  }))
+            ).toFixed(1)
+          ),
         }),
-        { calories: 0, protein: 0, carbs: 0, fat: 0 }
+        { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 }
       ),
     [dayPlan]
   );
 
   const shownTotals = mode === 'plan' && dayPlan ? planTotals : eatenTotals;
   const calTarget = profile?.calorieTarget || 2200;
+  const fiberTarget = profile?.fiberTargetG || assignedDiet?.targetFiberG || 28;
   const waterStats = getWaterLogStats(
     waterLogs.find((w) => w.logDate === today) || null,
     profile?.waterGoalMl
   );
+
+  const smartRecSlot: MealSlot = useMemo(() => {
+    const hr = new Date().getHours();
+    return hr < 11 ? 'breakfast' : hr < 15 ? 'lunch' : hr < 19 ? 'snack' : 'dinner';
+  }, []);
+
+  const smartRecommendations = useMemo(() => {
+    return generateSmartMealRecommendations({
+      remainingCalories: Math.max(150, calTarget - eatenTotals.calories),
+      remainingProtein: Math.max(0, (profile?.proteinTarget || 140) - eatenTotals.protein),
+      remainingCarbs: Math.max(0, (profile?.carbsTarget || 250) - eatenTotals.carbs),
+      remainingFat: Math.max(0, (profile?.fatTarget || 70) - eatenTotals.fat),
+      remainingFiber: Math.max(0, Math.round(fiberTarget - eatenTotals.fiber)),
+      slot: smartRecSlot,
+      catalogFoods: allFoods,
+      savedMeals,
+      recipes,
+      mealHistory: mealLogs,
+      activeDietPlan: assignedDiet,
+      preferences: userPrefs,
+      limit: 3,
+    });
+  }, [
+    calTarget,
+    eatenTotals,
+    profile,
+    fiberTarget,
+    smartRecSlot,
+    allFoods,
+    savedMeals,
+    recipes,
+    mealLogs,
+    assignedDiet,
+    userPrefs,
+  ]);
+
+  const handleSavePreferences = async () => {
+    if (!firebaseUser) return;
+    setSavingPrefs(true);
+    try {
+      const cleanList = (txt: string) =>
+        txt
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const parsedBudget = budgetInrDraft.trim() ? Math.max(50, Math.round(Number(budgetInrDraft) || 0)) : undefined;
+      await updateUserProfile(firebaseUser.uid, {
+        dietType: dietTypeDraft,
+        foodAllergies: allergiesDraft,
+        dislikedFoods: cleanList(dislikedDraft),
+        availableIngredients: cleanList(pantryDraft),
+        budgetPreference: budgetDraft,
+        ...(parsedBudget ? { dailyFoodBudgetInr: parsedBudget } : {}),
+      });
+      setPrefsOpen(false);
+      showToast('Dietary preferences & allergies updated', 'success');
+    } catch {
+      showToast('Could not update preferences.', 'error');
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleQuickLogRec = async (rec: SmartMealRecommendation) => {
+    if (!firebaseUser) return;
+    await createMealLog({
+      userId: firebaseUser.uid,
+      trainerId: activeLink?.trainerId || '',
+      sharedWithTrainer: Boolean(activeLink?.shareFood),
+      logDate: today,
+      mealSlot: smartRecSlot,
+      matchedFoodId: rec.foodId,
+      foodName: rec.name,
+      servingLabel: rec.servingLabel,
+      quantity: 1,
+      calories: rec.calories,
+      protein: rec.protein,
+      carbs: rec.carbs,
+      fat: rec.fat,
+      fiber: rec.fiber,
+      preparationState: rec.preparationState,
+      reliabilityLabel: rec.reliabilityLabel,
+      isEstimate: rec.isEstimate,
+      source: rec.kind === 'saved_meal' ? 'saved_meal' : rec.kind === 'recipe' ? 'recipe' : 'manual',
+      status: 'logged',
+    });
+    showToast(`Logged ${rec.name} (${rec.calories} kcal)`, 'success');
+  };
 
   const handleDeleteLog = async (item: MealLog) => {
     await deleteMealLog(item.id);
@@ -224,6 +414,20 @@ export const ClientNutritionView: React.FC<{
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                openAiAssistant({
+                  topic: 'nutrition',
+                  initialPrompt: 'What should I eat today to hit my calorie and protein targets?',
+                })
+              }
+              aria-label="Ask AI nutrition coach"
+              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1"
+            >
+              <Icon name="psychology" className="text-[18px]" />
+              <span>AI Coach</span>
+            </button>
             <button
               type="button"
               onClick={() => setCurrentView('client_create_recipe')}
@@ -293,6 +497,33 @@ export const ClientNutritionView: React.FC<{
       </header>
 
       <main className="px-page-margin pb-28 flex-1 flex flex-col gap-gutter-md">
+        {(() => {
+          const pendingDietAdaptive = weeklySummaries.find(
+            (w) => w.approvalStatus === 'pending' && w.proposedDietPlanId
+          );
+          if (!pendingDietAdaptive) return null;
+          return (
+            <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary/50 dark:border-dark-primary/50 p-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text">
+                  Weekly adaptive diet draft ({pendingDietAdaptive.nutritionAdaptation.targetKcal} kcal · P{' '}
+                  {pendingDietAdaptive.nutritionAdaptation.targetProtein}g)
+                </p>
+                <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  Current active targets stay untouched until reviewed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCurrentView('client_progress')}
+                className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
+              >
+                Review
+              </button>
+            </section>
+          );
+        })()}
+
         {/* Daily Summary Strip */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
           <div className="flex items-baseline justify-between">
@@ -314,33 +545,65 @@ export const ClientNutritionView: React.FC<{
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-light-border dark:border-dark-border">
+          <div className="grid grid-cols-4 gap-2 pt-2 border-t border-light-border dark:border-dark-border">
             <div>
               <span className="text-label-sm text-light-protein dark:text-dark-protein">Protein</span>
-              <p className="font-headline text-title-md tabular-nums">
-                {shownTotals.protein} / {profile?.proteinTarget || 140} g
+              <p className="font-headline text-label-md tabular-nums">
+                {shownTotals.protein}/{profile?.proteinTarget || 140}g
               </p>
             </div>
             <div>
               <span className="text-label-sm text-light-carbs dark:text-dark-carbs">Carbs</span>
-              <p className="font-headline text-title-md tabular-nums">
-                {shownTotals.carbs} / {profile?.carbsTarget || 250} g
+              <p className="font-headline text-label-md tabular-nums">
+                {shownTotals.carbs}/{profile?.carbsTarget || 250}g
               </p>
             </div>
             <div>
               <span className="text-label-sm text-light-fat dark:text-dark-fat">Fat</span>
-              <p className="font-headline text-title-md tabular-nums">
-                {shownTotals.fat} / {profile?.fatTarget || 70} g
+              <p className="font-headline text-label-md tabular-nums">
+                {shownTotals.fat}/{profile?.fatTarget || 70}g
+              </p>
+            </div>
+            <div>
+              <span className="text-label-sm text-light-success dark:text-dark-success">Fiber</span>
+              <p className="font-headline text-label-md tabular-nums">
+                {Math.round(shownTotals.fiber)}/{fiberTarget}g
               </p>
             </div>
           </div>
         </section>
 
-        {/* Meal slot controls */}
-        <div className="flex items-center justify-between px-1">
-          <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-            {effectiveSlots.length} meal slots
-          </span>
+        {/* Meal slot, Preferences & Intelligence controls */}
+        <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDietTypeDraft(profile?.dietType || 'Mixed');
+                setAllergiesDraft(profile?.foodAllergies || []);
+                setDislikedDraft((profile?.dislikedFoods || []).join(', '));
+                setPantryDraft((profile?.availableIngredients || []).join(', '));
+                setBudgetDraft(profile?.budgetPreference || 'balanced');
+                setBudgetInrDraft(profile?.dailyFoodBudgetInr ? String(profile.dailyFoodBudgetInr) : '');
+                setPrefsOpen((v) => !v);
+              }}
+              className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text inline-flex items-center gap-1"
+            >
+              <Icon name="tune" className="text-[16px]" />
+              <span>
+                {userPrefs.dietType}
+                {userPrefs.foodAllergies?.length ? ` · ${userPrefs.foodAllergies.length} allergy` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIntelOpen((v) => !v)}
+              className="text-label-sm font-medium text-light-text-secondary dark:text-dark-text-secondary inline-flex items-center gap-1"
+            >
+              <Icon name="insights" className="text-[16px]" />
+              <span>Insights ({nutritionReport.insights.length})</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -350,9 +613,362 @@ export const ClientNutritionView: React.FC<{
             className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text inline-flex items-center gap-1"
           >
             <Icon name="schedule" className="text-[16px]" />
-            <span>{slotEditorOpen ? 'Close slots' : 'Edit slots & times'}</span>
+            <span>{slotEditorOpen ? 'Close slots' : 'Edit slots'}</span>
           </button>
         </div>
+
+        {/* Inline Dietary Preferences, Allergies, Pantry & Budget */}
+        {prefsOpen && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-md">Dietary prefs, allergies &amp; kitchen</h2>
+              <button type="button" onClick={() => setPrefsOpen(false)} aria-label="Close preferences">
+                <Icon name="close" className="text-[18px]" />
+              </button>
+            </div>
+            <label className="flex flex-col gap-1 text-label-sm">
+              Dietary preference
+              <select
+                value={dietTypeDraft}
+                onChange={(e) => setDietTypeDraft(e.target.value)}
+                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
+              >
+                {COMMON_DIET_TYPES.map((dt) => (
+                  <option key={dt.id} value={dt.label}>
+                    {dt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Food allergies / intolerances (strictly excluded)
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_FOOD_ALLERGENS.map((alg) => {
+                  const selected = allergiesDraft.includes(alg.id);
+                  return (
+                    <button
+                      key={alg.id}
+                      type="button"
+                      onClick={() =>
+                        setAllergiesDraft((prev) =>
+                          prev.includes(alg.id)
+                            ? prev.filter((a) => a !== alg.id)
+                            : [...prev, alg.id]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-sm text-label-sm border ${
+                        selected
+                          ? 'bg-light-error/15 dark:bg-dark-error/15 border-light-error dark:border-dark-error text-light-error dark:text-dark-error font-semibold'
+                          : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                      }`}
+                    >
+                      {alg.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-label-sm">
+                Affordability priority
+                <select
+                  value={budgetDraft}
+                  onChange={(e) => setBudgetDraft(e.target.value as BudgetPreference)}
+                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-2 text-label-sm"
+                >
+                  <option value="budget_friendly">Budget-friendly</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="flexible">Flexible</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-label-sm">
+                Daily budget ₹ (optional)
+                <input
+                  type="number"
+                  min={50}
+                  value={budgetInrDraft}
+                  onChange={(e) => setBudgetInrDraft(e.target.value)}
+                  placeholder="e.g. 250"
+                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                />
+              </label>
+            </div>
+            <label className="flex flex-col gap-1 text-label-sm">
+              Available kitchen ingredients (comma-separated)
+              <input
+                type="text"
+                value={pantryDraft}
+                onChange={(e) => setPantryDraft(e.target.value)}
+                placeholder="e.g. moong dal, curd, oats, banana, paneer"
+                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-label-sm">
+              Disliked foods to avoid (comma-separated)
+              <input
+                type="text"
+                value={dislikedDraft}
+                onChange={(e) => setDislikedDraft(e.target.value)}
+                placeholder="e.g. karela, mushrooms"
+                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={savingPrefs}
+              onClick={handleSavePreferences}
+              className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+            >
+              {savingPrefs ? 'Saving...' : 'Save food preferences'}
+            </button>
+          </section>
+        )}
+
+        {/* Nutrition Intelligence Card */}
+        {intelOpen && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-headline text-title-md">Nutrition Intelligence</h2>
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                  {nutritionReport.wellLoggedDays} full days · {nutritionReport.sparseLoggedDays} partial days · Reliability:{' '}
+                  {nutritionReport.loggingReliability}
+                </p>
+              </div>
+              <button type="button" onClick={() => setIntelOpen(false)} aria-label="Close insights">
+                <Icon name="close" className="text-[18px]" />
+              </button>
+            </div>
+            {nutritionReport.insights.map((ins) => (
+              <div
+                key={ins.id}
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-label-md font-semibold">{ins.title}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-sm text-[11px] font-semibold shrink-0 ${
+                      ins.isLoggingArtifact
+                        ? 'bg-light-fat/15 dark:bg-dark-fat/15 text-light-fat dark:text-dark-fat'
+                        : ins.severity === 'warning'
+                          ? 'bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning'
+                          : 'bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success'
+                    }`}
+                  >
+                    {ins.isLoggingArtifact
+                      ? 'Logging note'
+                      : ins.severity === 'warning'
+                        ? 'Nutrition signal'
+                        : 'On track'}
+                  </span>
+                </div>
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  {ins.detail}
+                </p>
+                <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium">
+                  Next: {ins.actionHint}
+                </p>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* Smart Meal Recommendations for Remaining Targets (Eaten mode) */}
+        {mode === 'eaten' && smartRecommendations.length > 0 && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-label-md font-semibold">
+                Smart picks for remaining targets
+              </span>
+              <span className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
+                Need {Math.max(0, (profile?.proteinTarget || 140) - eatenTotals.protein)}g P ·{' '}
+                {Math.max(0, Math.round(fiberTarget - eatenTotals.fiber))}g fib
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {smartRecommendations.map((rec) => (
+                <div
+                  key={rec.id}
+                  className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-label-md font-semibold truncate">{rec.name}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-sm text-[10px] font-semibold ${
+                          rec.verified
+                            ? 'bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success'
+                            : 'bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning'
+                        }`}
+                      >
+                        {rec.verified ? 'Verified' : 'Estimate'}
+                      </span>
+                    </div>
+                    <p className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary truncate">
+                      {rec.servingLabel} · {rec.calories} kcal · P {rec.protein}g · Fib {rec.fiber}g
+                    </p>
+                    <p className="text-[11px] text-light-text-muted dark:text-dark-text-muted truncate">
+                      {rec.reasons.join(' · ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickLogRec(rec)}
+                    className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
+                  >
+                    + Log
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Plan Mode: Trainer Authority Banner + AI Diet Plan Generator */}
+        {mode === 'plan' && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-headline text-title-md truncate">
+                  {assignedDiet ? assignedDiet.title : 'No active diet plan yet'}
+                </p>
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  {dietResolution.isTrainerAssigned
+                    ? `Coach plan active (overrides personal AI plans) · ${
+                        dietResolution.editPermission === 'locked'
+                          ? 'Locked by coach'
+                          : dietResolution.editPermission === 'swaps_only'
+                            ? 'Swaps allowed'
+                            : 'Editable'
+                      }`
+                    : assignedDiet?.intelligenceMeta
+                      ? `${assignedDiet.intelligenceMeta.customizationLevel} mode · ${assignedDiet.intelligenceMeta.dietType}`
+                      : 'Generate an AI diet plan tailored to your goals & allergies'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDietGenOpen((v) => !v)}
+                className="px-3 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold shrink-0"
+              >
+                {dietGenOpen ? 'Close' : 'AI Diet Plan'}
+              </button>
+            </div>
+
+            {assignedDiet && assignedDiet.days.length > 1 && (
+              <div className="flex gap-1.5 overflow-x-auto">
+                {assignedDiet.days.map((d, dIdx) => (
+                  <button
+                    key={dIdx}
+                    type="button"
+                    onClick={() => setPlanDayIdx(dIdx)}
+                    className={`px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
+                      planDayIdx === dIdx
+                        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
+                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {dietGenOpen && (
+              <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-2.5">
+                {dietResolution.isTrainerAssigned && (
+                  <p className="rounded-sm bg-light-fat/15 dark:bg-dark-fat/15 px-2.5 py-1.5 text-label-sm">
+                    Your coach&apos;s plan stays active and prioritized. Generating an AI plan saves it as a draft for coach review.
+                  </p>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-label-sm flex flex-col gap-1">
+                    Goal
+                    <select
+                      value={genGoal}
+                      onChange={(e) => setGenGoal(e.target.value)}
+                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                    >
+                      <option value="lose_fat">Fat Loss</option>
+                      <option value="build_muscle">Muscle Gain</option>
+                      <option value="maintain">Maintenance</option>
+                      <option value="recomposition">Body Recomposition</option>
+                    </select>
+                  </label>
+                  <label className="text-label-sm flex flex-col gap-1">
+                    Detail level
+                    <select
+                      value={genMode}
+                      onChange={(e) => setGenMode(e.target.value as DietCustomizationLevel)}
+                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                    >
+                      <option value="beginner">Beginner-friendly staples</option>
+                      <option value="advanced">Advanced macro &amp; timing</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-label-sm flex flex-col gap-1">
+                    Meals per day
+                    <select
+                      value={genMealsCount}
+                      onChange={(e) => setGenMealsCount(Number(e.target.value))}
+                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                    >
+                      <option value={3}>3 meals</option>
+                      <option value={4}>4 meals</option>
+                      <option value={5}>5 meals</option>
+                      <option value={6}>6 meals</option>
+                    </select>
+                  </label>
+                  <label className="text-label-sm flex flex-col gap-1">
+                    Notes (optional)
+                    <input
+                      type="text"
+                      value={genNotes}
+                      onChange={(e) => setGenNotes(e.target.value)}
+                      placeholder="e.g. South Indian, quick cook"
+                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  disabled={generatingDietPlan}
+                  onClick={async () => {
+                    await generateAndActivateAiDietPlan({
+                      goal: genGoal,
+                      customizationLevel: genMode,
+                      dietType: userPrefs.dietType,
+                      calorieTarget: calTarget,
+                      proteinTarget: profile?.proteinTarget || 140,
+                      carbsTarget: profile?.carbsTarget || 220,
+                      fatTarget: profile?.fatTarget || 65,
+                      fiberTargetG: fiberTarget,
+                      mealsPerDay: genMealsCount,
+                      foodAllergies: userPrefs.foodAllergies,
+                      dislikedFoods: userPrefs.dislikedFoods,
+                      availableIngredients: userPrefs.availableIngredients,
+                      budgetPreference: userPrefs.budgetPreference,
+                      dailyFoodBudgetInr: userPrefs.dailyFoodBudgetInr,
+                      customNotes: genNotes.trim() || undefined,
+                    });
+                    setDietGenOpen(false);
+                  }}
+                  className="min-h-[42px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50"
+                >
+                  {generatingDietPlan
+                    ? 'Generating personalized plan...'
+                    : dietResolution.isTrainerAssigned
+                      ? 'Generate Draft for Coach Review'
+                      : 'Generate & Activate Diet Plan'}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
         {slotEditorOpen && (
           <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary p-4 flex flex-col gap-3">
@@ -410,7 +1026,7 @@ export const ClientNutritionView: React.FC<{
                   key={preset.id}
                   type="button"
                   onClick={() => setDraftSlots((prev) => [...prev, preset])}
-                  className="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm"
+                  className="px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm"
                 >
                   + {preset.label} ({preset.timeLabel})
                 </button>
@@ -537,58 +1153,86 @@ export const ClientNutritionView: React.FC<{
                       </button>
                     </div>
 
-                    {plannedMeal.alternatives && plannedMeal.alternatives.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                          Alternatives:
-                        </span>
-                        {plannedMeal.alternatives.map((alt, ai) => (
+                    {dietResolution.isTrainerAssigned && dietResolution.editPermission === 'locked' ? (
+                      <div className="flex items-center justify-between text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        <span>Swaps locked by coach on this plan</span>
+                        {activeLink && (
                           <button
-                            key={ai}
                             type="button"
-                            onClick={async () => {
-                              if (!firebaseUser) return;
-                              await createMealLog({
-                                userId: firebaseUser.uid,
-                                trainerId: activeLink?.trainerId || '',
-                                sharedWithTrainer: Boolean(activeLink?.shareFood),
-                                logDate: today,
-                                mealSlot: slotMeta.id,
-                                slotLabel: slotMeta.label,
-                                mealTime: plannedMeal.timeLabel || slotMeta.timeLabel,
-                                foodName: alt,
-                                servingLabel: 'Coach alternative',
-                                quantity: 1,
-                                calories: plannedMeal.calories,
-                                protein: plannedMeal.protein,
-                                carbs: plannedMeal.carbs,
-                                fat: plannedMeal.fat,
-                                source: 'coach_plan',
-                                status: 'swapped',
-                                isEstimate: true,
-                                replacedPlannedFood: plannedMeal.summary,
-                              });
-                              showToast(`Swapped ${slotMeta.label} to ${alt}`, 'success');
-                            }}
-                            className="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm hover:border-light-primary dark:hover:border-dark-primary"
+                            onClick={() => setCurrentView('client_coach_chat')}
+                            className="font-semibold text-light-primary-text dark:text-dark-primary-text"
                           >
-                            {alt}
+                            Ask coach →
                           </button>
-                        ))}
+                        )}
                       </div>
-                    )}
+                    ) : (
+                      <>
+                        {plannedMeal.alternatives && plannedMeal.alternatives.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                              Alternatives:
+                            </span>
+                            {plannedMeal.alternatives.map((alt, ai) => (
+                              <button
+                                key={ai}
+                                type="button"
+                                onClick={async () => {
+                                  if (!firebaseUser) return;
+                                  await createMealLog({
+                                    userId: firebaseUser.uid,
+                                    trainerId: activeLink?.trainerId || '',
+                                    sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                    logDate: today,
+                                    mealSlot: slotMeta.id,
+                                    slotLabel: slotMeta.label,
+                                    mealTime: plannedMeal.timeLabel || slotMeta.timeLabel,
+                                    foodName: alt,
+                                    servingLabel: 'Coach alternative',
+                                    quantity: 1,
+                                    calories: plannedMeal.calories,
+                                    protein: plannedMeal.protein,
+                                    carbs: plannedMeal.carbs,
+                                    fat: plannedMeal.fat,
+                                    fiber:
+                                      plannedMeal.fiber ??
+                                      estimateFoodFiberG({
+                                        name: alt,
+                                        servingLabel: '1 serving',
+                                        calories: plannedMeal.calories,
+                                        protein: plannedMeal.protein,
+                                        carbs: plannedMeal.carbs,
+                                        fat: plannedMeal.fat,
+                                      }),
+                                    source: 'coach_plan',
+                                    status: 'swapped',
+                                    isEstimate: true,
+                                    reliabilityLabel: 'ai_estimate',
+                                    replacedPlannedFood: plannedMeal.summary,
+                                  });
+                                  showToast(`Swapped ${slotMeta.label} to ${alt}`, 'success');
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm hover:border-light-primary dark:hover:border-dark-primary"
+                              >
+                                {alt}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMealSlot(slotMeta.id);
-                        setMealSwapContext({ slot: slotMeta.id, plannedFood: plannedMeal.summary });
-                        setCurrentView('client_food_search');
-                      }}
-                      className="self-start text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-                    >
-                      Ate something else →
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMealSlot(slotMeta.id);
+                            setMealSwapContext({ slot: slotMeta.id, plannedFood: plannedMeal.summary });
+                            setCurrentView('client_food_search');
+                          }}
+                          className="self-start text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+                        >
+                          Find smart swap / Ate something else →
+                        </button>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
@@ -635,7 +1279,7 @@ export const ClientNutritionView: React.FC<{
                         </button>
                       </div>
                       {item.trainerComment && (
-                        <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5 text-label-sm">
+                        <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/35 dark:border-dark-primary/35 px-2.5 py-1.5 text-label-sm">
                           <span className="font-semibold text-light-primary-text dark:text-dark-primary-text">Coach comment: </span>
                           {item.trainerComment}
                         </p>
@@ -712,6 +1356,7 @@ export const ClientFoodSearchView: React.FC<{
   onOpenBarcodeModal?: () => void;
 }> = ({ onOpenBarcodeModal }) => {
   const {
+    profile,
     firebaseUser,
     selectedDate,
     selectedMealSlot,
@@ -723,6 +1368,7 @@ export const ClientFoodSearchView: React.FC<{
     customFoods,
     mealLogs,
     recipes,
+    dietResolution,
     clientLinks,
     setSelectedRecipe,
     setCurrentView,
@@ -736,16 +1382,38 @@ export const ClientFoodSearchView: React.FC<{
   );
   const [showCustomForm, setShowCustomForm] = useState(false);
 
+  const userPrefs: UserNutritionPreferences = useMemo(
+    () => ({
+      dietType: profile?.dietType || 'Mixed',
+      foodAllergies: profile?.foodAllergies,
+      dislikedFoods: profile?.dislikedFoods,
+      availableIngredients: profile?.availableIngredients,
+      budgetPreference: profile?.budgetPreference,
+      dailyFoodBudgetInr: profile?.dailyFoodBudgetInr,
+    }),
+    [profile]
+  );
+  const [safeOnlyFilter, setSafeOnlyFilter] = useState<boolean>(
+    Boolean(
+      (profile?.dietType && !/mixed/i.test(profile.dietType)) ||
+        (profile?.foodAllergies && profile.foodAllergies.length > 0)
+    )
+  );
+
   // Household measure / grams scaler state for expanded food
   const [expandedFoodId, setExpandedFoodId] = useState<string | null>(null);
   const [portionGrams, setPortionGrams] = useState<number>(100);
   const [portionLabel, setPortionLabel] = useState<string>('100 g');
+  const [rawConvFromState, setRawConvFromState] = useState<PreparationState>('dry');
+  const [rawConvToState, setRawConvToState] = useState<PreparationState>('cooked');
 
-  // Saved Meal creation state
+  // Saved Meal creation & delete confirmation state
   const [savedBuilderOpen, setSavedBuilderOpen] = useState(false);
   const [savedMealName, setSavedMealName] = useState('');
   const [savedDraftItems, setSavedDraftItems] = useState<SavedMealItem[]>([]);
   const [savingMealPreset, setSavingMealPreset] = useState(false);
+  const [savedMealPendingDelete, setSavedMealPendingDelete] = useState<SavedMeal | null>(null);
+  const [deletingSavedMeal, setDeletingSavedMeal] = useState(false);
 
   // Custom food fields
   const [cName, setCName] = useState('');
@@ -779,6 +1447,9 @@ export const ClientFoodSearchView: React.FC<{
     if (tab === 'favorites') {
       base = customFoods.filter((f) => f.isFavorite);
     }
+    if (safeOnlyFilter) {
+      base = base.filter((f) => isFoodCompatibleWithProfile(f, userPrefs).compatible);
+    }
     if (!q) return base;
     return base.filter(
       (f) =>
@@ -786,27 +1457,119 @@ export const ClientFoodSearchView: React.FC<{
         (f.brand || '').toLowerCase().includes(q) ||
         (f.category || '').toLowerCase().includes(q)
     );
-  }, [allFoods, customFoods, queryText, tab]);
+  }, [allFoods, customFoods, queryText, tab, safeOnlyFilter, userPrefs]);
 
   const displayedFoods = useMemo(() => filteredFoods.slice(0, 60), [filteredFoods]);
 
-  const todaySlotLogs = useMemo(
+  const todayLogs = useMemo(
     () =>
       mealLogs.filter(
-        (m) => m.logDate === (selectedDate || todayDateIso()) && m.mealSlot === slot && m.status !== 'planned'
+        (m) => m.logDate === (selectedDate || todayDateIso()) && m.status !== 'planned'
       ),
-    [mealLogs, selectedDate, slot]
+    [mealLogs, selectedDate]
   );
+
+  const todaySlotLogs = useMemo(
+    () => todayLogs.filter((m) => m.mealSlot === slot),
+    [todayLogs, slot]
+  );
+
+  const smartSwapCandidates = useMemo(() => {
+    if (!mealSwapContext) return [];
+    const plannedMeal = dietResolution.activePlan?.days?.[0]?.meals.find(
+      (m) =>
+        m.summary.toLowerCase() === mealSwapContext.plannedFood.toLowerCase() ||
+        m.slot === mealSwapContext.slot
+    );
+    return findSmartMealSubstitutions({
+      sourceName: mealSwapContext.plannedFood,
+      targetCalories: plannedMeal?.calories || 380,
+      targetProtein: plannedMeal?.protein || 22,
+      targetCarbs: plannedMeal?.carbs,
+      targetFat: plannedMeal?.fat,
+      targetFiber: plannedMeal?.fiber,
+      slot,
+      catalogFoods: allFoods,
+      preferences: userPrefs,
+      limit: 4,
+    });
+  }, [mealSwapContext, dietResolution.activePlan, slot, allFoods, userPrefs]);
+
+  const smartSlotSuggestions = useMemo(() => {
+    if (mealSwapContext || queryText.trim()) return [];
+    const eatenKcal = todayLogs.reduce((s, l) => s + l.calories, 0);
+    const eatenProtein = todayLogs.reduce((s, l) => s + l.protein, 0);
+    const eatenCarbs = todayLogs.reduce((s, l) => s + l.carbs, 0);
+    const eatenFat = todayLogs.reduce((s, l) => s + l.fat, 0);
+    const eatenFiber = todayLogs.reduce(
+      (s, l) =>
+        s +
+        (typeof l.fiber === 'number'
+          ? l.fiber
+          : estimateFoodFiberG({
+              name: l.foodName,
+              servingLabel: l.servingLabel,
+              calories: l.calories,
+              protein: l.protein,
+              carbs: l.carbs,
+              fat: l.fat,
+            })),
+      0
+    );
+    return generateSmartMealRecommendations({
+      remainingCalories: Math.max(150, (profile?.calorieTarget || 2200) - eatenKcal),
+      remainingProtein: Math.max(0, (profile?.proteinTarget || 140) - eatenProtein),
+      remainingCarbs: Math.max(0, (profile?.carbsTarget || 250) - eatenCarbs),
+      remainingFat: Math.max(0, (profile?.fatTarget || 70) - eatenFat),
+      remainingFiber: Math.max(0, Math.round((profile?.fiberTargetG || 28) - eatenFiber)),
+      slot,
+      catalogFoods: allFoods,
+      savedMeals,
+      recipes,
+      mealHistory: mealLogs,
+      activeDietPlan: dietResolution.activePlan,
+      preferences: userPrefs,
+      limit: 3,
+    });
+  }, [
+    mealSwapContext,
+    queryText,
+    todayLogs,
+    profile,
+    slot,
+    allFoods,
+    savedMeals,
+    recipes,
+    mealLogs,
+    dietResolution.activePlan,
+    userPrefs,
+  ]);
 
   const handleLogFood = async (
     food: Pick<FoodItem, 'name' | 'servingLabel' | 'calories' | 'protein' | 'carbs' | 'fat'> & {
       id?: string;
+      grams?: number;
+      fiber?: number;
+      preparationState?: PreparationState;
+      reliabilityLabel?: FoodReliabilityLabel;
       isEstimate?: boolean;
       source?: MealLog['source'];
     }
   ) => {
     if (!firebaseUser) return;
     const isSwap = Boolean(mealSwapContext && mealSwapContext.slot === slot);
+    const fiberVal =
+      typeof food.fiber === 'number'
+        ? food.fiber
+        : estimateFoodFiberG({
+            name: food.name,
+            servingLabel: food.servingLabel,
+            servingGrams: food.grams || 100,
+            calories: food.calories,
+            protein: food.protein,
+            carbs: food.carbs,
+            fat: food.fat,
+          });
     await createMealLog({
       userId: firebaseUser.uid,
       trainerId: activeLink?.trainerId || '',
@@ -817,11 +1580,16 @@ export const ClientFoodSearchView: React.FC<{
       mealTime: currentSlotMeta?.timeLabel,
       foodName: food.name,
       servingLabel: food.servingLabel,
+      ...(food.grams !== undefined ? { grams: food.grams } : {}),
       quantity: 1,
       calories: food.calories,
       protein: food.protein,
       carbs: food.carbs,
       fat: food.fat,
+      fiber: fiberVal,
+      preparationState: food.preparationState || inferPreparationState(food.name),
+      reliabilityLabel:
+        food.reliabilityLabel || (food.isEstimate ? 'ai_estimate' : 'verified_catalog'),
       source: food.source || 'manual',
       status: isSwap ? 'swapped' : 'logged',
       ...(food.isEstimate !== undefined ? { isEstimate: food.isEstimate } : {}),
@@ -1262,34 +2030,124 @@ export const ClientFoodSearchView: React.FC<{
                 No saved meals yet. Save recurring combos like &ldquo;Dal + Rice + Curd&rdquo; for 1-tap logging.
               </div>
             ) : (
-              savedMeals.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-body-md font-medium truncate">{m.name}</p>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums truncate">
-                      {m.items.length} items · {m.totalCalories} kcal · P {m.totalProtein}g · C {m.totalCarbs}g · F {m.totalFat}g
-                    </p>
+              savedMeals.map((m) => {
+                const subCheck = substituteSavedMeal({
+                  savedMeal: m,
+                  catalogFoods: allFoods,
+                  preferences: userPrefs,
+                });
+                return (
+                  <div
+                    key={m.id}
+                    className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-body-md font-medium truncate">{m.name}</p>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums truncate">
+                          {m.items.length} items · {m.totalCalories} kcal · P {m.totalProtein}g · C {m.totalCarbs}g · F {m.totalFat}g
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSavedMealPendingDelete(m)}
+                        aria-label={`Delete ${m.name}`}
+                        className="w-10 h-10 rounded-md flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
+                      >
+                        <Icon name="delete_outline" className="text-[18px]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLogSavedMeal(m)}
+                        className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+                      >
+                        Log
+                      </button>
+                    </div>
+                    {!subCheck.compatibleOriginal && subCheck.replacedCount > 0 && (
+                      <div className="rounded-md bg-light-warning/10 dark:bg-dark-warning/10 border border-light-warning/35 dark:border-dark-warning/35 p-2.5 flex flex-col gap-1.5">
+                        <span className="text-label-sm font-semibold text-light-warning dark:text-dark-warning">
+                          Diet / allergy swap available ({subCheck.replacedCount} item{subCheck.replacedCount > 1 ? 's' : ''})
+                        </span>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          {subCheck.items
+                            .filter((it) => it.wasReplaced)
+                            .map((it) => `${it.originalName} → ${it.replacementName}`)
+                            .join(', ')}
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!firebaseUser) return;
+                              await Promise.all(
+                                subCheck.items.map((it) =>
+                                  createMealLog({
+                                    userId: firebaseUser.uid,
+                                    trainerId: activeLink?.trainerId || '',
+                                    sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                    logDate: selectedDate || todayDateIso(),
+                                    mealSlot: slot,
+                                    slotLabel: currentSlotMeta?.label,
+                                    mealTime: currentSlotMeta?.timeLabel,
+                                    matchedFoodId: it.foodId,
+                                    foodName: it.replacementName,
+                                    servingLabel: it.servingLabel,
+                                    quantity: 1,
+                                    calories: it.calories,
+                                    protein: it.protein,
+                                    carbs: it.carbs,
+                                    fat: it.fat,
+                                    fiber: it.fiber,
+                                    source: 'saved_meal',
+                                    status: 'swapped',
+                                    ...(it.wasReplaced ? { replacedPlannedFood: it.originalName } : {}),
+                                  })
+                                )
+                              );
+                              showToast(`Logged allergy-safe swap for "${m.name}"`, 'success');
+                              setCurrentView('client_nutrition');
+                            }}
+                            className="px-2.5 py-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                          >
+                            Log safe swap ({subCheck.totalCalories} kcal)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateSavedMeal(m.id, {
+                                name: m.name,
+                                defaultSlot: m.defaultSlot,
+                                items: subCheck.items.map((it) => ({
+                                  foodId: it.foodId,
+                                  foodName: it.replacementName,
+                                  servingLabel: it.servingLabel,
+                                  grams: it.grams,
+                                  quantity: 1,
+                                  calories: it.calories,
+                                  protein: it.protein,
+                                  carbs: it.carbs,
+                                  fat: it.fat,
+                                  fiber: it.fiber,
+                                })),
+                                totalCalories: subCheck.totalCalories,
+                                totalProtein: subCheck.totalProtein,
+                                totalCarbs: subCheck.totalCarbs,
+                                totalFat: subCheck.totalFat,
+                                totalFiber: subCheck.totalFiber,
+                              });
+                              showToast(`Updated "${m.name}" with safe ingredients`, 'success');
+                            }}
+                            className="px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium"
+                          >
+                            Update preset
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => deleteSavedMeal(m.id)}
-                    aria-label={`Delete ${m.name}`}
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
-                  >
-                    <Icon name="delete_outline" className="text-[18px]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLogSavedMeal(m)}
-                    className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
-                  >
-                    Log
-                  </button>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         ) : tab === 'recent' ? (
@@ -1392,11 +2250,117 @@ export const ClientFoodSearchView: React.FC<{
               <span>
                 Showing {displayedFoods.length} of {filteredFoods.length} foods
               </span>
-              <span className="tabular-nums">
-                Verified: {allFoods.filter((f) => f.verified === true).length} · Estimate:{' '}
-                {allFoods.filter((f) => f.verified !== true).length}
-              </span>
+              <button
+                type="button"
+                onClick={() => setSafeOnlyFilter((v) => !v)}
+                className={`px-2 py-0.5 rounded-sm border text-[11px] font-semibold ${
+                  safeOnlyFilter
+                    ? 'bg-light-success/15 dark:bg-dark-success/15 border-light-success/40 dark:border-dark-success/40 text-light-success dark:text-dark-success'
+                    : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
+                }`}
+              >
+                {safeOnlyFilter ? `Diet & allergy filter ON (${userPrefs.dietType})` : 'Show all diets'}
+              </button>
             </div>
+
+            {smartSwapCandidates.length > 0 && (
+              <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 p-3 flex flex-col gap-2">
+                <span className="text-label-md font-semibold">
+                  Smart substitutes for &ldquo;{mealSwapContext?.plannedFood}&rdquo;
+                </span>
+                {smartSwapCandidates.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-label-md font-semibold truncate">
+                        {sub.name}{' '}
+                        <span className="text-light-primary-text dark:text-dark-primary-text tabular-nums">
+                          ({sub.similarityScore}% match)
+                        </span>
+                      </p>
+                      <p className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
+                        {sub.servingLabel} · {sub.calories} kcal · P {sub.protein}g · Fib {sub.fiber}g
+                      </p>
+                      <p className="text-[11px] text-light-text-muted dark:text-dark-text-muted truncate">
+                        {sub.macroDeltaSummary} {sub.reasons[0] ? `· ${sub.reasons[0]}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleLogFood({
+                          id: sub.foodId,
+                          name: sub.name,
+                          servingLabel: sub.servingLabel,
+                          grams: sub.grams,
+                          calories: sub.calories,
+                          protein: sub.protein,
+                          carbs: sub.carbs,
+                          fat: sub.fat,
+                          fiber: sub.fiber,
+                          preparationState: sub.preparationState,
+                          reliabilityLabel: sub.reliabilityLabel,
+                          isEstimate: sub.isEstimate,
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
+                    >
+                      Swap
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {smartSlotSuggestions.length > 0 && (
+              <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
+                <span className="text-label-md font-semibold">
+                  Recommended for {currentSlotMeta?.label || slot}
+                </span>
+                {smartSlotSuggestions.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-label-md font-semibold truncate">{rec.name}</p>
+                      <p className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
+                        {rec.servingLabel} · {rec.calories} kcal · P {rec.protein}g · Fib {rec.fiber}g
+                      </p>
+                      <p className="text-[11px] text-light-text-muted dark:text-dark-text-muted truncate">
+                        {rec.reasons.join(' · ')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleLogFood({
+                          id: rec.foodId,
+                          name: rec.name,
+                          servingLabel: rec.servingLabel,
+                          grams: rec.grams,
+                          calories: rec.calories,
+                          protein: rec.protein,
+                          carbs: rec.carbs,
+                          fat: rec.fat,
+                          fiber: rec.fiber,
+                          preparationState: rec.preparationState,
+                          reliabilityLabel: rec.reliabilityLabel,
+                          isEstimate: rec.isEstimate,
+                          source: rec.kind === 'saved_meal' ? 'saved_meal' : rec.kind === 'recipe' ? 'recipe' : 'manual',
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
+                    >
+                      + Log
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
+
             {displayedFoods.map((food) => {
               const starred =
                 food.isFavorite ||
@@ -1408,7 +2372,18 @@ export const ClientFoodSearchView: React.FC<{
                     { label: food.servingLabel || '1 serving', grams: food.servingGrams || 100 },
                     { label: '100 g', grams: 100 },
                   ];
-              const scaled = isExpanded ? scaleFoodByGrams(food, portionGrams) : food;
+              const scaled = isExpanded ? scaleFoodByGrams(food, portionGrams) : scaleFoodByGrams(food, food.servingGrams || 100);
+              const compat = isFoodCompatibleWithProfile(food, userPrefs);
+              const prepState = food.preparationState || inferPreparationState(food.name, food.category);
+              const rawConv = isExpanded
+                ? rawVsCookedConversion({
+                    foodName: food.name,
+                    category: food.category,
+                    grams: portionGrams,
+                    fromState: rawConvFromState,
+                    toState: rawConvToState,
+                  })
+                : null;
 
               return (
                 <div
@@ -1425,6 +2400,8 @@ export const ClientFoodSearchView: React.FC<{
                           setExpandedFoodId(food.id);
                           setPortionGrams(food.servingGrams || 100);
                           setPortionLabel(food.servingLabel || '100 g');
+                          setRawConvFromState(prepState === 'cooked' ? 'cooked' : 'dry');
+                          setRawConvToState(prepState === 'cooked' ? 'dry' : 'cooked');
                         }
                       }}
                       className="min-w-0 flex-1 text-left"
@@ -1440,13 +2417,18 @@ export const ClientFoodSearchView: React.FC<{
                         >
                           {food.verified ? 'Verified' : 'Estimate-quality'}
                         </span>
+                        {!compat.compatible && (
+                          <span className="px-1.5 py-0.5 rounded-sm text-[11px] font-semibold bg-light-error/15 dark:bg-dark-error/15 text-light-error dark:text-dark-error shrink-0">
+                            {compat.reasons[0]}
+                          </span>
+                        )}
                       </div>
                       <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                        {food.servingLabel} · {food.calories} kcal · P {food.protein}g · C {food.carbs}g · F {food.fat}g
+                        {food.servingLabel} · {food.calories} kcal · P {food.protein}g · C {food.carbs}g · F {food.fat}g · Fib {estimateFoodFiberG(food)}g
                       </p>
                       {food.per100g && (
                         <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                          Per 100g: {food.per100g.calories} kcal · Tap to adjust portion
+                          Per 100g: {food.per100g.calories} kcal · {prepState} · Tap to scale &amp; convert
                         </p>
                       )}
                     </button>
@@ -1464,7 +2446,16 @@ export const ClientFoodSearchView: React.FC<{
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleLogFood({ ...food, isEstimate: !food.verified })}
+                      onClick={() =>
+                        handleLogFood({
+                          ...food,
+                          grams: food.servingGrams,
+                          fiber: estimateFoodFiberG(food),
+                          preparationState: prepState,
+                          reliabilityLabel: food.verified ? 'verified_catalog' : 'ai_estimate',
+                          isEstimate: !food.verified,
+                        })
+                      }
                       className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
                     >
                       Log
@@ -1482,7 +2473,7 @@ export const ClientFoodSearchView: React.FC<{
                               setPortionGrams(m.grams);
                               setPortionLabel(m.label);
                             }}
-                            className={`px-2.5 py-1 rounded-full text-label-sm border ${
+                            className={`px-2.5 py-1 rounded-md text-label-sm border ${
                               portionLabel === m.label && portionGrams === m.grams
                                 ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
                                 : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
@@ -1492,6 +2483,24 @@ export const ClientFoodSearchView: React.FC<{
                           </button>
                         ))}
                       </div>
+                      {rawConv && rawConv.conversionFactor !== 1 && (
+                        <div className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised px-2.5 py-1.5 flex items-center justify-between gap-2 text-label-sm">
+                          <span className="text-light-text-secondary dark:text-dark-text-secondary">
+                            {rawConv.explanation}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const prevFrom = rawConvFromState;
+                              setRawConvFromState(rawConvToState);
+                              setRawConvToState(prevFrom);
+                            }}
+                            className="font-semibold text-light-primary-text dark:text-dark-primary-text shrink-0"
+                          >
+                            Flip {rawConvFromState}↔{rawConvToState}
+                          </button>
+                        </div>
+                      )}
                       <div className="flex items-center gap-2">
                         <label className="flex items-center gap-1.5 text-label-sm">
                           <span>Grams:</span>
@@ -1515,16 +2524,20 @@ export const ClientFoodSearchView: React.FC<{
                               id: food.id,
                               name: food.name,
                               servingLabel: portionLabel,
+                              grams: portionGrams,
                               calories: scaled.calories,
                               protein: scaled.protein,
                               carbs: scaled.carbs,
                               fat: scaled.fat,
+                              fiber: scaled.fiber,
+                              preparationState: prepState,
+                              reliabilityLabel: food.verified ? 'verified_catalog' : 'ai_estimate',
                               isEstimate: !food.verified,
                             })
                           }
                           className="ml-auto px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold tabular-nums"
                         >
-                          Log {scaled.calories} kcal (P {scaled.protein}g)
+                          Log {scaled.calories} kcal · P {scaled.protein}g · Fib {scaled.fiber}g
                         </button>
                       </div>
                     </div>
@@ -1535,6 +2548,32 @@ export const ClientFoodSearchView: React.FC<{
           </>
         )}
       </main>
+
+      <ConfirmDialog
+        open={Boolean(savedMealPendingDelete)}
+        title="Delete saved meal?"
+        description={
+          savedMealPendingDelete
+            ? `Remove "${savedMealPendingDelete.name}" from your saved meals? Logged meals on past days will stay intact.`
+            : ''
+        }
+        confirmLabel="Delete"
+        busy={deletingSavedMeal}
+        onCancel={() => setSavedMealPendingDelete(null)}
+        onConfirm={async () => {
+          if (!savedMealPendingDelete) return;
+          setDeletingSavedMeal(true);
+          try {
+            await deleteSavedMeal(savedMealPendingDelete.id);
+            showToast(`Removed "${savedMealPendingDelete.name}"`, 'info');
+            setSavedMealPendingDelete(null);
+          } catch {
+            showToast('Could not delete saved meal.', 'error');
+          } finally {
+            setDeletingSavedMeal(false);
+          }
+        }}
+      />
     </div>
   );
 };
@@ -1907,6 +2946,19 @@ export const ClientAiMealPhotoView: React.FC<{
               protein: it.protein,
               carbs: it.carbs,
               fat: it.fat,
+              fiber:
+                it.fiber ??
+                estimateFoodFiberG({
+                  name: it.name,
+                  servingLabel: it.servingLabel,
+                  calories: it.calories,
+                  protein: it.protein,
+                  carbs: it.carbs,
+                  fat: it.fat,
+                }),
+              verified: false,
+              reliabilityLabel: 'ai_estimate',
+              preparationState: it.preparationState || inferPreparationState(it.name),
               category: 'AI Estimate',
               isFavorite: false,
             });
@@ -1918,6 +2970,21 @@ export const ClientAiMealPhotoView: React.FC<{
       await Promise.all(
         items.map((it) => {
           const matchedId = it.matchedFoodId || resolvedFoodIds.get(it.id);
+          const itemFiber =
+            typeof it.fiber === 'number'
+              ? Number((it.fiber * it.quantity).toFixed(1))
+              : Number(
+                  (
+                    estimateFoodFiberG({
+                      name: it.name,
+                      servingLabel: it.servingLabel,
+                      calories: it.calories,
+                      protein: it.protein,
+                      carbs: it.carbs,
+                      fat: it.fat,
+                    }) * it.quantity
+                  ).toFixed(1)
+                );
           return createMealLog({
             userId: firebaseUser.uid,
             trainerId: activeLink?.trainerId || '',
@@ -1933,6 +3000,10 @@ export const ClientAiMealPhotoView: React.FC<{
             protein: it.protein * it.quantity,
             carbs: it.carbs * it.quantity,
             fat: it.fat * it.quantity,
+            fiber: itemFiber,
+            preparationState: it.preparationState || inferPreparationState(it.name),
+            reliabilityLabel:
+              it.reliabilityLabel || (it.isEstimate ? 'ai_estimate' : 'verified_catalog'),
             source: 'ai_photo',
             status: 'logged',
             isEstimate: Boolean(it.isEstimate),
@@ -2473,9 +3544,11 @@ export const ClientAiMealPhotoView: React.FC<{
 // 4. Today's Meals from Coach
 export const ClientCoachMealsView: React.FC = () => {
   const {
+    profile,
     firebaseUser,
     selectedDate,
-    dietPlans,
+    dietResolution,
+    allFoods,
     recipes,
     clientLinks,
     setSelectedMealSlot,
@@ -2490,8 +3563,21 @@ export const ClientCoachMealsView: React.FC = () => {
   const [otherCalories, setOtherCalories] = useState('');
 
   const activeLink = clientLinks.find((l) => l.status === 'active');
-  const assignedDiet = dietPlans.find((d) => !d.isTemplate && d.status === 'active');
+  const assignedDiet = dietResolution.activePlan;
+  const editPermission = dietResolution.editPermission;
   const todayDay = assignedDiet?.days?.[0];
+
+  const userPrefs: UserNutritionPreferences = useMemo(
+    () => ({
+      dietType: profile?.dietType || 'Mixed',
+      foodAllergies: profile?.foodAllergies,
+      dislikedFoods: profile?.dislikedFoods,
+      availableIngredients: profile?.availableIngredients,
+      budgetPreference: profile?.budgetPreference,
+      dailyFoodBudgetInr: profile?.dailyFoodBudgetInr,
+    }),
+    [profile]
+  );
 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
@@ -2508,6 +3594,15 @@ export const ClientCoachMealsView: React.FC = () => {
           <h1 className="font-headline text-headline-lg">Today&apos;s meals from coach</h1>
           <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
             {activeLink ? `Plan by ${activeLink.trainerName}` : assignedDiet?.title || 'Coach nutrition plan'}
+            {dietResolution.isTrainerAssigned
+              ? ` · ${
+                  editPermission === 'locked'
+                    ? 'Swaps locked by coach'
+                    : editPermission === 'swaps_only'
+                      ? 'Smart swaps allowed'
+                      : 'Editable'
+                }`
+              : ''}
           </p>
         </div>
       </header>
@@ -2525,195 +3620,306 @@ export const ClientCoachMealsView: React.FC = () => {
             </button>
           </div>
         ) : (
-          todayDay.meals.map((meal, idx) => (
-            <article
-              key={`${meal.slot}-${idx}`}
-              className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                    {meal.slotLabel || meal.slot} · {meal.timeLabel}
-                  </span>
-                  <h2 className="font-headline text-title-md mt-0.5">{meal.summary}</h2>
-                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums mt-0.5">
-                    {meal.calories} kcal · P {meal.protein}g · C {meal.carbs}g · F {meal.fat}g
+          todayDay.meals.map((meal, idx) => {
+            const smartSubs =
+              ateOtherIdx === idx
+                ? findSmartMealSubstitutions({
+                    sourceName: meal.summary,
+                    targetCalories: meal.calories,
+                    targetProtein: meal.protein,
+                    targetCarbs: meal.carbs,
+                    targetFat: meal.fat,
+                    targetFiber: meal.fiber,
+                    slot: meal.slot,
+                    catalogFoods: allFoods,
+                    preferences: userPrefs,
+                    limit: 3,
+                  })
+                : [];
+            const isLocked = dietResolution.isTrainerAssigned && editPermission === 'locked';
+
+            return (
+              <article
+                key={`${meal.slot}-${idx}`}
+                className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                      {meal.slotLabel || meal.slot} · {meal.timeLabel}
+                    </span>
+                    <h2 className="font-headline text-title-md mt-0.5">{meal.summary}</h2>
+                    <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums mt-0.5">
+                      {meal.calories} kcal · P {meal.protein}g · C {meal.carbs}g · F {meal.fat}g
+                      {typeof meal.fiber === 'number' ? ` · Fib ${meal.fiber}g` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                {meal.coachNote && (
+                  <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised px-3 py-2 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                    Coach note: {meal.coachNote}
                   </p>
-                </div>
-              </div>
+                )}
 
-              {meal.coachNote && (
-                <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised px-3 py-2 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-                  Coach note: {meal.coachNote}
-                </p>
-              )}
+                {!isLocked && meal.alternatives && meal.alternatives.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      Swap options:
+                    </span>
+                    {meal.alternatives.map((alt, ai) => {
+                      const altSafe = isTextCompatibleWithDietAndAllergies(alt, undefined, userPrefs);
+                      return (
+                        <button
+                          key={ai}
+                          type="button"
+                          onClick={async () => {
+                            if (!firebaseUser) return;
+                            await createMealLog({
+                              userId: firebaseUser.uid,
+                              trainerId: activeLink?.trainerId || '',
+                              sharedWithTrainer: Boolean(activeLink?.shareFood),
+                              logDate: selectedDate || todayDateIso(),
+                              mealSlot: meal.slot,
+                              slotLabel: meal.slotLabel,
+                              mealTime: meal.timeLabel,
+                              foodName: alt,
+                              servingLabel: 'Coach alternative',
+                              quantity: 1,
+                              calories: meal.calories,
+                              protein: meal.protein,
+                              carbs: meal.carbs,
+                              fat: meal.fat,
+                              fiber:
+                                meal.fiber ??
+                                estimateFoodFiberG({
+                                  name: alt,
+                                  servingLabel: '1 serving',
+                                  calories: meal.calories,
+                                  protein: meal.protein,
+                                  carbs: meal.carbs,
+                                  fat: meal.fat,
+                                }),
+                              source: 'coach_plan',
+                              status: 'swapped',
+                              isEstimate: true,
+                              reliabilityLabel: 'ai_estimate',
+                              replacedPlannedFood: meal.summary,
+                            });
+                            showToast(`Logged alternative: ${alt}`, 'success');
+                          }}
+                          className={`px-2.5 py-1 rounded-full border text-label-sm ${
+                            altSafe.compatible
+                              ? 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border hover:border-light-primary dark:hover:border-dark-primary'
+                              : 'bg-light-error/10 dark:bg-dark-error/10 border-light-error/40 dark:border-dark-error/40 text-light-error dark:text-dark-error'
+                          }`}
+                        >
+                          {alt}{!altSafe.compatible ? ' (!)' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-              {meal.alternatives && meal.alternatives.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                    Swap options:
-                  </span>
-                  {meal.alternatives.map((alt, ai) => (
-                    <button
-                      key={ai}
-                      type="button"
-                      onClick={async () => {
-                        if (!firebaseUser) return;
-                        await createMealLog({
-                          userId: firebaseUser.uid,
-                          trainerId: activeLink?.trainerId || '',
-                          sharedWithTrainer: Boolean(activeLink?.shareFood),
-                          logDate: selectedDate || todayDateIso(),
-                          mealSlot: meal.slot,
-                          slotLabel: meal.slotLabel,
-                          mealTime: meal.timeLabel,
-                          foodName: alt,
-                          servingLabel: 'Coach alternative',
-                          quantity: 1,
-                          calories: meal.calories,
-                          protein: meal.protein,
-                          carbs: meal.carbs,
-                          fat: meal.fat,
-                          source: 'coach_plan',
-                          status: 'swapped',
-                          isEstimate: true,
-                          replacedPlannedFood: meal.summary,
-                        });
-                        showToast(`Logged alternative: ${alt}`, 'success');
-                      }}
-                      className="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm hover:border-light-primary dark:hover:border-dark-primary"
-                    >
-                      {alt}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!firebaseUser) return;
-                    await createMealLog({
-                      userId: firebaseUser.uid,
-                      trainerId: activeLink?.trainerId || '',
-                      sharedWithTrainer: Boolean(activeLink?.shareFood),
-                      logDate: selectedDate || todayDateIso(),
-                      mealSlot: meal.slot,
-                      slotLabel: meal.slotLabel,
-                      mealTime: meal.timeLabel,
-                      foodName: meal.summary,
-                      servingLabel: 'Coach meal',
-                      quantity: 1,
-                      calories: meal.calories,
-                      protein: meal.protein,
-                      carbs: meal.carbs,
-                      fat: meal.fat,
-                      source: 'coach_plan',
-                      status: 'eaten',
-                    });
-                    showToast(`Logged ${meal.slotLabel || meal.slot} as eaten`, 'success');
-                  }}
-                  className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
-                >
-                  Log eaten
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAteOtherIdx(ateOtherIdx === idx ? null : idx);
-                    setOtherFoodName('');
-                    setOtherCalories(String(meal.calories));
-                  }}
-                  className="min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-                >
-                  Ate other
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (activeLink) {
-                      setCurrentView('client_coach_chat');
-                    } else {
-                      const match = recipes[idx % Math.max(1, recipes.length)] || recipes[0];
-                      if (match) {
-                        setSelectedRecipe(match);
-                        setCurrentView('client_recipe_detail');
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!firebaseUser) return;
+                      await createMealLog({
+                        userId: firebaseUser.uid,
+                        trainerId: activeLink?.trainerId || '',
+                        sharedWithTrainer: Boolean(activeLink?.shareFood),
+                        logDate: selectedDate || todayDateIso(),
+                        mealSlot: meal.slot,
+                        slotLabel: meal.slotLabel,
+                        mealTime: meal.timeLabel,
+                        foodName: meal.summary,
+                        servingLabel: 'Coach meal',
+                        quantity: 1,
+                        calories: meal.calories,
+                        protein: meal.protein,
+                        carbs: meal.carbs,
+                        fat: meal.fat,
+                        fiber:
+                          meal.fiber ??
+                          estimateFoodFiberG({
+                            name: meal.summary,
+                            servingLabel: '1 serving',
+                            calories: meal.calories,
+                            protein: meal.protein,
+                            carbs: meal.carbs,
+                            fat: meal.fat,
+                          }),
+                        source: 'coach_plan',
+                        status: 'eaten',
+                      });
+                      showToast(`Logged ${meal.slotLabel || meal.slot} as eaten`, 'success');
+                    }}
+                    className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
+                  >
+                    Log eaten
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() => {
+                      setAteOtherIdx(ateOtherIdx === idx ? null : idx);
+                      setOtherFoodName('');
+                      setOtherCalories(String(meal.calories));
+                    }}
+                    className="min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium disabled:opacity-50"
+                  >
+                    {isLocked ? 'Locked' : 'Smart swap'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeLink) {
+                        setCurrentView('client_coach_chat');
+                      } else {
+                        const match = recipes[idx % Math.max(1, recipes.length)] || recipes[0];
+                        if (match) {
+                          setSelectedRecipe(match);
+                          setCurrentView('client_recipe_detail');
+                        }
                       }
-                    }
-                  }}
-                  className="min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-                >
-                  {activeLink ? 'Ask coach' : 'Recipe'}
-                </button>
-              </div>
-
-              {ateOtherIdx === idx && (
-                <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-2">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={otherFoodName}
-                      onChange={(e) => setOtherFoodName(e.target.value)}
-                      placeholder="What did you eat instead?"
-                      className="flex-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
-                    />
-                    <input
-                      type="number"
-                      value={otherCalories}
-                      onChange={(e) => setOtherCalories(e.target.value)}
-                      placeholder="kcal"
-                      className="w-20 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-md tabular-nums"
-                    />
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!firebaseUser || !otherFoodName.trim()) return;
-                        await createMealLog({
-                          userId: firebaseUser.uid,
-                          trainerId: activeLink?.trainerId || '',
-                          sharedWithTrainer: Boolean(activeLink?.shareFood),
-                          logDate: selectedDate || todayDateIso(),
-                          mealSlot: meal.slot,
-                          slotLabel: meal.slotLabel,
-                          mealTime: meal.timeLabel,
-                          foodName: otherFoodName.trim(),
-                          servingLabel: '1 serving',
-                          quantity: 1,
-                          calories: Number(otherCalories) || meal.calories,
-                          protein: meal.protein,
-                          carbs: meal.carbs,
-                          fat: meal.fat,
-                          source: 'manual',
-                          status: 'swapped',
-                          isEstimate: true,
-                          replacedPlannedFood: meal.summary,
-                        });
-                        setAteOtherIdx(null);
-                        showToast(`Logged swap for ${meal.slotLabel || meal.slot}`, 'success');
-                      }}
-                      className="flex-1 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
-                    >
-                      Save replacement
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedMealSlot(meal.slot);
-                        setMealSwapContext({ slot: meal.slot, plannedFood: meal.summary });
-                        setCurrentView('client_food_search');
-                      }}
-                      className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
-                    >
-                      Search foods
-                    </button>
-                  </div>
+                    }}
+                    className="min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
+                  >
+                    {activeLink ? 'Ask coach' : 'Recipe'}
+                  </button>
                 </div>
-              )}
-            </article>
-          ))
+
+                {!isLocked && ateOtherIdx === idx && (
+                  <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-2">
+                    {smartSubs.length > 0 && (
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary">
+                          Smart macro-matched substitutes ({userPrefs.dietType})
+                        </span>
+                        {smartSubs.map((sub) => (
+                          <div
+                            key={sub.id}
+                            className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised p-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-label-md font-medium truncate">
+                                {sub.name}{' '}
+                                <span className="text-light-primary-text dark:text-dark-primary-text text-[11px] tabular-nums">
+                                  ({sub.similarityScore}%)
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums truncate">
+                                {sub.servingLabel} · {sub.calories} kcal · P {sub.protein}g · Fib {sub.fiber}g ·{' '}
+                                {sub.macroDeltaSummary}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!firebaseUser) return;
+                                await createMealLog({
+                                  userId: firebaseUser.uid,
+                                  trainerId: activeLink?.trainerId || '',
+                                  sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                  logDate: selectedDate || todayDateIso(),
+                                  mealSlot: meal.slot,
+                                  slotLabel: meal.slotLabel,
+                                  mealTime: meal.timeLabel,
+                                  foodName: sub.name,
+                                  servingLabel: sub.servingLabel,
+                                  quantity: 1,
+                                  calories: sub.calories,
+                                  protein: sub.protein,
+                                  carbs: sub.carbs,
+                                  fat: sub.fat,
+                                  fiber: sub.fiber,
+                                  preparationState: sub.preparationState,
+                                  reliabilityLabel: sub.reliabilityLabel,
+                                  isEstimate: sub.isEstimate,
+                                  matchedFoodId: sub.foodId,
+                                  source: 'coach_plan',
+                                  status: 'swapped',
+                                  replacedPlannedFood: meal.summary,
+                                });
+                                setAteOtherIdx(null);
+                                showToast(`Swapped to ${sub.name} (${sub.calories} kcal)`, 'success');
+                              }}
+                              className="px-2.5 py-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
+                            >
+                              Swap
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={otherFoodName}
+                        onChange={(e) => setOtherFoodName(e.target.value)}
+                        placeholder="Or enter custom replacement..."
+                        className="flex-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                      />
+                      <input
+                        type="number"
+                        value={otherCalories}
+                        onChange={(e) => setOtherCalories(e.target.value)}
+                        placeholder="kcal"
+                        className="w-20 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-md tabular-nums"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!firebaseUser || !otherFoodName.trim()) return;
+                          await createMealLog({
+                            userId: firebaseUser.uid,
+                            trainerId: activeLink?.trainerId || '',
+                            sharedWithTrainer: Boolean(activeLink?.shareFood),
+                            logDate: selectedDate || todayDateIso(),
+                            mealSlot: meal.slot,
+                            slotLabel: meal.slotLabel,
+                            mealTime: meal.timeLabel,
+                            foodName: otherFoodName.trim(),
+                            servingLabel: '1 serving',
+                            quantity: 1,
+                            calories: Number(otherCalories) || meal.calories,
+                            protein: meal.protein,
+                            carbs: meal.carbs,
+                            fat: meal.fat,
+                            source: 'manual',
+                            status: 'swapped',
+                            isEstimate: true,
+                            reliabilityLabel: 'ai_estimate',
+                            replacedPlannedFood: meal.summary,
+                          });
+                          setAteOtherIdx(null);
+                          showToast(`Logged swap for ${meal.slotLabel || meal.slot}`, 'success');
+                        }}
+                        className="flex-1 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                      >
+                        Save custom swap
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMealSlot(meal.slot);
+                          setMealSwapContext({ slot: meal.slot, plannedFood: meal.summary });
+                          setCurrentView('client_food_search');
+                        }}
+                        className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
+                      >
+                        Search foods
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })
         )}
       </main>
     </div>

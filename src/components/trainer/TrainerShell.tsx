@@ -43,6 +43,7 @@ export const TrainerShell: React.FC<{
       if (e.key === 'Escape') {
         setSearchOpen(false);
         setNewMenuOpen(false);
+        setMobileMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -52,6 +53,7 @@ export const TrainerShell: React.FC<{
   const navItems: Array<{ view: AppView; label: string; icon: string; badge?: number }> = [
     { view: 'trainer_today', label: 'Today', icon: 'today' },
     { view: 'trainer_clients', label: 'Clients', icon: 'groups' },
+    { view: 'trainer_copilot', label: 'AI Copilot', icon: 'smart_toy' },
     { view: 'trainer_workout_builder', label: 'Workout builder', icon: 'fitness_center' },
     { view: 'trainer_diet_builder', label: 'Diet builder', icon: 'restaurant_menu' },
     { view: 'trainer_templates', label: 'Templates', icon: 'folder_copy' },
@@ -113,7 +115,7 @@ export const TrainerShell: React.FC<{
                     <span>{it.label}</span>
                   </span>
                   {it.badge && it.badge > 0 ? (
-                    <span className="px-2 py-0.5 rounded-full bg-light-error dark:bg-dark-error text-white text-label-sm tabular-nums">
+                    <span className="px-2 py-0.5 rounded-sm bg-light-error dark:bg-dark-error text-white text-label-sm tabular-nums">
                       {it.badge}
                     </span>
                   ) : null}
@@ -196,6 +198,7 @@ export const TrainerShell: React.FC<{
               {newMenuOpen && (
                 <div className="absolute right-0 mt-2 w-56 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border shadow-xl py-1.5 z-40">
                   {[
+                    { view: 'trainer_copilot' as AppView, label: 'Open AI Copilot', icon: 'smart_toy' },
                     { view: 'trainer_workout_builder' as AppView, label: 'New workout plan', icon: 'fitness_center' },
                     { view: 'trainer_diet_builder' as AppView, label: 'New diet plan', icon: 'restaurant_menu' },
                     { view: 'trainer_import_plan' as AppView, label: 'Import plan with AI', icon: 'auto_awesome' },
@@ -236,29 +239,47 @@ export const TrainerShell: React.FC<{
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between">
                 <CalotrixLogo variant="lockup" className="h-6" />
-                <button type="button" onClick={() => setMobileMenuOpen(false)}>
+                <button
+                  type="button"
+                  aria-label="Close navigation menu"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-11 h-11 rounded-md flex items-center justify-center"
+                >
                   <Icon name="close" />
                 </button>
               </div>
               <div className="flex flex-col gap-1">
-                {navItems.map((it) => (
-                  <button
-                    key={it.view}
-                    type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setCurrentView(it.view);
-                    }}
-                    className={`px-3 py-2.5 rounded-md flex items-center gap-2.5 text-label-md font-medium ${
-                      activeView === it.view
-                        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold'
-                        : ''
-                    }`}
-                  >
-                    <Icon name={it.icon} className="text-[20px]" />
-                    <span>{it.label}</span>
-                  </button>
-                ))}
+                {navItems.map((it) => {
+                  const isActive =
+                    activeView === it.view ||
+                    (it.view === 'trainer_clients' && activeView === 'trainer_client_detail') ||
+                    (it.view === 'trainer_import_plan' && activeView === 'trainer_import_review');
+                  return (
+                    <button
+                      key={it.view}
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setCurrentView(it.view);
+                      }}
+                      className={`min-h-[44px] px-3 py-2.5 rounded-md flex items-center justify-between gap-2.5 text-label-md font-medium ${
+                        isActive
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold'
+                          : 'hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon name={it.icon} className="text-[20px]" filled={isActive} />
+                        <span>{it.label}</span>
+                      </span>
+                      {it.badge && it.badge > 0 ? (
+                        <span className="px-2 py-0.5 rounded-sm bg-light-error dark:bg-dark-error text-white text-label-sm tabular-nums">
+                          {it.badge}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
             </div>
             <button

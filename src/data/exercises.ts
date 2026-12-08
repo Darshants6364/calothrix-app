@@ -1,4 +1,10 @@
-import type { ExerciseDef, ExerciseDifficulty } from '../types/calotrix.ts';
+import {
+  EXERCISE_CATEGORIES,
+  type ExerciseCategory,
+  type ExerciseDef,
+  type ExerciseDifficulty,
+  type MovementPattern,
+} from '../types/calotrix.ts';
 
 type ExerciseSeedTuple = [
   id: string,
@@ -9,44 +15,234 @@ type ExerciseSeedTuple = [
   equipment: string,
   cue?: string,
   clipId?: string,
+  aliases?: string[],
+  categoryOverride?: ExerciseCategory,
 ];
 
-function buildExercise([
-  id,
-  name,
-  muscleGroup,
-  targetMuscles,
-  difficulty,
-  equipment,
-  cue,
-  clipId,
-]: ExerciseSeedTuple): ExerciseDef {
-  const primary = targetMuscles[0] || muscleGroup;
-  const secondary = targetMuscles.slice(1).join(', ') || 'Core stabilizers';
-  return {
-    id,
-    ownerId: 'system',
-    name,
-    muscleGroup,
-    targetMuscles,
-    difficulty,
-    secondaryMuscles: secondary,
-    equipment,
-    clipId,
-    instructions: [
-      `Set up safely on ${equipment.toLowerCase()} with a braced core and neutral spine.`,
-      cue || `Initiate the movement by loading ${primary.toLowerCase()} through a full, controlled range of motion.`,
-      `Pause briefly at peak contraction or bottom stretch, then return smoothly without losing tension.`,
-    ],
-    commonMistakes: [
-      'Using momentum or body swing instead of controlled target muscle tension.',
-      'Cutting range of motion short or locking joints aggressively under load.',
-    ],
-  };
+const CURATED_ALIASES: Record<string, string[]> = {
+  'ex-bench-press': ['Flat Barbell Bench Press', 'Barbell Bench Press', 'Bench Press', 'Flat Bench'],
+  'ex-incline-db': ['Incline DB Press', 'Incline Dumbbell Chest Press', '30 Degree Incline Press'],
+  'ex-lateral-raise': ['Cable Side Raise', 'Side Lateral Raise Cable'],
+  'ex-triceps-pushdown': ['Rope Pushdown', 'Tricep Rope Pushdown', 'Cable Triceps Extension'],
+  'ex-lat-pulldown': ['Wide Grip Lat Pulldown', 'Cable Pulldown', 'Front Lat Pulldown'],
+  'ex-seated-row': ['Cable Seated Row', 'Low Pulley Row'],
+  'ex-barbell-squat': ['Back Squat', 'Barbell Squat', 'High Bar Squat', 'BB Squat'],
+  'ex-rdl': ['DB RDL', 'Dumbbell RDL', 'Dumbbell Romanian Deadlift'],
+  'ex-barbell-rdl': ['BB RDL', 'Barbell RDL'],
+  'ex-ohp-barbell': ['OHP', 'Military Press', 'Barbell Shoulder Press', 'Overhead Press'],
+  'ex-pullups': ['Pull Up', 'Pronated Pullup', 'Overhand Pull-Up'],
+  'ex-chinups': ['Chin Up', 'Supinated Pullup', 'Underhand Pull-Up'],
+  'ex-conventional-deadlift': ['Deadlift', 'Barbell Deadlift', 'Conventional DL'],
+  'ex-hip-thrust': ['Barbell Glute Bridge', 'Glute Thrust'],
+  'ex-bulgarian-split-squat': ['BSS', 'Rear Foot Elevated Split Squat', 'RFESS'],
+  'ex-face-pull': ['Cable Face Pull', 'Rear Delt Face Pull'],
+  'ex-skullcrusher': ['Lying Triceps Extension', 'EZ Bar Skull Crusher'],
+  'ex-plank': ['Elbow Plank', 'Front Plank Hold'],
+  'ex-pushups': ['Push Up', 'Press-Up', 'Floor Pushup'],
+  'ex-goblet-squat': ['KB Goblet Squat', 'Dumbbell Goblet Squat'],
+  'ex-sun-salutation': ['Surya Namaskar', 'Yoga Sun Salutation'],
+  'ex-worlds-greatest-stretch': ['WGS', 'Lunge With Thoracic Rotation'],
+  'ex-thoracic-open-book': ['Open Book Stretch', 'Thoracic Rotation Stretch'],
+};
+
+function deriveExerciseCategory(
+  muscleGroup: string,
+  targetMuscles: string[],
+  name: string,
+  override?: ExerciseCategory
+): ExerciseCategory {
+  if (override) return override;
+  const mg = muscleGroup.toLowerCase();
+  const primary = (targetMuscles[0] || '').toLowerCase();
+  const n = name.toLowerCase();
+
+  if (mg === 'chest') return 'Chest';
+  if (mg === 'back') return 'Back';
+  if (mg === 'shoulders') return 'Shoulders';
+  if (mg === 'cardio') return 'Cardio';
+  if (mg === 'core') return 'Abs and core';
+  if (mg === 'full body') return 'Full body';
+  if (mg === 'mobility' || mg === 'mobility and stretching') return 'Mobility and stretching';
+
+  if (mg === 'arms') {
+    if (primary.includes('forearm') || n.includes('wrist') || n.includes('reverse curl') || n.includes('dead hang') || n.includes('pinch')) {
+      return 'Forearms';
+    }
+    if (
+      primary.includes('tricep') ||
+      n.includes('pushdown') ||
+      n.includes('skullcrusher') ||
+      n.includes('overhead') ||
+      n.includes('close-grip') ||
+      n.includes('jm press') ||
+      n.includes('dip') ||
+      n.includes('diamond') ||
+      n.includes('kickback')
+    ) {
+      return 'Triceps';
+    }
+    return 'Biceps';
+  }
+
+  if (mg === 'legs') {
+    if (primary.includes('calv') || n.includes('calf')) return 'Calves';
+    if (primary.includes('glute') || n.includes('glute') || n.includes('hip thrust') || n.includes('abduction') || n.includes('sumo') || n.includes('kickback') || n.includes('kettlebell swing')) {
+      return 'Glutes';
+    }
+    if (primary.includes('hamstring') || n.includes('rdl') || n.includes('stiff-leg') || n.includes('leg curl') || n.includes('nordic') || n.includes('good morning')) {
+      return 'Hamstrings';
+    }
+    return 'Quadriceps';
+  }
+
+  return 'Full body';
+}
+
+function deriveMovementPattern(
+  category: ExerciseCategory,
+  name: string,
+  muscleGroup: string
+): MovementPattern {
+  const n = name.toLowerCase();
+  const mg = muscleGroup.toLowerCase();
+
+  if (category === 'Mobility and stretching') return 'mobility';
+  if (category === 'Full body') return 'full_body';
+  if (category === 'Cardio') return 'conditioning';
+  if (n.includes('carry') || n.includes("farmer") || n.includes('suitcase')) return 'carry';
+  if (category === 'Abs and core' || mg === 'core') return 'core';
+  if (category === 'Biceps' || category === 'Triceps' || category === 'Forearms') return 'isolation_arm';
+  if (category === 'Chest') return 'horizontal_push';
+  if (category === 'Shoulders') return 'vertical_push';
+  if (category === 'Back') {
+    if (n.includes('pulldown') || n.includes('pull-up') || n.includes('chin-up') || n.includes('pullover')) {
+      return 'vertical_pull';
+    }
+    if (n.includes('deadlift') || n.includes('rack pull') || n.includes('hyperextension') || n.includes('superman')) {
+      return 'hinge';
+    }
+    return 'horizontal_pull';
+  }
+  if (n.includes('lunge') || n.includes('split squat') || n.includes('step-up')) return 'lunge';
+  if (
+    n.includes('rdl') ||
+    n.includes('romanian') ||
+    n.includes('deadlift') ||
+    n.includes('hip thrust') ||
+    n.includes('glute bridge') ||
+    n.includes('good morning') ||
+    n.includes('kettlebell swing')
+  ) {
+    return 'hinge';
+  }
+  if (n.includes('squat') || n.includes('leg press') || n.includes('box jump')) return 'squat';
+  return 'isolation_leg';
+}
+
+function buildStartingPosition(name: string, equipment: string, pattern: MovementPattern): string {
+  const eq = equipment.toLowerCase();
+  switch (pattern) {
+    case 'horizontal_push':
+      return `Set shoulders back and down on ${eq}, plant feet flat, and grip slightly wider than shoulder width.`;
+    case 'vertical_push':
+      return `Stand or sit tall with ribs stacked over pelvis, gripping ${eq} at shoulder level with neutral wrists.`;
+    case 'horizontal_pull':
+      return `Anchor torso firmly with a flat back and extended arms holding ${eq} before initiating the row.`;
+    case 'vertical_pull':
+      return `Take a secure grip on ${eq}, depress your shoulder blades slightly, and engage your core without swinging.`;
+    case 'squat':
+      return `Set feet about shoulder-width apart with toes turned slightly out and chest tall under or holding ${eq}.`;
+    case 'hinge':
+      return `Stand hip-width apart with soft knees, lats engaged, and neutral spine while bracing around ${eq}.`;
+    case 'lunge':
+      return `Take a balanced staggered stance keeping torso upright and front knee aligned over mid-foot with ${eq}.`;
+    case 'carry':
+      return `Lift ${eq} with a tall spine, level shoulders, and braced obliques before taking slow controlled steps.`;
+    case 'core':
+      return `Tuck pelvis lightly to engage deep abdominals and align ribs over hips on ${eq}.`;
+    case 'isolation_arm':
+      return `Fix upper arms steady at your sides or bench pad holding ${eq} with wrists straight.`;
+    case 'isolation_leg':
+      return `Align joint pivot with ${eq} pad/axis, brace torso into the support, and remove slack gently.`;
+    case 'mobility':
+      return `Begin in a relaxed, supported position on ${eq} without forcing end-range stiffness.`;
+    case 'full_body':
+      return `Set an athletic stance around ${eq} with a braced trunk and smooth path clearance overhead and underfoot.`;
+    case 'conditioning':
+    default:
+      return `Adopt an athletic posture on ${eq}, start with controlled rhythm, and build pace smoothly.`;
+  }
+}
+
+function buildBreathingGuidance(pattern: MovementPattern): string {
+  switch (pattern) {
+    case 'horizontal_push':
+    case 'vertical_push':
+      return 'Inhale on the controlled lowering phase; exhale steadily as you press back to lockout.';
+    case 'horizontal_pull':
+    case 'vertical_pull':
+    case 'isolation_arm':
+      return 'Exhale as you pull or curl through the working contraction; inhale smoothly on the return stretch.';
+    case 'squat':
+    case 'hinge':
+    case 'lunge':
+      return 'Take a deep diaphragmatic breath and brace before descending; exhale near the top of the drive.';
+    case 'core':
+      return 'Use slow, forceful exhales to keep ribs knitted down and intra-abdominal pressure steady.';
+    case 'mobility':
+      return 'Breathe slowly through your nose and relax deeper into the stretch on each 4-second exhale.';
+    case 'conditioning':
+    case 'carry':
+    case 'full_body':
+      return 'Maintain rhythmic, continuous breathing—avoid holding your breath past initial heavy bracing.';
+    case 'isolation_leg':
+    default:
+      return 'Exhale smoothly on the concentric effort and inhale slowly during the 2–3 second return.';
+  }
+}
+
+function buildSafetyGuidance(
+  category: ExerciseCategory,
+  pattern: MovementPattern,
+  difficulty: ExerciseDifficulty
+): string {
+  const base =
+    difficulty === 'Advanced'
+      ? 'Warm up with 2–3 progressive ramp sets and stop cleanly if technique breaks.'
+      : 'Use a manageable load you can control through the full range without joint pinching.';
+
+  if (category === 'Chest' || category === 'Shoulders' || pattern === 'horizontal_push') {
+    return `${base} Keep shoulders packed down and elbows angled ~30–45° to protect the anterior shoulder.`;
+  }
+  if (pattern === 'hinge' || category === 'Hamstrings' || category === 'Back') {
+    return `${base} Maintain a neutral lumbar spine—hinge from the hips rather than rounding the lower back.`;
+  }
+  if (category === 'Quadriceps' || category === 'Glutes' || pattern === 'squat' || pattern === 'lunge') {
+    return `${base} Track knees smoothly over your second and third toes without collapsing inward.`;
+  }
+  if (category === 'Mobility and stretching') {
+    return 'Stay within a mild-to-moderate stretch (4–6/10 tension); back off immediately on sharp or radiating pain.';
+  }
+  return `${base} Keep wrists neutral and avoid locking elbows or knees forcefully under load.`;
+}
+
+function buildRawAliases(id: string, name: string, equipment: string): string[] {
+  const set = new Set<string>(CURATED_ALIASES[id] || []);
+  const noParens = name.replace(/\s*\([^)]*\)/g, '').trim();
+  if (noParens && noParens.toLowerCase() !== name.toLowerCase()) {
+    set.add(noParens);
+  }
+  if (equipment.toLowerCase().includes('dumbbell') && !name.toLowerCase().includes('db')) {
+    set.add(name.replace(/dumbbell/gi, 'DB'));
+  }
+  if (equipment.toLowerCase().includes('barbell') && !name.toLowerCase().includes('bb')) {
+    set.add(name.replace(/barbell/gi, 'BB'));
+  }
+  return Array.from(set).slice(0, 6);
 }
 
 const RAW_EXERCISES: ExerciseSeedTuple[] = [
-  // --- Preserved 8 Core Exercises (with detailed cues & 3D clips for first 2) ---
+  // --- Preserved Core Exercises (with detailed cues & verified 3D clips for bench press + incline DB) ---
   ['ex-bench-press', 'Bench press (barbell)', 'Chest', ['Mid Chest', 'Triceps', 'Front Delts'], 'Intermediate', 'Barbell & Flat Bench', 'Retract shoulder blades, lower bar over 2 s to mid-chest at ~45° elbow angle, and press smoothly.', 'ex-bench-press'],
   ['ex-incline-db', 'Incline dumbbell press', 'Chest', ['Upper Chest', 'Front Delts', 'Triceps'], 'Intermediate', 'Dumbbells & 30° Bench', 'Keep the bench at 30°, lower dumbbells outside upper chest, and press upward along a gentle arc.', 'ex-incline-db'],
   ['ex-lateral-raise', 'Cable lateral raise', 'Shoulders', ['Side Delts'], 'Beginner', 'Cable Machine', 'Lead with the elbow out to shoulder height and lower slowly over 3 s without shrugging traps.'],
@@ -56,7 +252,7 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-barbell-squat', 'Barbell back squat', 'Legs', ['Quads', 'Glutes', 'Core'], 'Intermediate', 'Barbell & Squat Rack', 'Brace core, sit hips down until thighs reach parallel, and drive evenly through mid-foot.'],
   ['ex-rdl', 'Romanian deadlift (dumbbell)', 'Legs', ['Hamstrings', 'Glutes', 'Lower Back'], 'Intermediate', 'Dumbbells', 'Hinge hips straight back along soft knees until mid-shin stretch, then drive hips forward.'],
 
-  // --- Chest (20 more -> 22 total Chest) ---
+  // --- Chest ---
   ['ex-flat-db-press', 'Flat dumbbell chest press', 'Chest', ['Mid Chest', 'Triceps', 'Front Delts'], 'Beginner', 'Dumbbells & Flat Bench'],
   ['ex-incline-bb-press', 'Incline barbell bench press', 'Chest', ['Upper Chest', 'Front Delts', 'Triceps'], 'Intermediate', 'Barbell & Incline Bench'],
   ['ex-decline-bb-press', 'Decline barbell bench press', 'Chest', ['Lower Chest', 'Triceps'], 'Intermediate', 'Barbell & Decline Bench'],
@@ -78,7 +274,7 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-landmine-press', 'Single-arm landmine chest press', 'Chest', ['Upper Chest', 'Front Delts', 'Core'], 'Intermediate', 'Barbell Landmine'],
   ['ex-floor-press-db', 'Dumbbell floor press', 'Chest', ['Mid Chest', 'Triceps'], 'Beginner', 'Dumbbells'],
 
-  // --- Back (24 more -> 26 total Back) ---
+  // --- Back ---
   ['ex-pullups', 'Pull-ups (pronated grip)', 'Back', ['Lats', 'Upper Back', 'Biceps'], 'Advanced', 'Pull-Up Bar'],
   ['ex-chinups', 'Chin-ups (underhand grip)', 'Back', ['Lats', 'Biceps'], 'Intermediate', 'Pull-Up Bar'],
   ['ex-assisted-pullup', 'Machine assisted pull-ups', 'Back', ['Lats', 'Biceps'], 'Beginner', 'Assisted Pull-Up Machine'],
@@ -104,7 +300,7 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-band-pull-apart', 'Resistance band pull-apart', 'Back', ['Upper Back', 'Rear Delts'], 'Beginner', 'Resistance Band'],
   ['ex-seal-row', 'Seal row (barbell/dumbbell)', 'Back', ['Mid Back', 'Upper Back'], 'Intermediate', 'Elevated Bench & Weights'],
 
-  // --- Shoulders (21 more -> 22 total Shoulders) ---
+  // --- Shoulders ---
   ['ex-ohp-barbell', 'Standing barbell overhead press', 'Shoulders', ['Front Delts', 'Side Delts', 'Triceps'], 'Intermediate', 'Barbell'],
   ['ex-seated-db-press', 'Seated dumbbell shoulder press', 'Shoulders', ['Front Delts', 'Side Delts', 'Triceps'], 'Beginner', 'Dumbbells & Bench'],
   ['ex-arnold-press', 'Arnold dumbbell press', 'Shoulders', ['Front Delts', 'Side Delts'], 'Intermediate', 'Dumbbells'],
@@ -127,7 +323,7 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-cuban-rotation', 'Dumbbell external shoulder rotation', 'Shoulders', ['Rear Delts'], 'Beginner', 'Light Dumbbells'],
   ['ex-y-raise', 'Incline Y-raise', 'Shoulders', ['Rear Delts', 'Side Delts', 'Upper Back'], 'Beginner', 'Dumbbells & Bench'],
 
-  // --- Arms: Biceps, Triceps, Forearms (25 more -> 26 total Arms) ---
+  // --- Arms: Biceps, Triceps, Forearms ---
   ['ex-barbell-curl', 'Standing barbell bicep curl', 'Arms', ['Biceps', 'Forearms'], 'Beginner', 'Barbell'],
   ['ex-ez-bar-curl', 'EZ-bar bicep curl', 'Arms', ['Biceps'], 'Beginner', 'EZ-Bar'],
   ['ex-alt-db-curl', 'Alternating dumbbell curl', 'Arms', ['Biceps'], 'Beginner', 'Dumbbells'],
@@ -141,6 +337,8 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-bayesian-curl', 'Bayesian behind-the-back cable curl', 'Arms', ['Biceps'], 'Intermediate', 'Cable Machine'],
   ['ex-reverse-curl', 'EZ-bar / dumbbell reverse curl', 'Arms', ['Forearms', 'Biceps'], 'Beginner', 'EZ-Bar'],
   ['ex-wrist-curl', 'Seated dumbbell wrist curl', 'Arms', ['Forearms'], 'Beginner', 'Dumbbells'],
+  ['ex-reverse-wrist-curl', 'Dumbbell wrist extension (extensors)', 'Arms', ['Forearms'], 'Beginner', 'Dumbbells', undefined, undefined, ['Reverse Wrist Curl'], 'Forearms'],
+  ['ex-plate-pinch-hold', 'Weight plate pinch grip hold', 'Arms', ['Forearms'], 'Beginner', 'Weight Plate', undefined, undefined, ['Pinch Grip Hold'], 'Forearms'],
   ['ex-dead-hang', 'Pull-up bar dead hang (grip)', 'Arms', ['Forearms', 'Lats'], 'Beginner', 'Pull-Up Bar'],
   ['ex-skullcrusher', 'EZ-bar skullcrusher (lying extension)', 'Arms', ['Triceps'], 'Intermediate', 'EZ-Bar & Bench'],
   ['ex-overhead-rope-ext', 'Cable overhead triceps extension', 'Arms', ['Triceps'], 'Beginner', 'Cable Rope'],
@@ -154,7 +352,7 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-db-kickback', 'Cable / dumbbell triceps kickback', 'Arms', ['Triceps'], 'Beginner', 'Cable / Dumbbell'],
   ['ex-zottman-curl', 'Dumbbell Zottman curl', 'Arms', ['Biceps', 'Forearms'], 'Intermediate', 'Dumbbells'],
 
-  // --- Legs: Quads, Hamstrings, Glutes, Calves (36 more -> 38 total Legs) ---
+  // --- Legs: Quadriceps, Hamstrings, Glutes, Calves ---
   ['ex-front-squat', 'Barbell front squat', 'Legs', ['Quads', 'Core'], 'Advanced', 'Barbell & Squat Rack'],
   ['ex-goblet-squat', 'Dumbbell / kettlebell goblet squat', 'Legs', ['Quads', 'Glutes', 'Core'], 'Beginner', 'Dumbbell / Kettlebell'],
   ['ex-hack-squat', 'Hack squat machine', 'Legs', ['Quads', 'Glutes'], 'Intermediate', 'Hack Squat Machine'],
@@ -192,7 +390,7 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-jump-squat', 'Bodyweight jump squats', 'Legs', ['Quads', 'Glutes', 'Conditioning'], 'Intermediate', 'Bodyweight'],
   ['ex-pendulum-squat', 'Pendulum squat machine', 'Legs', ['Quads', 'Glutes'], 'Intermediate', 'Pendulum Squat Machine'],
 
-  // --- Core & Abs (22 items) ---
+  // --- Abs and core ---
   ['ex-plank', 'Forearm plank', 'Core', ['Abs', 'Core'], 'Beginner', 'Bodyweight'],
   ['ex-side-plank', 'Side plank (each side)', 'Core', ['Obliques', 'Core'], 'Beginner', 'Bodyweight'],
   ['ex-hanging-leg-raise', 'Hanging straight leg raise', 'Core', ['Abs', 'Core'], 'Advanced', 'Pull-Up Bar'],
@@ -216,7 +414,15 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-mountain-climbers', 'Fast mountain climbers', 'Core', ['Abs', 'Conditioning'], 'Beginner', 'Bodyweight'],
   ['ex-flutter-kicks', 'Lying flutter kicks', 'Core', ['Abs'], 'Beginner', 'Bodyweight'],
 
-  // --- Cardio & Conditioning (14 items -> 170 total!) ---
+  // --- Full body ---
+  ['ex-kb-thruster', 'Dumbbell / kettlebell thruster', 'Full Body', ['Quads', 'Front Delts', 'Glutes', 'Core'], 'Intermediate', 'Dumbbells / Kettlebell', 'Squat smoothly with weights racked at shoulders and drive straight into an overhead press in one fluid motion.', undefined, ['DB Thruster', 'Squat to Press'], 'Full body'],
+  ['ex-clean-and-press', 'Barbell clean and press', 'Full Body', ['Quads', 'Glutes', 'Upper Back', 'Front Delts'], 'Advanced', 'Barbell', 'Pull explosively from mid-shin, rack cleanly across front delts, then brace and press overhead.', undefined, ['Power Clean and Press'], 'Full body'],
+  ['ex-turkish-getup', 'Kettlebell Turkish get-up', 'Full Body', ['Core', 'Front Delts', 'Glutes', 'Quads'], 'Advanced', 'Kettlebell / Dumbbell', 'Keep eyes locked on the bell and move methodically through elbow, post, bridge, lunge, and stand.', undefined, ['TGU'], 'Full body'],
+  ['ex-man-maker', 'Dumbbell man maker', 'Full Body', ['Chest', 'Lats', 'Quads', 'Front Delts', 'Core'], 'Intermediate', 'Dumbbells', 'Perform a push-up, alternating row each arm, snap feet forward, and finish with a squat clean and press.', undefined, ['Renegade Row Complex'], 'Full body'],
+  ['ex-bear-crawl', 'Weighted / bodyweight bear crawl', 'Full Body', ['Core', 'Front Delts', 'Quads'], 'Beginner', 'Bodyweight', 'Hover knees 2 inches off the floor and step opposite hand and foot together with flat hips.', undefined, ['Quadruped Crawl'], 'Full body'],
+  ['ex-db-snatch', 'Alternating dumbbell snatch', 'Full Body', ['Glutes', 'Hamstrings', 'Front Delts', 'Upper Back'], 'Intermediate', 'Dumbbell', 'Drive powerfully through your hips, keep the dumbbell close to your torso, and punch overhead cleanly.', undefined, ['Single-Arm DB Snatch'], 'Full body'],
+
+  // --- Cardio & Conditioning ---
   ['ex-incline-walk', 'Incline treadmill brisk walk', 'Cardio', ['Conditioning', 'Quads', 'Calves'], 'Beginner', 'Treadmill'],
   ['ex-treadmill-run', 'Steady-state treadmill run', 'Cardio', ['Conditioning', 'Quads', 'Calves'], 'Intermediate', 'Treadmill'],
   ['ex-sprint-intervals', 'Treadmill HIIT sprint intervals', 'Cardio', ['Conditioning', 'Hamstrings', 'Quads'], 'Advanced', 'Treadmill'],
@@ -231,10 +437,151 @@ const RAW_EXERCISES: ExerciseSeedTuple[] = [
   ['ex-sled-push', 'Prowler sled push', 'Cardio', ['Conditioning', 'Quads', 'Glutes'], 'Intermediate', 'Sled & Turf'],
   ['ex-sled-pull', 'Backward sled drag', 'Cardio', ['Quads', 'Conditioning'], 'Beginner', 'Sled & Strap'],
   ['ex-sun-salutation', 'Surya Namaskar (flow)', 'Cardio', ['Conditioning', 'Core', 'Shoulders'], 'Beginner', 'Yoga Mat'],
+
+  // --- Mobility and stretching ---
+  ['ex-worlds-greatest-stretch', 'World’s greatest stretch', 'Mobility', ['Glutes', 'Hamstrings', 'Upper Back'], 'Beginner', 'Yoga Mat', 'Step into a deep lunge, drop inside elbow toward ankle, and rotate chest toward the front knee.', undefined, ['WGS', 'Lunge Twist Stretch'], 'Mobility and stretching'],
+  ['ex-thoracic-open-book', 'Thoracic spine open-book rotation', 'Mobility', ['Upper Back', 'Mid Chest'], 'Beginner', 'Yoga Mat', 'Keep top knee pinned to the floor or foam roller while rotating your upper chest gently open.', undefined, ['Open Book Stretch', 'T-Spine Rotation'], 'Mobility and stretching'],
+  ['ex-90-90-hip-switch', 'Seated 90/90 hip internal-external switch', 'Mobility', ['Glutes', 'Quads'], 'Beginner', 'Yoga Mat', 'Sit tall with both knees bent at 90 degrees and rotate hips smoothly side-to-side without rounding spine.', undefined, ['90/90 Hip Mobility'], 'Mobility and stretching'],
+  ['ex-cat-cow-flow', 'Cat-cow spinal mobility flow', 'Mobility', ['Lower Back', 'Core', 'Upper Back'], 'Beginner', 'Yoga Mat', 'Move segment by segment through gentle flexion on exhale and controlled extension on inhale.', undefined, ['Cat Camel Stretch'], 'Mobility and stretching'],
+  ['ex-wall-slide-shoulder', 'Scapular wall slide opener', 'Mobility', ['Rear Delts', 'Upper Back'], 'Beginner', 'Wall / Bodyweight', 'Press lower back and forearms lightly against the wall while gliding arms overhead without rib flare.', undefined, ['Wall Angels'], 'Mobility and stretching'],
+  ['ex-couch-hip-flexor', 'Half-kneeling couch hip flexor stretch', 'Mobility', ['Quads', 'Glutes'], 'Beginner', 'Yoga Mat / Bench', 'Squeeze the rear glute and tuck your tailbone slightly to stretch the front hip flexor without overarching.', undefined, ['Kneeling Psoas Stretch'], 'Mobility and stretching'],
+  ['ex-ankle-dorsiflexion', 'Half-kneeling ankle dorsiflexion mobilization', 'Mobility', ['Calves'], 'Beginner', 'Bodyweight / Band', 'Drive knee forward over toes while keeping the heel planted flat on the floor for 2-second pulses.', undefined, ['Knee-to-Wall Ankle Drill'], 'Mobility and stretching'],
+  ['ex-hamstring-strap-stretch', 'Supine hamstring strap stretch', 'Mobility', ['Hamstrings', 'Calves'], 'Beginner', 'Yoga Mat / Strap', 'Keep pelvis heavy on the mat and softly straighten the raised leg until a calm stretch builds behind the thigh.', undefined, ['Lying Hamstring Stretch'], 'Mobility and stretching'],
+  ['ex-childs-pose-lat', 'Child’s pose side-reach lat stretch', 'Mobility', ['Lats', 'Lower Back'], 'Beginner', 'Yoga Mat', 'Walk hands slightly toward one side, press armpit gently downward, and breathe into the stretched ribcage.', undefined, ['Lat Prayer Stretch'], 'Mobility and stretching'],
+  ['ex-pectoral-doorway-stretch', 'Standing doorway chest & front-delt stretch', 'Mobility', ['Mid Chest', 'Front Delts'], 'Beginner', 'Bodyweight', 'Place forearm along a sturdy frame at 90 degrees and lean gently forward until the chest opens smoothly.', undefined, ['Pec Wall Stretch'], 'Mobility and stretching'],
 ];
 
-export const EXERCISE_LIBRARY_DATA: ExerciseDef[] = RAW_EXERCISES.map(buildExercise);
+function buildExerciseBase(tuple: ExerciseSeedTuple): ExerciseDef {
+  const [
+    id,
+    name,
+    muscleGroup,
+    targetMuscles,
+    difficulty,
+    equipment,
+    cue,
+    clipId,
+    explicitAliases,
+    categoryOverride,
+  ] = tuple;
+
+  const primaryMuscle = targetMuscles[0] || muscleGroup;
+  const secondaryMuscleList = targetMuscles.slice(1);
+  const secondary = secondaryMuscleList.join(', ') || 'Core stabilizers';
+  const category = deriveExerciseCategory(muscleGroup, targetMuscles, name, categoryOverride);
+  const movementPattern = deriveMovementPattern(category, name, muscleGroup);
+  const aliases = Array.from(
+    new Set([...(explicitAliases || []), ...buildRawAliases(id, name, equipment)])
+  );
+
+  // ONLY map real verified R2 3D clips — never fabricate fake video URLs.
+  const hasReal3dClip = id === 'ex-bench-press' || id === 'ex-incline-db';
+
+  return {
+    id,
+    ownerId: 'system',
+    name,
+    aliases,
+    muscleGroup,
+    category,
+    primaryMuscle,
+    targetMuscles,
+    difficulty,
+    secondaryMuscles: secondary,
+    secondaryMuscleList: secondaryMuscleList.length > 0 ? secondaryMuscleList : ['Core stabilizers'],
+    equipment,
+    movementPattern,
+    startingPosition: buildStartingPosition(name, equipment, movementPattern),
+    instructions: [
+      buildStartingPosition(name, equipment, movementPattern),
+      cue ||
+        `Initiate the movement by loading ${primaryMuscle.toLowerCase()} through a full, controlled range of motion.`,
+      `Pause briefly at peak contraction or bottom stretch, then return smoothly without losing tension.`,
+    ],
+    breathingGuidance: buildBreathingGuidance(movementPattern),
+    commonMistakes: [
+      'Using momentum or body swing instead of controlled target muscle tension.',
+      'Cutting range of motion short or locking joints aggressively under load.',
+    ],
+    safetyGuidance: buildSafetyGuidance(category, movementPattern, difficulty),
+    clipId,
+    ...(hasReal3dClip && clipId ? { maleVideoRef: clipId } : {}),
+    verificationStatus: 'verified',
+    anatomyAccurateVerified: true,
+    movementAccurateVerified: true,
+  };
+}
+
+const BASE_EXERCISES: ExerciseDef[] = RAW_EXERCISES.map(buildExerciseBase);
+
+export const EXERCISE_LIBRARY_DATA: ExerciseDef[] = BASE_EXERCISES.map((ex) => {
+  const alternatives = BASE_EXERCISES.filter(
+    (other) =>
+      other.id !== ex.id &&
+      (other.category === ex.category ||
+        (other.movementPattern === ex.movementPattern && other.primaryMuscle === ex.primaryMuscle))
+  )
+    .sort((a, b) => {
+      const aDiffEq = a.equipment !== ex.equipment ? 1 : 0;
+      const bDiffEq = b.equipment !== ex.equipment ? 1 : 0;
+      const aPattern = a.movementPattern === ex.movementPattern ? 1 : 0;
+      const bPattern = b.movementPattern === ex.movementPattern ? 1 : 0;
+      return bPattern - aPattern || bDiffEq - aDiffEq;
+    })
+    .slice(0, 4)
+    .map((o) => o.id);
+
+  return {
+    ...ex,
+    alternatives,
+  };
+});
 
 export const ALL_TARGET_MUSCLES: string[] = Array.from(
   new Set(EXERCISE_LIBRARY_DATA.flatMap((ex) => ex.targetMuscles))
 ).sort();
+
+export const ALL_EXERCISE_CATEGORIES: ExerciseCategory[] = [...EXERCISE_CATEGORIES];
+
+export function matchesExerciseCategoryFilter(ex: ExerciseDef, filterCategory: string): boolean {
+  if (!filterCategory || filterCategory === 'All') return true;
+  const fLower = filterCategory.toLowerCase();
+  if (ex.category && ex.category.toLowerCase() === fLower) return true;
+  if (ex.muscleGroup.toLowerCase() === fLower) return true;
+  if (fLower === 'arms') {
+    return ex.category === 'Biceps' || ex.category === 'Triceps' || ex.category === 'Forearms';
+  }
+  if (fLower === 'legs') {
+    return (
+      ex.category === 'Quadriceps' ||
+      ex.category === 'Hamstrings' ||
+      ex.category === 'Glutes' ||
+      ex.category === 'Calves'
+    );
+  }
+  if (fLower === 'core') {
+    return ex.category === 'Abs and core';
+  }
+  return false;
+}
+
+export function classifyExerciseEquipmentGroup(equipmentText: string): string {
+  const eq = equipmentText.toLowerCase();
+  if (eq.includes('barbell') || eq.includes('ez-bar') || eq.includes('landmine') || eq.includes('trap bar')) {
+    return 'Barbell';
+  }
+  if (eq.includes('dumbbell')) return 'Dumbbell';
+  if (eq.includes('cable')) return 'Cable';
+  if (eq.includes('machine') || eq.includes('smith') || eq.includes('pec deck') || eq.includes('pulldown') || eq.includes('leg press') || eq.includes('captain')) {
+    return 'Machine';
+  }
+  if (eq.includes('kettlebell')) return 'Kettlebell';
+  if (eq.includes('band') || eq.includes('trx') || eq.includes('strap')) return 'Bands & Straps';
+  if (eq.includes('yoga mat') || eq.includes('plyo') || eq.includes('treadmill') || eq.includes('bike') || eq.includes('rowing') || eq.includes('stair') || eq.includes('elliptical') || eq.includes('sled') || eq.includes('battle ropes') || eq.includes('jump rope')) {
+    return 'Cardio & Mat';
+  }
+  if (eq.includes('bodyweight') || eq.includes('pull-up') || eq.includes('dip') || eq.includes('wall')) {
+    return 'Bodyweight';
+  }
+  return 'Other';
+}

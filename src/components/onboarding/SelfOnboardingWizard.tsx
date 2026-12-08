@@ -6,6 +6,7 @@ import {
   FitnessGoal,
   ProgressRate,
   TrainingType,
+  WorkoutExperienceLevel,
 } from '../../types/calotrix.ts';
 import {
   ACTIVITY_LEVEL_META,
@@ -20,6 +21,7 @@ import {
   lbsToKg,
   validateGoalPreference,
 } from '../../utils/nutritionCalculator.ts';
+import { EXPERIENCE_PROGRAMMING_PROFILES } from '../../utils/workoutIntelligence.ts';
 import { Check, Dumbbell, Flame, RefreshCw, Scale, type LucideIcon } from 'lucide-react';
 import { Icon } from '../shared/CommonUI.tsx';
 import { OnboardingShell } from './OnboardingShared.tsx';
@@ -1166,6 +1168,39 @@ export const SelfOnboardingWizard: React.FC = () => {
                 );
               })}
             </div>
+          </section>
+
+          <section className="rounded-[22px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-headline text-title-md">Workout experience level</span>
+              <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text">
+                {EXPERIENCE_PROGRAMMING_PROFILES[onboardingDraft.experienceLevel || 'beginner'].label}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['beginner', 'intermediate', 'advanced', 'custom'] as WorkoutExperienceLevel[]).map(
+                (lvl) => {
+                  const active = (onboardingDraft.experienceLevel || 'beginner') === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => updateOnboardingDraft({ experienceLevel: lvl })}
+                      className={`min-h-[44px] px-2 rounded-xl border text-label-sm font-semibold capitalize transition-all duration-150 ${
+                        active
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
+                          : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                      }`}
+                    >
+                      {EXPERIENCE_PROGRAMMING_PROFILES[lvl].label}
+                    </button>
+                  );
+                }
+              )}
+            </div>
+            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+              {EXPERIENCE_PROGRAMMING_PROFILES[onboardingDraft.experienceLevel || 'beginner'].summary}
+            </p>
           </section>
         </div>
       </OnboardingShell>

@@ -27,3 +27,20 @@ export const requireAuth = async (
     res.status(401).json({ error: 'Unauthorized: Invalid or expired token' });
   }
 };
+
+export const optionalAuth = async (
+  req: AuthRequest,
+  _res: Response,
+  next: NextFunction
+): Promise<void> => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.split('Bearer ')[1];
+    try {
+      req.user = await adminAuth.verifyIdToken(token);
+    } catch {
+      // Ignore invalid optional token and treat caller as anonymous
+    }
+  }
+  next();
+};

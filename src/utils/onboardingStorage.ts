@@ -6,6 +6,7 @@ import {
   InviteValidationResult,
   ProgressRate,
   TrainingType,
+  WorkoutExperienceLevel,
 } from '../types/calotrix.ts';
 import type { NutritionPlanResult } from './nutritionCalculator.ts';
 
@@ -31,6 +32,7 @@ export interface OnboardingDraft {
   workoutsPerWeek: number;
   workoutDurationMin: number;
   trainingType: TrainingType;
+  experienceLevel: WorkoutExperienceLevel;
   calculatedPlan: NutritionPlanResult | null;
   customTargets: {
     calorieTarget?: number;
@@ -71,6 +73,7 @@ export function createDefaultOnboardingDraft(): OnboardingDraft {
     workoutsPerWeek: 4,
     workoutDurationMin: 45,
     trainingType: 'strength',
+    experienceLevel: 'beginner',
     calculatedPlan: null,
     customTargets: null,
     inviteRawInput: '',

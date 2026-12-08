@@ -1825,7 +1825,546 @@ describe.skipIf(!HAS_EMULATOR)('Calotrix Firestore Security Rules (Dirty Dozen +
       })
     );
   });
+
+  it('42. Personal AI Assistant Threads & Messages: enforces strict owner-only CRUD, Master Gate, and draft confirmation rules', async () => {
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+    const c2 = testEnv.authenticatedContext('client_2', { email_verified: true });
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+
+    // Owner creates thread
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'aiAssistantThreads/thread_1'), {
+        userId: 'client_1',
+        title: 'What should I eat today?',
+        topicFocus: 'nutrition',
+        lastMessage: 'Checking protein gap',
+        messageCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Other user & trainer cannot read, list, or create thread for client_1
+    await assertFails(getDoc(doc(c2.firestore(), 'aiAssistantThreads/thread_1')));
+    await assertFails(getDoc(doc(t1.firestore(), 'aiAssistantThreads/thread_1')));
+    await assertFails(
+      setDoc(doc(c2.firestore(), 'aiAssistantThreads/thread_spoof'), {
+        userId: 'client_1',
+        title: 'Spoofed thread',
+        topicFocus: 'general',
+        lastMessage: '',
+        messageCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Owner writes valid assistant message with confirmation-gated draft
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'aiAssistantThreads/thread_1/messages/msg_1'), {
+        threadId: 'thread_1',
+        userId: 'client_1',
+        role: 'assistant',
+        content: 'Try grilled paneer bhurji for +24g protein.',
+        topicFocus: 'nutrition',
+        knownFactsUsed: ['Target 140g protein'],
+        missingInfoQuestions: [],
+        suggestedFollowUps: ['Suggest dinner too'],
+        draftStatus: 'pending',
+        draft: {
+          id: 'draft_1',
+          draftType: 'meal_suggestion',
+          title: 'Paneer Bhurji',
+          summary: 'Adds 24g protein',
+          rationale: 'Fills remaining protein',
+          requiresConfirmation: true,
+          status: 'pending',
+          payload: { foodName: 'Paneer Bhurji', calories: 320, protein: 24 },
+        },
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Draft without requiresConfirmation: true fails
+    await assertFails(
+      setDoc(doc(c1.firestore(), 'aiAssistantThreads/thread_1/messages/msg_bad_draft'), {
+        threadId: 'thread_1',
+        userId: 'client_1',
+        role: 'assistant',
+        content: 'Auto-applying plan',
+        draft: {
+          id: 'draft_bad',
+          draftType: 'meal_suggestion',
+          title: 'Bad',
+          summary: 'No confirmation',
+          rationale: 'Skipped gate',
+          requiresConfirmation: false,
+          status: 'pending',
+          payload: { foodName: 'Oats' },
+        },
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Non-owner cannot read or write inside client_1's thread
+    await assertFails(getDoc(doc(c2.firestore(), 'aiAssistantThreads/thread_1/messages/msg_1')));
+    await assertFails(
+      setDoc(doc(c2.firestore(), 'aiAssistantThreads/thread_1/messages/msg_intrude'), {
+        threadId: 'thread_1',
+        userId: 'client_2',
+        role: 'user',
+        content: 'Hijack',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Owner can update ONLY draft and draftStatus
+    await assertSucceeds(
+      updateDoc(doc(c1.firestore(), 'aiAssistantThreads/thread_1/messages/msg_1'), {
+        draftStatus: 'approved',
+        draft: {
+          id: 'draft_1',
+          draftType: 'meal_suggestion',
+          title: 'Paneer Bhurji',
+          summary: 'Adds 24g protein',
+          rationale: 'Fills remaining protein',
+          requiresConfirmation: true,
+          status: 'approved',
+          payload: { foodName: 'Paneer Bhurji', calories: 320, protein: 24 },
+        },
+      })
+    );
+    await assertFails(
+      updateDoc(doc(c1.firestore(), 'aiAssistantThreads/thread_1/messages/msg_1'), {
+        content: 'Tampered content',
+      })
+    );
+
+    // Owner can record assistant_chat ai_scans entry
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'ai_scans/scan_assistant_1'), {
+        userId: 'client_1',
+        scanType: 'assistant_chat',
+        model: 'gemini-4-hydrogen',
+        itemCount: 1,
+        estimatedCostInr: 0.05,
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('43. Phase 3 Workout Intelligence: supports validated intelligenceMeta on WorkoutPlan and workout preferences on UserProfile', async () => {
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'users/client_1'), {
+        uid: 'client_1',
+        displayName: 'Alex',
+        role: 'client',
+        activeMode: 'client',
+        experienceLevel: 'advanced',
+        equipmentProfile: 'home_dumbbells',
+        preferredWorkoutDays: ['Mon', 'Tue', 'Thu', 'Fri'],
+        musclePriorities: ['Chest', 'Back'],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(c1.firestore(), 'users/client_1'), {
+        experienceLevel: 'superhuman',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'workoutPlans/wp_intel_1'), {
+        ownerId: 'client_1',
+        title: '5-Day Hypertrophy Split',
+        weeksCount: 4,
+        isTemplate: false,
+        days: [],
+        status: 'active',
+        intelligenceMeta: {
+          experienceMode: 'advanced',
+          equipmentProfile: 'full_gym',
+          periodizationModel: 'Undulating mesocycle',
+          deloadRecommended: false,
+          musclePriorities: ['Chest', 'Back'],
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    await assertFails(
+      setDoc(doc(c1.firestore(), 'workoutPlans/wp_intel_bad'), {
+        ownerId: 'client_1',
+        title: 'Invalid Intelligence Plan',
+        weeksCount: 4,
+        isTemplate: false,
+        days: [],
+        status: 'active',
+        intelligenceMeta: {
+          experienceMode: 'invalid_mode',
+          equipmentProfile: 'full_gym',
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('44. Phase 7 Weekly Adaptive Coaching: enforces weeklySummaries share gating, immutable planRevisions, and weeklyAdaptationJobs lock validation', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'trainerLinks/trainer_1_client_1'), {
+        trainerId: 'trainer_1',
+        clientId: 'client_1',
+        clientName: 'Client One',
+        trainerName: 'Coach One',
+        status: 'active',
+        shareFood: true,
+        shareWorkouts: true,
+        shareWeight: true,
+        sharePhotos: false,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const c1 = testEnv.authenticatedContext('client_1', { email_verified: true });
+    const c2 = testEnv.authenticatedContext('client_2', { email_verified: true });
+    const t1 = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+
+    // Owner can create deterministic weeklySummaries/{userId}_{weekKey}
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'weeklySummaries/client_1_2026-12-06'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        sharedWithTrainer: true,
+        weekKey: '2026-12-06',
+        periodStart: '2026-11-30',
+        periodEnd: '2026-12-06',
+        previousPeriodStart: '2026-11-23',
+        previousPeriodEnd: '2026-11-29',
+        timezone: 'Asia/Kolkata',
+        decision: 'nutrition_only',
+        approvalStatus: 'pending',
+        triggerSource: 'manual',
+        headline: 'Protein averaged 102g/day — draft adjustment ready',
+        summary: 'Current 7d nutrition logs show 6 reliable days; recommending +15g protein shift.',
+        metrics: { currentAvgCalories: 1920 },
+        nutritionAdaptation: { recommended: true, targetKcal: 1950 },
+        workoutAdaptation: { recommended: false, action: 'continue' },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Linked trainer reads shared summary; stranger fails
+    await assertSucceeds(getDoc(doc(t1.firestore(), 'weeklySummaries/client_1_2026-12-06')));
+    await assertFails(getDoc(doc(c2.firestore(), 'weeklySummaries/client_1_2026-12-06')));
+
+    // Wrong summaryId pattern fails
+    await assertFails(
+      setDoc(doc(c1.firestore(), 'weeklySummaries/wrong_doc_id'), {
+        userId: 'client_1',
+        weekKey: '2026-12-06',
+        periodStart: '2026-11-30',
+        periodEnd: '2026-12-06',
+        previousPeriodStart: '2026-11-23',
+        previousPeriodEnd: '2026-11-29',
+        timezone: 'Asia/Kolkata',
+        decision: 'working',
+        approvalStatus: 'no_action_needed',
+        triggerSource: 'scheduled',
+        headline: 'On track',
+        summary: 'Steady progress.',
+        metrics: {},
+        nutritionAdaptation: {},
+        workoutAdaptation: {},
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Immutable planRevisions: create succeeds, update fails
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'planRevisions/rev_1'), {
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        planType: 'diet',
+        planId: 'diet_v2',
+        previousPlanId: 'diet_v1',
+        weeklySummaryId: 'client_1_2026-12-06',
+        version: 2,
+        action: 'approved',
+        actorId: 'client_1',
+        actorRole: 'client',
+        summary: 'Approved weekly nutrition update.',
+        changes: ['Protein increased to 135g'],
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(c1.firestore(), 'planRevisions/rev_1'), {
+        summary: 'Tampered audit log',
+      })
+    );
+
+    // WeeklyAdaptationJob lock doc requires {userId}_{weekKey} idempotency key
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'weeklyAdaptationJobs/client_1_2026-12-06'), {
+        jobId: 'client_1_2026-12-06',
+        userId: 'client_1',
+        trainerId: 'trainer_1',
+        weekKey: '2026-12-06',
+        timezone: 'Asia/Kolkata',
+        triggerSource: 'scheduled',
+        status: 'completed',
+        attempts: 1,
+        maxAttempts: 3,
+        lockOwner: 'scheduler_tick',
+        summaryId: 'client_1_2026-12-06',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(getDoc(doc(c2.firestore(), 'weeklyAdaptationJobs/client_1_2026-12-06')));
+
+    // Extended versionMeta supports weekly_adaptive & rejected + ai_scans supports weekly_adaptive
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'workoutPlans/wp_weekly_rejected'), {
+        ownerId: 'client_1',
+        title: 'Weekly Adaptive Proposal v2',
+        weeksCount: 1,
+        isTemplate: false,
+        days: [],
+        status: 'draft',
+        versionMeta: {
+          version: 2,
+          parentPlanId: 'wp_v1',
+          source: 'weekly_adaptive',
+          approvalStatus: 'rejected',
+          rejectedBy: 'client_1',
+          rejectionReason: 'Prefer keeping current split.',
+          weeklySummaryId: 'client_1_2026-12-06',
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(c1.firestore(), 'ai_scans/scan_weekly_adaptive_1'), {
+        userId: 'client_1',
+        scanType: 'weekly_adaptive',
+        model: 'gemini-4-hydrogen',
+        itemCount: 1,
+        estimatedCostInr: 0.08,
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  it('46. Phase 8 exercises catalog validates standardized metadata, 14 categories, and enforces anatomy+movement QC gate', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins/admin_p8'), { uid: 'admin_p8' });
+    });
+
+    const admin = testEnv.authenticatedContext('admin_p8', { email_verified: true });
+    const trainer = testEnv.authenticatedContext('trainer_p8', { email_verified: true });
+
+    // Non-admin trainer cannot publish directly to system exercises catalog
+    await assertFails(
+      setDoc(doc(trainer.firestore(), 'exercises/ex_mobility_flow'), {
+        ownerId: 'system',
+        name: 'Thoracic Open Book',
+        muscleGroup: 'Mobility',
+        category: 'Mobility and stretching',
+        targetMuscles: ['Upper Back'],
+        difficulty: 'Beginner',
+        equipment: 'Yoga Mat',
+      })
+    );
+
+    // Admin CANNOT mark verificationStatus='verified' without anatomyAccurateVerified & movementAccurateVerified
+    await assertFails(
+      setDoc(doc(admin.firestore(), 'exercises/ex_mobility_flow'), {
+        ownerId: 'system',
+        name: 'Thoracic Open Book',
+        aliases: ['Open Book Stretch'],
+        muscleGroup: 'Mobility',
+        category: 'Mobility and stretching',
+        primaryMuscle: 'Upper Back',
+        targetMuscles: ['Upper Back', 'Chest'],
+        secondaryMuscles: 'Chest, Obliques',
+        secondaryMuscleList: ['Chest', 'Obliques'],
+        difficulty: 'Beginner',
+        equipment: 'Yoga Mat',
+        movementPattern: 'mobility',
+        startingPosition: 'Side-lying with top knee stacked at 90 degrees.',
+        instructions: ['Rotate upper chest open toward the floor.'],
+        breathingGuidance: 'Exhale slowly as you rotate open.',
+        commonMistakes: ['Lifting the stacked knee off the floor.'],
+        safetyGuidance: 'Stop before sharp lumbar pinching.',
+        alternatives: ['ex-worlds-greatest-stretch'],
+        maleVideoRef: 'https://example.com/open-book.mp4',
+        verificationStatus: 'verified',
+        anatomyAccurateVerified: false,
+        movementAccurateVerified: true,
+      })
+    );
+
+    // Admin CAN save pending_review and then verify once both QC checks are true
+    await assertSucceeds(
+      setDoc(doc(admin.firestore(), 'exercises/ex_mobility_flow'), {
+        ownerId: 'system',
+        name: 'Thoracic Open Book',
+        aliases: ['Open Book Stretch'],
+        muscleGroup: 'Mobility',
+        category: 'Mobility and stretching',
+        primaryMuscle: 'Upper Back',
+        targetMuscles: ['Upper Back', 'Chest'],
+        secondaryMuscles: 'Chest, Obliques',
+        secondaryMuscleList: ['Chest', 'Obliques'],
+        difficulty: 'Beginner',
+        equipment: 'Yoga Mat',
+        movementPattern: 'mobility',
+        startingPosition: 'Side-lying with top knee stacked at 90 degrees.',
+        instructions: ['Rotate upper chest open toward the floor.'],
+        breathingGuidance: 'Exhale slowly as you rotate open.',
+        commonMistakes: ['Lifting the stacked knee off the floor.'],
+        safetyGuidance: 'Stop before sharp lumbar pinching.',
+        alternatives: ['ex-worlds-greatest-stretch'],
+        maleVideoRef: 'https://example.com/open-book.mp4',
+        verificationStatus: 'verified',
+        anatomyAccurateVerified: true,
+        movementAccurateVerified: true,
+        reviewedBy: 'admin_p8',
+        reviewedAt: '2026-12-07T00:00:00Z',
+      })
+    );
+  });
+
+  it('47. Blocks client from self-granting isPro=true or forging payment refs, allowing only bounded 1st-time trial', async () => {
+    const client = testEnv.authenticatedContext('client_bill', { email_verified: true });
+    await assertSucceeds(
+      setDoc(doc(client.firestore(), 'users/client_bill'), {
+        uid: 'client_bill',
+        displayName: 'Billing Client',
+        role: 'client',
+        activeMode: 'client',
+        isPro: false,
+        proPlan: 'free',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Self-granting Pro with razorpay source or paymentRef fails
+    await assertFails(
+      updateDoc(doc(client.firestore(), 'users/client_bill'), {
+        isPro: true,
+        proPlan: 'yearly',
+        proPlanSource: 'razorpay',
+        proPaymentRef: 'pay_forged_123',
+      })
+    );
+
+    // First-time bounded 7-day trial succeeds
+    const sixDaysLater = Timestamp.fromMillis(Date.now() + 6 * 24 * 60 * 60 * 1000);
+    await assertSucceeds(
+      updateDoc(doc(client.firestore(), 'users/client_bill'), {
+        isPro: true,
+        proPlan: 'yearly',
+        proTrialUsed: true,
+        proPlanSource: 'trial',
+        proTrialExpiresAt: sixDaysLater,
+      })
+    );
+
+    // Reusing / extending trial beyond previous grant fails
+    const thirtyDaysLater = Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await assertFails(
+      updateDoc(doc(client.firestore(), 'users/client_bill'), {
+        isPro: true,
+        proPlanSource: 'trial',
+        proTrialExpiresAt: thirtyDaysLater,
+      })
+    );
+  });
+
+  it('48. Restricts commissionLedger status=Paid strictly to Admins', async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins/admin_bill'), { role: 'admin' });
+    });
+    const trainer = testEnv.authenticatedContext('trainer_bill', { email_verified: true });
+    const admin = testEnv.authenticatedContext('admin_bill', { email_verified: true });
+
+    // Trainer cannot create Paid commission entry directly
+    await assertFails(
+      setDoc(doc(trainer.firestore(), 'commissionLedger/comm_bad'), {
+        trainerId: 'trainer_bill',
+        clientName: 'Rohan',
+        plan: 'Monthly ₹399',
+        amountInr: 2000,
+        commissionInr: 400,
+        status: 'Paid',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Trainer can create Active entry
+    await assertSucceeds(
+      setDoc(doc(trainer.firestore(), 'commissionLedger/comm_ok'), {
+        trainerId: 'trainer_bill',
+        clientName: 'Rohan',
+        plan: 'Monthly ₹399',
+        amountInr: 2000,
+        commissionInr: 400,
+        status: 'Active',
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Trainer cannot mark own entry Paid
+    await assertFails(
+      updateDoc(doc(trainer.firestore(), 'commissionLedger/comm_ok'), {
+        status: 'Paid',
+      })
+    );
+
+    // Admin can mark commissionLedger Paid
+    await assertSucceeds(
+      updateDoc(doc(admin.firestore(), 'commissionLedger/comm_ok'), {
+        status: 'Paid',
+      })
+    );
+  });
+
+  it('49. Accepts Phase 10 ai_scans telemetry fields (latencyMs, status, quotaConsumed, trainerId)', async () => {
+    const user = testEnv.authenticatedContext('user_ai_scan', { email_verified: true });
+    await assertSucceeds(
+      setDoc(doc(user.firestore(), 'ai_scans/scan_p10'), {
+        userId: 'user_ai_scan',
+        trainerId: 'trainer_99',
+        scanType: 'workout_plan',
+        model: 'gemini-4-hydrogen',
+        itemCount: 4,
+        promptTokens: 820,
+        outputTokens: 640,
+        estimatedCostUsd: 0.0005,
+        estimatedCostInr: 0.0425,
+        latencyMs: 1180,
+        status: 'success',
+        quotaConsumed: true,
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
 });
+
 
 
 

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext.tsx';
 import { EXERCISE_LIBRARY, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
-import { verifyAdminSessionApi } from '../services/api/index.ts';
+import {
+  getAdminAiUsageTelemetryApi,
+  getAdminSystemHealthApi,
+  verifyAdminSessionApi,
+  type AdminAiTelemetrySummary,
+  type AdminSystemHealthPayload,
+} from '../services/api/index.ts';
 import { fetchAdminDashboardData } from '../services/firestoreService.ts';
 import type {
   AiScanLog,
@@ -23,6 +29,8 @@ export function useAdminCatalog() {
   const [firestoreFoods, setFirestoreFoods] = useState<FoodItem[]>([]);
   const [firestoreExercises, setFirestoreExercises] = useState<ExerciseDef[]>([]);
   const [aiScans, setAiScans] = useState<AiScanLog[]>([]);
+  const [serverTelemetry, setServerTelemetry] = useState<AdminAiTelemetrySummary | null>(null);
+  const [systemHealth, setSystemHealth] = useState<AdminSystemHealthPayload | null>(null);
 
   const [foodQuery, setFoodQuery] = useState('');
   const [foodFilter, setFoodFilter] = useState<'all' | 'verified' | 'unverified'>('all');
@@ -45,12 +53,27 @@ export function useAdminCatalog() {
         setLoading(false);
         return;
       }
-      const data = await fetchAdminDashboardData();
-      setUsers(data.users);
-      setTrainerLinks(data.trainerLinks);
-      setFirestoreFoods(data.foods);
-      setFirestoreExercises(data.exercises);
-      setAiScans(data.aiScans);
+      const [dataRes, telemetryRes, healthRes] = await Promise.allSettled([
+        fetchAdminDashboardData(),
+        getAdminAiUsageTelemetryApi(token),
+        getAdminSystemHealthApi(token),
+      ]);
+      if (dataRes.status === 'fulfilled') {
+        const data = dataRes.value;
+        setUsers(data.users);
+        setTrainerLinks(data.trainerLinks);
+        setFirestoreFoods(data.foods);
+        setFirestoreExercises(data.exercises);
+        setAiScans(data.aiScans);
+      } else {
+        throw dataRes.reason;
+      }
+      if (telemetryRes.status === 'fulfilled' && telemetryRes.value.ok) {
+        setServerTelemetry(telemetryRes.value.telemetry);
+      }
+      if (healthRes.status === 'fulfilled' && healthRes.value.ok) {
+        setSystemHealth(healthRes.value);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not load admin workspace.');
     } finally {
@@ -106,8 +129,13 @@ export function useAdminCatalog() {
       if (!q) return true;
       return (
         e.name.toLowerCase().includes(q) ||
+        (e.aliases || []).some((al) => al.toLowerCase().includes(q)) ||
+        (e.category || '').toLowerCase().includes(q) ||
         e.muscleGroup.toLowerCase().includes(q) ||
+        (e.primaryMuscle || '').toLowerCase().includes(q) ||
+        e.equipment.toLowerCase().includes(q) ||
         (e.clipId || '').toLowerCase().includes(q) ||
+        (e.verificationStatus || '').toLowerCase().includes(q) ||
         e.targetMuscles.some((m) => m.toLowerCase().includes(q))
       );
     });
@@ -235,5 +263,7 @@ export function useAdminCatalog() {
     trainersSummary,
     aiUsagePerUserDay,
     unmatchedReport,
+    serverTelemetry,
+    systemHealth,
   };
 }

@@ -1,3 +1,4 @@
+import { EXERCISE_CATEGORIES } from '../../types/calotrix.ts';
 import type {
   ActivityLevel,
   AiAssistantContextSummary,
@@ -9,26 +10,42 @@ import type {
   AiGeneratedWorkoutPlan,
   AiImportedPlanDraft,
   BiologicalSex,
+  BudgetPreference,
+  DietCustomizationLevel,
+  DietGenerationRequestPayload,
   DietMealSlotItem,
   DietPlan,
   DietPlanDay,
+  DietPlanIntelligenceMeta,
+  EquipmentProfile,
+  ExerciseCategory,
   ExerciseDef,
   ExerciseDifficulty,
+  ExerciseVerificationStatus,
   FitnessGoal,
+  FoodReliabilityLabel,
+  MovementPattern,
   PlanApprovalRecord,
   PlanApprovalStatus,
   PlanExercise,
   PlanVersionMetadata,
+  PreparationState,
   ProgressRate,
+  RecoveryFeedbackInput,
   SessionExerciseLog,
+  TrainerEditPermission,
   TrainerLink,
   TrainerLinkStatus,
   TrainingType,
   UserProfile,
   WeeklyAiSummaryResult,
+  WorkoutExperienceLevel,
   WorkoutPlan,
   WorkoutPlanDay,
+  WorkoutPlanIntelligenceMeta,
+  WorkoutPlanQualityReport,
   WorkoutProgressContextPayload,
+  WorkoutQualityCheckItem,
   WorkoutSession,
 } from '../../types/calotrix.ts';
 import {
@@ -75,6 +92,40 @@ export const CONTRACT_TRAINING_TYPES = [
 
 export const CONTRACT_SEX_VALUES = ['male', 'female', 'other'] as const;
 export const CONTRACT_DIFFICULTIES = ['Beginner', 'Intermediate', 'Advanced'] as const;
+export const CONTRACT_EXPERIENCE_MODES = [
+  'beginner',
+  'intermediate',
+  'advanced',
+  'custom',
+] as const;
+export const CONTRACT_EQUIPMENT_PROFILES = [
+  'full_gym',
+  'home_dumbbells',
+  'home_bodyweight',
+  'mixed_equipment',
+] as const;
+export const CONTRACT_MOVEMENT_PATTERNS = [
+  'horizontal_push',
+  'vertical_push',
+  'horizontal_pull',
+  'vertical_pull',
+  'squat',
+  'hinge',
+  'lunge',
+  'carry',
+  'core',
+  'isolation_arm',
+  'isolation_leg',
+  'conditioning',
+  'mobility',
+  'full_body',
+] as const;
+export const CONTRACT_EXERCISE_CATEGORIES = EXERCISE_CATEGORIES;
+export const CONTRACT_EXERCISE_VERIFICATION_STATUSES = [
+  'verified',
+  'pending_review',
+  'rejected',
+] as const;
 export const CONTRACT_PLAN_STATUSES = ['active', 'draft', 'archived'] as const;
 export const CONTRACT_PLAN_APPROVAL_STATUSES = [
   'pending',
@@ -202,11 +253,29 @@ export function validateUserFitnessProfile(
 // 3. Exercise Definition Contract
 export type ExerciseDefContract = ExerciseDef;
 
+export function isSafeExerciseVideoRef(raw?: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:') || lower.startsWith('file:')) {
+    return false;
+  }
+  if (lower.startsWith('https://') || lower.startsWith('storage://')) return true;
+  // Allow clean stable clip IDs / registry keys (e.g. ex-bench-press, bench-press)
+  return /^[a-z0-9][a-z0-9._-]{1,79}$/i.test(trimmed);
+}
+
 export function validateExerciseDef(raw: unknown): ValidationResult<ExerciseDefContract> {
   if (!isPlainObject(raw)) return fail('Exercise definition must be an object.');
   const name = clampString(raw.name, 140);
   if (!name) return fail('Exercise name is required.', [{ path: 'name', message: 'Required' }]);
   const muscleGroup = clampString(raw.muscleGroup, 40, 'Full Body') || 'Full Body';
+  const category = validateOneOf(raw.category, CONTRACT_EXERCISE_CATEGORIES);
+  const movementPattern = validateOneOf(raw.movementPattern, CONTRACT_MOVEMENT_PATTERNS);
+  const verificationStatus: ExerciseVerificationStatus =
+    validateOneOf(raw.verificationStatus, CONTRACT_EXERCISE_VERIFICATION_STATUSES, 'pending_review') ||
+    'pending_review';
   const difficulty: ExerciseDifficulty =
     validateOneOf(raw.difficulty, CONTRACT_DIFFICULTIES, 'Intermediate') || 'Intermediate';
 
@@ -217,28 +286,92 @@ export function validateExerciseDef(raw: unknown): ValidationResult<ExerciseDefC
         .filter(Boolean)
     : [];
 
+  const aliases = Array.isArray(raw.aliases)
+    ? raw.aliases
+        .slice(0, 12)
+        .map((a) => clampString(a, 100))
+        .filter(Boolean)
+    : undefined;
+
+  const secondaryMuscleList = Array.isArray(raw.secondaryMuscleList)
+    ? raw.secondaryMuscleList
+        .slice(0, 10)
+        .map((m) => clampString(m, 60))
+        .filter(Boolean)
+    : undefined;
+
+  const alternatives = Array.isArray(raw.alternatives)
+    ? raw.alternatives
+        .slice(0, 10)
+        .map((id) => clampString(id, 80))
+        .filter((id) => isSafeFirestoreId(id))
+    : undefined;
+
+  const anatomyAccurateVerified = Boolean(raw.anatomyAccurateVerified);
+  const movementAccurateVerified = Boolean(raw.movementAccurateVerified);
+  // Enforce human verification gate before marking an edited/submitted record verified
+  const effectiveVerificationStatus: ExerciseVerificationStatus =
+    verificationStatus === 'verified' && (!anatomyAccurateVerified || !movementAccurateVerified)
+      ? 'pending_review'
+      : verificationStatus;
+
+  const safeVideoField = (val: unknown) =>
+    typeof val === 'string' && isSafeExerciseVideoRef(val) ? clampString(val, 500) : undefined;
+
+  const trainerVideoUrl = safeVideoField(raw.trainerVideoUrl);
+  const maleVideoRef = safeVideoField(raw.maleVideoRef);
+  const femaleVideoRef = safeVideoField(raw.femaleVideoRef);
+  const frontViewRef = safeVideoField(raw.frontViewRef);
+  const sideViewRef = safeVideoField(raw.sideViewRef);
+
   return ok({
     id: isSafeFirestoreId(raw.id) ? raw.id : `ex-${Date.now()}`,
     ...(isSafeFirestoreId(raw.ownerId) || raw.ownerId === 'system'
       ? { ownerId: String(raw.ownerId) }
       : {}),
     name,
+    ...(aliases && aliases.length > 0 ? { aliases } : {}),
     muscleGroup,
+    ...(category ? { category: category as ExerciseCategory } : {}),
+    ...(typeof raw.primaryMuscle === 'string' && raw.primaryMuscle.trim()
+      ? { primaryMuscle: clampString(raw.primaryMuscle, 60) }
+      : {}),
     targetMuscles: targetMuscles.length > 0 ? targetMuscles : [muscleGroup],
     difficulty,
     secondaryMuscles: clampString(raw.secondaryMuscles, 120),
+    ...(secondaryMuscleList && secondaryMuscleList.length > 0 ? { secondaryMuscleList } : {}),
     equipment: clampString(raw.equipment, 80, 'Bodyweight') || 'Bodyweight',
+    ...(movementPattern ? { movementPattern } : {}),
+    ...(typeof raw.startingPosition === 'string' && raw.startingPosition.trim()
+      ? { startingPosition: clampString(raw.startingPosition, 350) }
+      : {}),
     instructions: Array.isArray(raw.instructions)
       ? raw.instructions.slice(0, 20).map((s) => clampString(s, 400)).filter(Boolean)
       : [],
+    ...(typeof raw.breathingGuidance === 'string' && raw.breathingGuidance.trim()
+      ? { breathingGuidance: clampString(raw.breathingGuidance, 240) }
+      : {}),
     commonMistakes: Array.isArray(raw.commonMistakes)
       ? raw.commonMistakes.slice(0, 15).map((s) => clampString(s, 300)).filter(Boolean)
       : [],
+    ...(typeof raw.safetyGuidance === 'string' && raw.safetyGuidance.trim()
+      ? { safetyGuidance: clampString(raw.safetyGuidance, 350) }
+      : {}),
+    ...(alternatives && alternatives.length > 0 ? { alternatives } : {}),
     ...(typeof raw.clipId === 'string' && raw.clipId.trim()
       ? { clipId: clampString(raw.clipId, 80) }
       : {}),
-    ...(typeof raw.trainerVideoUrl === 'string' && raw.trainerVideoUrl.trim()
-      ? { trainerVideoUrl: clampString(raw.trainerVideoUrl, 500) }
+    ...(maleVideoRef ? { maleVideoRef } : {}),
+    ...(femaleVideoRef ? { femaleVideoRef } : {}),
+    ...(frontViewRef ? { frontViewRef } : {}),
+    ...(sideViewRef ? { sideViewRef } : {}),
+    ...(trainerVideoUrl ? { trainerVideoUrl } : {}),
+    verificationStatus: effectiveVerificationStatus,
+    anatomyAccurateVerified,
+    movementAccurateVerified,
+    ...(isSafeFirestoreId(raw.reviewedBy) ? { reviewedBy: raw.reviewedBy } : {}),
+    ...(typeof raw.reviewedAt === 'string' && raw.reviewedAt.trim()
+      ? { reviewedAt: clampString(raw.reviewedAt, 64) }
       : {}),
   });
 }
@@ -329,8 +462,129 @@ export interface GenerateWorkoutPlanRequestContract {
   bodyFatPct?: number;
   trainingPlace?: string;
   injuries?: string;
-  experienceLevel?: ExerciseDifficulty;
+  experienceLevel?: WorkoutExperienceLevel;
+  equipmentProfile?: EquipmentProfile;
+  availableEquipment?: string[];
+  preferredStyle?: string;
+  availableDays?: string[];
+  musclePriorities?: string[];
+  preferredExercises?: string[];
+  dislikedExercises?: string[];
+  recoveryFeedback?: RecoveryFeedbackInput;
+  naturalLanguagePrompt?: string;
   progressContext?: Partial<WorkoutProgressContextPayload>;
+}
+
+function normalizeExperienceContractValue(raw: unknown): WorkoutExperienceLevel | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().toLowerCase();
+  return validateOneOf(clean, CONTRACT_EXPERIENCE_MODES);
+}
+
+export function validateWorkoutPlanIntelligenceMeta(
+  raw: unknown
+): ValidationResult<WorkoutPlanIntelligenceMeta> {
+  if (!isPlainObject(raw)) {
+    return fail('Intelligence metadata must be an object.');
+  }
+  const experienceMode: WorkoutExperienceLevel =
+    normalizeExperienceContractValue(raw.experienceMode) || 'intermediate';
+  const equipmentProfile: EquipmentProfile =
+    validateOneOf(raw.equipmentProfile, CONTRACT_EQUIPMENT_PROFILES, 'full_gym') || 'full_gym';
+
+  let qualityReport: WorkoutPlanQualityReport | undefined;
+  if (isPlainObject(raw.qualityReport)) {
+    const qr = raw.qualityReport;
+    const rawChecks = Array.isArray(qr.checks) ? qr.checks.slice(0, 10) : [];
+    const checks: WorkoutQualityCheckItem[] = rawChecks
+      .filter(isPlainObject)
+      .map((c) => ({
+        id:
+          validateOneOf(
+            c.id,
+            [
+              'muscle_coverage',
+              'training_frequency',
+              'excessive_volume',
+              'duplicate_exercises',
+              'session_duration',
+              'recovery_spacing',
+              'beginner_suitability',
+            ] as const,
+            'muscle_coverage'
+          ) || 'muscle_coverage',
+        label: clampString(c.label, 60, 'Check') || 'Check',
+        status: c.status === 'warning' ? 'warning' : 'pass',
+        detail: clampString(c.detail, 220, '') || '',
+        ...(c.autoFixAvailable === true ? { autoFixAvailable: true } : {}),
+      }));
+
+    const weeklyVolumeByMuscle: Record<string, number> = {};
+    if (isPlainObject(qr.weeklyVolumeByMuscle)) {
+      for (const [k, v] of Object.entries(qr.weeklyVolumeByMuscle).slice(0, 16)) {
+        const cleanKey = clampString(k, 40);
+        if (cleanKey && Number.isFinite(Number(v))) {
+          weeklyVolumeByMuscle[cleanKey] = clampInt(v, 0, 120, 0);
+        }
+      }
+    }
+
+    qualityReport = {
+      overallStatus:
+        qr.overallStatus === 'optimal' || qr.overallStatus === 'good' || qr.overallStatus === 'needs_attention'
+          ? qr.overallStatus
+          : 'good',
+      statusLabel: clampString(qr.statusLabel, 80, 'Plan checked') || 'Plan checked',
+      estimatedAvgDurationMin: clampInt(qr.estimatedAvgDurationMin, 10, 240, 45),
+      weeklySetsTotal: clampInt(qr.weeklySetsTotal, 0, 500, 0),
+      weeklyVolumeByMuscle,
+      checks,
+    };
+  }
+
+  return ok({
+    experienceMode,
+    equipmentProfile,
+    ...(typeof raw.preferredStyle === 'string' && raw.preferredStyle.trim()
+      ? { preferredStyle: clampString(raw.preferredStyle, 60) }
+      : {}),
+    ...(typeof raw.periodizationModel === 'string' && raw.periodizationModel.trim()
+      ? { periodizationModel: clampString(raw.periodizationModel, 140) }
+      : {}),
+    ...(typeof raw.coachSummary === 'string' && raw.coachSummary.trim()
+      ? { coachSummary: clampString(raw.coachSummary, 500) }
+      : {}),
+    ...(typeof raw.adaptationNote === 'string' && raw.adaptationNote.trim()
+      ? { adaptationNote: clampString(raw.adaptationNote, 400) }
+      : {}),
+    ...(typeof raw.recoveryGuidance === 'string' && raw.recoveryGuidance.trim()
+      ? { recoveryGuidance: clampString(raw.recoveryGuidance, 300) }
+      : {}),
+    ...(typeof raw.deloadRecommended === 'boolean' ? { deloadRecommended: raw.deloadRecommended } : {}),
+    ...(typeof raw.deloadNote === 'string' && raw.deloadNote.trim()
+      ? { deloadNote: clampString(raw.deloadNote, 260) }
+      : {}),
+    ...(typeof raw.naturalLanguagePrompt === 'string' && raw.naturalLanguagePrompt.trim()
+      ? { naturalLanguagePrompt: clampString(raw.naturalLanguagePrompt, 400) }
+      : {}),
+    ...(Array.isArray(raw.availableDays)
+      ? {
+          availableDays: raw.availableDays
+            .slice(0, 7)
+            .map((d) => clampString(d, 20))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(Array.isArray(raw.musclePriorities)
+      ? {
+          musclePriorities: raw.musclePriorities
+            .slice(0, 8)
+            .map((m) => clampString(m, 40))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(qualityReport ? { qualityReport } : {}),
+  });
 }
 
 export function validateGenerateWorkoutPlanRequest(
@@ -343,7 +597,8 @@ export function validateGenerateWorkoutPlanRequest(
   const progressRate = validateOneOf(raw.progressRate, CONTRACT_PROGRESS_RATES);
   const activityLevel = validateOneOf(raw.activityLevel, CONTRACT_ACTIVITY_LEVELS);
   const trainingType = validateOneOf(raw.trainingType, CONTRACT_TRAINING_TYPES);
-  const experienceLevel = validateOneOf(raw.experienceLevel, CONTRACT_DIFFICULTIES);
+  const experienceLevel = normalizeExperienceContractValue(raw.experienceLevel);
+  const equipmentProfile = validateOneOf(raw.equipmentProfile, CONTRACT_EQUIPMENT_PROFILES);
 
   const rawProg = isPlainObject(raw.progressContext) ? raw.progressContext : undefined;
   const checkMode =
@@ -354,6 +609,16 @@ export function validateGenerateWorkoutPlanRequest(
         : rawProg?.checkMode === 'initial'
           ? 'initial'
           : undefined;
+
+  const rawRec = isPlainObject(raw.recoveryFeedback) ? raw.recoveryFeedback : undefined;
+  const readiness =
+    rawRec?.readiness === 'fresh' || rawRec?.readiness === 'moderate' || rawRec?.readiness === 'fatigued'
+      ? rawRec.readiness
+      : undefined;
+  const sleepQuality =
+    rawRec?.sleepQuality === 'poor' || rawRec?.sleepQuality === 'average' || rawRec?.sleepQuality === 'good'
+      ? rawRec.sleepQuality
+      : undefined;
 
   return ok({
     ...(goal ? { goal } : {}),
@@ -376,6 +641,67 @@ export function validateGenerateWorkoutPlanRequest(
       ? { injuries: clampString(raw.injuries, 300) }
       : {}),
     ...(experienceLevel ? { experienceLevel } : {}),
+    ...(equipmentProfile ? { equipmentProfile } : {}),
+    ...(Array.isArray(raw.availableEquipment)
+      ? {
+          availableEquipment: raw.availableEquipment
+            .slice(0, 12)
+            .map((e) => clampString(e, 40))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(typeof raw.preferredStyle === 'string' && raw.preferredStyle.trim()
+      ? { preferredStyle: clampString(raw.preferredStyle, 60) }
+      : {}),
+    ...(Array.isArray(raw.availableDays)
+      ? {
+          availableDays: raw.availableDays
+            .slice(0, 7)
+            .map((d) => clampString(d, 20))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(Array.isArray(raw.musclePriorities)
+      ? {
+          musclePriorities: raw.musclePriorities
+            .slice(0, 8)
+            .map((m) => clampString(m, 40))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(Array.isArray(raw.preferredExercises)
+      ? {
+          preferredExercises: raw.preferredExercises
+            .slice(0, 12)
+            .map((e) => clampString(e, 80))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(Array.isArray(raw.dislikedExercises)
+      ? {
+          dislikedExercises: raw.dislikedExercises
+            .slice(0, 12)
+            .map((e) => clampString(e, 80))
+            .filter(Boolean),
+        }
+      : {}),
+    ...(rawRec
+      ? {
+          recoveryFeedback: {
+            ...(readiness ? { readiness } : {}),
+            ...(rawRec.sorenessLevel !== undefined
+              ? { sorenessLevel: clampInt(rawRec.sorenessLevel, 1, 10, 5) }
+              : {}),
+            ...(sleepQuality ? { sleepQuality } : {}),
+            ...(typeof rawRec.note === 'string' && rawRec.note.trim()
+              ? { note: clampString(rawRec.note, 200) }
+              : {}),
+          },
+        }
+      : {}),
+    ...(typeof raw.naturalLanguagePrompt === 'string' && raw.naturalLanguagePrompt.trim()
+      ? { naturalLanguagePrompt: clampString(raw.naturalLanguagePrompt, 800) }
+      : {}),
     ...(rawProg
       ? {
           progressContext: {
@@ -447,25 +773,64 @@ export function validateWorkoutPlan(raw: unknown): ValidationResult<WorkoutPlanC
       label: clampString(d.label, 60, `Day ${dIdx + 1}`) || `Day ${dIdx + 1}`,
       focus: clampString(d.focus, 80, 'Full Body') || 'Full Body',
       durationMin: clampInt(d.durationMin, 10, 180, 45),
+      ...(d.estimatedDurationMin !== undefined && Number.isFinite(Number(d.estimatedDurationMin))
+        ? { estimatedDurationMin: clampInt(d.estimatedDurationMin, 10, 240, 45) }
+        : {}),
+      ...(typeof d.recoveryNote === 'string' && d.recoveryNote.trim()
+        ? { recoveryNote: clampString(d.recoveryNote, 200) }
+        : {}),
+      ...(d.sessionRpeTarget !== undefined && Number.isFinite(Number(d.sessionRpeTarget))
+        ? { sessionRpeTarget: clampNumber(d.sessionRpeTarget, 5, 10, 8, 1) }
+        : {}),
       exercises: exList.map((exRaw, eIdx) => {
         const ex = isPlainObject(exRaw) ? exRaw : {};
+        const movementPattern: MovementPattern | undefined = validateOneOf(
+          ex.movementPattern,
+          CONTRACT_MOVEMENT_PATTERNS
+        );
+        const category = validateOneOf(ex.category, CONTRACT_EXERCISE_CATEGORIES);
+        const safeVideoUrl =
+          typeof ex.videoUrl === 'string' && isSafeExerciseVideoRef(ex.videoUrl)
+            ? clampString(ex.videoUrl, 500)
+            : undefined;
         return {
           ...(typeof ex.exerciseId === 'string' && ex.exerciseId.trim()
             ? { exerciseId: clampString(ex.exerciseId, 80) }
             : {}),
           name: clampString(ex.name, 120, `Exercise ${eIdx + 1}`) || `Exercise ${eIdx + 1}`,
           muscleGroup: clampString(ex.muscleGroup, 40, 'Full Body') || 'Full Body',
+          ...(category ? { category } : {}),
           sets: clampInt(ex.sets, 1, 10, 3),
           reps: clampString(ex.reps, 24, '10-12') || '10-12',
           restSec: clampInt(ex.restSec, 15, 300, 60),
           ...(typeof ex.notes === 'string' && ex.notes.trim()
             ? { notes: clampString(ex.notes, 200) }
             : {}),
-          ...(typeof ex.videoUrl === 'string' && ex.videoUrl.trim()
-            ? { videoUrl: clampString(ex.videoUrl, 500) }
+          ...(typeof ex.whySelected === 'string' && ex.whySelected.trim()
+            ? { whySelected: clampString(ex.whySelected, 220) }
             : {}),
+          ...(ex.rpeTarget !== undefined && Number.isFinite(Number(ex.rpeTarget))
+            ? { rpeTarget: clampNumber(ex.rpeTarget, 5, 10, 8, 1) }
+            : {}),
+          ...(ex.rirTarget !== undefined && Number.isFinite(Number(ex.rirTarget))
+            ? { rirTarget: clampInt(ex.rirTarget, 0, 5, 2) }
+            : {}),
+          ...(typeof ex.progressionRule === 'string' && ex.progressionRule.trim()
+            ? { progressionRule: clampString(ex.progressionRule, 180) }
+            : {}),
+          ...(movementPattern ? { movementPattern } : {}),
+          ...(typeof ex.tempo === 'string' && ex.tempo.trim()
+            ? { tempo: clampString(ex.tempo, 24) }
+            : {}),
+          ...(typeof ex.warmUpSets === 'string' && ex.warmUpSets.trim()
+            ? { warmUpSets: clampString(ex.warmUpSets, 60) }
+            : {}),
+          ...(safeVideoUrl ? { videoUrl: safeVideoUrl } : {}),
           ...(ex.videoSource === 'calotrix_3d' || ex.videoSource === 'trainer'
             ? { videoSource: ex.videoSource }
+            : {}),
+          ...(ex.preferredPresenter === 'male' || ex.preferredPresenter === 'female'
+            ? { preferredPresenter: ex.preferredPresenter }
             : {}),
         };
       }),
@@ -474,6 +839,9 @@ export function validateWorkoutPlan(raw: unknown): ValidationResult<WorkoutPlanC
 
   const versionRes = isPlainObject(raw.versionMeta)
     ? validatePlanVersionMetadata(raw.versionMeta)
+    : null;
+  const intelligenceRes = isPlainObject(raw.intelligenceMeta)
+    ? validateWorkoutPlanIntelligenceMeta(raw.intelligenceMeta)
     : null;
 
   return ok({
@@ -491,6 +859,7 @@ export function validateWorkoutPlan(raw: unknown): ValidationResult<WorkoutPlanC
     status: validateOneOf(raw.status, CONTRACT_PLAN_STATUSES, 'active') || 'active',
     days,
     ...(versionRes?.ok ? { versionMeta: versionRes.data } : {}),
+    ...(intelligenceRes?.ok ? { intelligenceMeta: intelligenceRes.data } : {}),
   });
 }
 
@@ -630,11 +999,14 @@ export interface AiUsageMetadataContract {
   estimatedCostUsd: number;
   estimatedCostInr: number;
   latencyMs?: number;
+  trainerId?: string;
+  status?: 'success' | 'failure';
+  quotaConsumed?: boolean;
 }
 
 export interface AiRecommendationContract {
   id?: string;
-  taskType: 'meal_photo' | 'import_plan' | 'weekly_summary' | 'workout_plan';
+  taskType: 'meal_photo' | 'import_plan' | 'weekly_summary' | 'workout_plan' | 'diet_plan';
   promptVersion: string;
   isAiGenerated: true;
   disclaimer: string;
@@ -718,6 +1090,73 @@ export function validateImportPlanRequest(
 
 export type AiImportedPlanDraftContract = AiImportedPlanDraft;
 export type AiGeneratedWorkoutPlanContract = AiGeneratedWorkoutPlan;
+export type GenerateDietPlanRequestContract = DietGenerationRequestPayload;
+
+export function validateGenerateDietPlanRequest(
+  raw: unknown
+): ValidationResult<DietGenerationRequestPayload> {
+  if (!isPlainObject(raw)) return ok({});
+  const customizationLevel: DietCustomizationLevel =
+    raw.customizationLevel === 'advanced' ? 'advanced' : 'beginner';
+  const budgetPreference: BudgetPreference | undefined =
+    raw.budgetPreference === 'budget_friendly' ||
+    raw.budgetPreference === 'balanced' ||
+    raw.budgetPreference === 'flexible'
+      ? raw.budgetPreference
+      : undefined;
+  const cleanList = (arr: unknown, maxItems = 15, maxLen = 40): string[] | undefined => {
+    if (!Array.isArray(arr)) return undefined;
+    const out = arr
+      .slice(0, maxItems)
+      .map((item) => clampString(item, maxLen))
+      .filter(Boolean);
+    return out.length > 0 ? out : undefined;
+  };
+  const foodAllergies = cleanList(raw.foodAllergies, 12, 32);
+  const dislikedFoods = cleanList(raw.dislikedFoods, 20, 40);
+  const availableIngredients = cleanList(raw.availableIngredients, 25, 40);
+
+  return ok({
+    ...(typeof raw.goal === 'string' && raw.goal.trim()
+      ? { goal: clampString(raw.goal, 40) }
+      : {}),
+    customizationLevel,
+    ...(typeof raw.dietType === 'string' && raw.dietType.trim()
+      ? { dietType: clampString(raw.dietType, 40) }
+      : {}),
+    ...(raw.calorieTarget !== undefined
+      ? { calorieTarget: clampInt(raw.calorieTarget, 1200, 6500, 2000) }
+      : {}),
+    ...(raw.proteinTarget !== undefined
+      ? { proteinTarget: clampInt(raw.proteinTarget, 30, 450, 130) }
+      : {}),
+    ...(raw.carbsTarget !== undefined
+      ? { carbsTarget: clampInt(raw.carbsTarget, 20, 800, 220) }
+      : {}),
+    ...(raw.fatTarget !== undefined
+      ? { fatTarget: clampInt(raw.fatTarget, 20, 250, 65) }
+      : {}),
+    ...(raw.fiberTargetG !== undefined
+      ? { fiberTargetG: clampInt(raw.fiberTargetG, 15, 70, 28) }
+      : {}),
+    ...(raw.mealsPerDay !== undefined
+      ? { mealsPerDay: clampInt(raw.mealsPerDay, 2, 7, 4) }
+      : {}),
+    ...(foodAllergies ? { foodAllergies } : {}),
+    ...(dislikedFoods ? { dislikedFoods } : {}),
+    ...(availableIngredients ? { availableIngredients } : {}),
+    ...(budgetPreference ? { budgetPreference } : {}),
+    ...(raw.dailyFoodBudgetInr !== undefined
+      ? { dailyFoodBudgetInr: clampInt(raw.dailyFoodBudgetInr, 50, 5000, 300) }
+      : {}),
+    ...(typeof raw.preferredStyle === 'string' && raw.preferredStyle.trim()
+      ? { preferredStyle: clampString(raw.preferredStyle, 60) }
+      : {}),
+    ...(typeof raw.customNotes === 'string' && raw.customNotes.trim()
+      ? { customNotes: clampString(raw.customNotes, 400) }
+      : {}),
+  });
+}
 
 // 9. Trainer-Client Relationships & Invites Contracts
 export interface TrainerSharingFlagsContract {
@@ -933,7 +1372,7 @@ function sanitizePlanExercises(rawList: unknown): PlanExercise[] {
 
 export function validateAiAssistantDraft(raw: unknown): ValidationResult<AiAssistantDraft> {
   if (!isPlainObject(raw)) return fail('Draft must be an object.');
-  const draftType = validateOneOf<AiAssistantDraftType>(raw.draftType, CONTRACT_AI_DRAFT_TYPES);
+  const draftType = validateOneOf(raw.draftType, CONTRACT_AI_DRAFT_TYPES);
   if (!draftType) return fail('Unsupported draft type.');
 
   const id = isSafeFirestoreId(raw.id)
@@ -1206,4 +1645,553 @@ export function validateAiAssistantChatResponse(
     draft,
   });
 }
+
+// 11. Trainer Client Intelligence Contracts
+export interface TrainerClientIntelligenceRequestContract {
+  clientId: string;
+  localDate?: string;
+}
+
+export function validateTrainerClientIntelligenceRequest(
+  raw: unknown
+): ValidationResult<TrainerClientIntelligenceRequestContract> {
+  if (!isPlainObject(raw)) return fail('Trainer intelligence request must be an object.');
+  const clientId = clampString(raw.clientId, 128);
+  if (!isSafeFirestoreId(clientId)) {
+    return fail('Valid clientId is required.');
+  }
+  const localDate = isIsoDateString(raw.localDate) ? raw.localDate : undefined;
+  return ok({
+    clientId,
+    ...(localDate ? { localDate } : {}),
+  });
+}
+
+export interface TrainerAiClientBriefDraftContract {
+  headline: string;
+  executiveSummary: string;
+  keyEvidencePoints: string[];
+  recommendedCoachingMoves: Array<{
+    title: string;
+    detail: string;
+    periodAndEvidence: string;
+    advisoryOnly: true;
+  }>;
+  suggestedFollowUpMessages: string[];
+}
+
+export function validateTrainerAiBriefResponse(
+  raw: unknown
+): ValidationResult<TrainerAiClientBriefDraftContract> {
+  if (!isPlainObject(raw)) return fail('AI client brief response must be a JSON object.');
+  const headline = clampString(raw.headline, 220);
+  const executiveSummary = clampString(raw.executiveSummary, 1600);
+  if (!headline || !executiveSummary) {
+    return fail('AI client brief requires headline and executiveSummary.');
+  }
+
+  const keyEvidencePoints = Array.isArray(raw.keyEvidencePoints)
+    ? raw.keyEvidencePoints.slice(0, 6).map((s) => clampString(s, 280)).filter(Boolean)
+    : [];
+
+  const rawMoves = Array.isArray(raw.recommendedCoachingMoves)
+    ? raw.recommendedCoachingMoves.slice(0, 5)
+    : [];
+  const recommendedCoachingMoves = rawMoves
+    .map((m) => {
+      const obj = isPlainObject(m) ? m : {};
+      const title = clampString(obj.title, 140);
+      const detail = clampString(obj.detail, 420);
+      const periodAndEvidence = clampString(obj.periodAndEvidence, 220);
+      if (!title || !detail) return null;
+      return {
+        title,
+        detail,
+        periodAndEvidence: periodAndEvidence || 'Recent shared history',
+        advisoryOnly: true as const,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  const suggestedFollowUpMessages = Array.isArray(raw.suggestedFollowUpMessages)
+    ? raw.suggestedFollowUpMessages.slice(0, 4).map((s) => clampString(s, 280)).filter(Boolean)
+    : [];
+
+  return ok({
+    headline,
+    executiveSummary,
+    keyEvidencePoints,
+    recommendedCoachingMoves,
+    suggestedFollowUpMessages,
+  });
+}
+
+// 12. Phase 6 Trainer AI Copilot Contracts
+export const CONTRACT_COPILOT_SCREENS = [
+  'copilot',
+  'workout_builder',
+  'diet_builder',
+  'client_detail',
+  'today',
+] as const;
+
+export const CONTRACT_COPILOT_INTENTS = [
+  'assistant_chat',
+  'roster_analysis',
+  'client_analysis',
+  'weekly_report',
+  'client_message',
+  'diet_plan',
+  'diet_section_regen',
+  'diet_meal_modify',
+  'diet_ingredient_replace',
+  'diet_macro_adjust',
+  'diet_meal_alternatives',
+  'workout_plan',
+  'workout_section_regen',
+  'workout_modify',
+  'workout_volume_adjust',
+  'exercise_substitution',
+  'compare_workout_plans',
+  'bulk_diet_plans',
+  'bulk_workout_plans',
+] as const;
+
+export interface TrainerCopilotRequestContract {
+  prompt: string;
+  intent?: import('../../types/calotrix.ts').TrainerCopilotIntent;
+  clientId?: string;
+  screenContext: import('../../types/calotrix.ts').TrainerCopilotScreenContext;
+  localDate?: string;
+  history?: Array<{ role: 'trainer' | 'copilot'; content: string }>;
+  sectionTarget?: {
+    dayIndex?: number;
+    mealIndex?: number;
+    mealSlot?: string;
+    exerciseName?: string;
+  };
+  modificationParams?: {
+    targetKcal?: number;
+    targetProtein?: number;
+    targetCarbs?: number;
+    targetFat?: number;
+    targetFiberG?: number;
+    mealsPerDay?: number;
+    dietType?: string;
+    goal?: string;
+    experienceLevel?: string;
+    equipmentProfile?: string;
+    weeksCount?: number;
+    daysPerWeek?: number;
+    volumeDeltaPct?: number;
+    replaceFrom?: string;
+    replaceTo?: string;
+    basedOnPreviousPlan?: boolean;
+  };
+  currentDietDraft?: {
+    title?: string;
+    targetKcal?: number;
+    targetProtein?: number;
+    targetCarbs?: number;
+    targetFat?: number;
+    targetFiberG?: number;
+    isVegetarian?: boolean;
+    days?: import('../../types/calotrix.ts').DietPlanDay[];
+  };
+  currentWorkoutDraft?: {
+    title?: string;
+    goalTag?: string;
+    level?: string;
+    weeksCount?: number;
+    days?: import('../../types/calotrix.ts').WorkoutPlanDay[];
+  };
+  comparePlanA?: {
+    title?: string;
+    days?: import('../../types/calotrix.ts').WorkoutPlanDay[];
+  };
+  comparePlanB?: {
+    title?: string;
+    days?: import('../../types/calotrix.ts').WorkoutPlanDay[];
+  };
+}
+
+export function validateTrainerCopilotRequest(
+  raw: unknown
+): ValidationResult<TrainerCopilotRequestContract> {
+  if (!isPlainObject(raw)) return fail('Trainer Copilot request must be an object.');
+  const prompt = clampString(raw.prompt, 2400);
+  if (!prompt) {
+    return fail('Please enter an instruction or question for Trainer Copilot.');
+  }
+
+  const intent =
+    typeof raw.intent === 'string' &&
+    (CONTRACT_COPILOT_INTENTS as readonly string[]).includes(raw.intent)
+      ? (raw.intent as TrainerCopilotRequestContract['intent'])
+      : undefined;
+
+  const clientIdRaw = typeof raw.clientId === 'string' ? raw.clientId.trim() : '';
+  if (clientIdRaw && !isSafeFirestoreId(clientIdRaw)) {
+    return fail('Invalid clientId.');
+  }
+
+  const screenContext =
+    validateOneOf(raw.screenContext, CONTRACT_COPILOT_SCREENS, 'copilot') || 'copilot';
+  const localDate = isIsoDateString(raw.localDate) ? raw.localDate : undefined;
+
+  const history = Array.isArray(raw.history)
+    ? raw.history
+        .slice(-10)
+        .map((h) => {
+          const obj = isPlainObject(h) ? h : {};
+          const role: 'trainer' | 'copilot' = obj.role === 'copilot' ? 'copilot' : 'trainer';
+          const content = clampString(obj.content, 1600);
+          return content ? { role, content } : null;
+        })
+        .filter((x): x is { role: 'trainer' | 'copilot'; content: string } => Boolean(x))
+    : undefined;
+
+  const sectionTarget = isPlainObject(raw.sectionTarget)
+    ? {
+        ...(raw.sectionTarget.dayIndex !== undefined
+          ? { dayIndex: clampInt(raw.sectionTarget.dayIndex, 0, 13, 0) }
+          : {}),
+        ...(raw.sectionTarget.mealIndex !== undefined
+          ? { mealIndex: clampInt(raw.sectionTarget.mealIndex, 0, 10, 0) }
+          : {}),
+        ...(typeof raw.sectionTarget.mealSlot === 'string' && raw.sectionTarget.mealSlot.trim()
+          ? { mealSlot: clampString(raw.sectionTarget.mealSlot, 40) }
+          : {}),
+        ...(typeof raw.sectionTarget.exerciseName === 'string' && raw.sectionTarget.exerciseName.trim()
+          ? { exerciseName: clampString(raw.sectionTarget.exerciseName, 120) }
+          : {}),
+      }
+    : undefined;
+
+  const modRaw = isPlainObject(raw.modificationParams) ? raw.modificationParams : null;
+  const modificationParams = modRaw
+    ? {
+        ...(modRaw.targetKcal !== undefined
+          ? { targetKcal: clampInt(modRaw.targetKcal, 1200, 6500, 2000) }
+          : {}),
+        ...(modRaw.targetProtein !== undefined
+          ? { targetProtein: clampInt(modRaw.targetProtein, 30, 450, 130) }
+          : {}),
+        ...(modRaw.targetCarbs !== undefined
+          ? { targetCarbs: clampInt(modRaw.targetCarbs, 20, 800, 210) }
+          : {}),
+        ...(modRaw.targetFat !== undefined
+          ? { targetFat: clampInt(modRaw.targetFat, 20, 250, 65) }
+          : {}),
+        ...(modRaw.targetFiberG !== undefined
+          ? { targetFiberG: clampInt(modRaw.targetFiberG, 15, 70, 28) }
+          : {}),
+        ...(modRaw.mealsPerDay !== undefined
+          ? { mealsPerDay: clampInt(modRaw.mealsPerDay, 2, 7, 4) }
+          : {}),
+        ...(typeof modRaw.dietType === 'string' && modRaw.dietType.trim()
+          ? { dietType: clampString(modRaw.dietType, 40) }
+          : {}),
+        ...(typeof modRaw.goal === 'string' && modRaw.goal.trim()
+          ? { goal: clampString(modRaw.goal, 40) }
+          : {}),
+        ...(typeof modRaw.experienceLevel === 'string' && modRaw.experienceLevel.trim()
+          ? { experienceLevel: clampString(modRaw.experienceLevel, 40) }
+          : {}),
+        ...(typeof modRaw.equipmentProfile === 'string' && modRaw.equipmentProfile.trim()
+          ? { equipmentProfile: clampString(modRaw.equipmentProfile, 40) }
+          : {}),
+        ...(modRaw.weeksCount !== undefined
+          ? { weeksCount: clampInt(modRaw.weeksCount, 1, 16, 4) }
+          : {}),
+        ...(modRaw.daysPerWeek !== undefined
+          ? { daysPerWeek: clampInt(modRaw.daysPerWeek, 1, 7, 4) }
+          : {}),
+        ...(modRaw.volumeDeltaPct !== undefined
+          ? { volumeDeltaPct: clampInt(modRaw.volumeDeltaPct, -50, 50, 0) }
+          : {}),
+        ...(typeof modRaw.replaceFrom === 'string' && modRaw.replaceFrom.trim()
+          ? { replaceFrom: clampString(modRaw.replaceFrom, 100) }
+          : {}),
+        ...(typeof modRaw.replaceTo === 'string' && modRaw.replaceTo.trim()
+          ? { replaceTo: clampString(modRaw.replaceTo, 100) }
+          : {}),
+        ...(typeof modRaw.basedOnPreviousPlan === 'boolean'
+          ? { basedOnPreviousPlan: modRaw.basedOnPreviousPlan }
+          : {}),
+      }
+    : undefined;
+
+  return ok({
+    prompt,
+    ...(intent ? { intent } : {}),
+    ...(clientIdRaw ? { clientId: clientIdRaw } : {}),
+    screenContext,
+    ...(localDate ? { localDate } : {}),
+    ...(history ? { history } : {}),
+    ...(sectionTarget ? { sectionTarget } : {}),
+    ...(modificationParams ? { modificationParams } : {}),
+    ...(isPlainObject(raw.currentDietDraft)
+      ? { currentDietDraft: raw.currentDietDraft as TrainerCopilotRequestContract['currentDietDraft'] }
+      : {}),
+    ...(isPlainObject(raw.currentWorkoutDraft)
+      ? { currentWorkoutDraft: raw.currentWorkoutDraft as TrainerCopilotRequestContract['currentWorkoutDraft'] }
+      : {}),
+    ...(isPlainObject(raw.comparePlanA)
+      ? { comparePlanA: raw.comparePlanA as TrainerCopilotRequestContract['comparePlanA'] }
+      : {}),
+    ...(isPlainObject(raw.comparePlanB)
+      ? { comparePlanB: raw.comparePlanB as TrainerCopilotRequestContract['comparePlanB'] }
+      : {}),
+  });
+}
+
+export interface TrainerCopilotResponseContract {
+  isAiGenerated: true;
+  advisoryOnly: true;
+  privateNotesExcluded: true;
+  disclaimer: string;
+  intent: import('../../types/calotrix.ts').TrainerCopilotIntent;
+  reply: string;
+  clientId?: string;
+  clientName?: string;
+  knownFactsUsed: string[];
+  hiddenScopesNotice?: string;
+  suggestedFollowUps: string[];
+  draft: import('../../types/calotrix.ts').TrainerCopilotDraft | null;
+}
+
+export interface TrainerBulkPlanRequestContract {
+  planKind: 'diet' | 'workout';
+  clientIds: string[];
+  instruction?: string;
+  weeksCount?: number;
+  mealsPerDay?: number;
+  localDate?: string;
+}
+
+export function validateTrainerBulkPlanRequest(
+  raw: unknown
+): ValidationResult<TrainerBulkPlanRequestContract> {
+  if (!isPlainObject(raw)) return fail('Bulk plan request must be an object.');
+  const planKind = raw.planKind === 'workout' ? 'workout' : raw.planKind === 'diet' ? 'diet' : null;
+  if (!planKind) {
+    return fail('planKind must be either "diet" or "workout".');
+  }
+  const rawIds = Array.isArray(raw.clientIds) ? raw.clientIds : [];
+  const clientIds = Array.from(
+    new Set(
+      rawIds
+        .map((id) => clampString(id, 128))
+        .filter((id) => isSafeFirestoreId(id))
+    )
+  ).slice(0, 15);
+  if (clientIds.length === 0) {
+    return fail('Select at least one active client for bulk personalized generation.');
+  }
+
+  return ok({
+    planKind,
+    clientIds,
+    ...(typeof raw.instruction === 'string' && raw.instruction.trim()
+      ? { instruction: clampString(raw.instruction, 800) }
+      : {}),
+    ...(raw.weeksCount !== undefined
+      ? { weeksCount: clampInt(raw.weeksCount, 1, 16, 4) }
+      : {}),
+    ...(raw.mealsPerDay !== undefined
+      ? { mealsPerDay: clampInt(raw.mealsPerDay, 2, 7, 4) }
+      : {}),
+    ...(isIsoDateString(raw.localDate) ? { localDate: raw.localDate } : {}),
+  });
+}
+
+export interface TrainerBulkPlanResponseContract {
+  isAiGenerated: true;
+  advisoryOnly: true;
+  privateNotesExcluded: true;
+  disclaimer: string;
+  batchId: string;
+  planKind: 'diet' | 'workout';
+  drafts: import('../../types/calotrix.ts').TrainerCopilotDraft[];
+  errors: Array<{ clientId: string; error: string }>;
+}
+
+export interface WeeklyCoachingRunRequestContract {
+  targetUserId?: string;
+  triggerSource?: 'scheduled' | 'manual' | 'trainer_requested';
+  localDate?: string;
+  timezone?: string;
+  forceRegenerate?: boolean;
+  activityScheduleNote?: string;
+  checkInOverride?: {
+    weightKg?: number;
+    waistCm?: number;
+    energyLevel?: number;
+    mood?: string;
+    note?: string;
+  };
+}
+
+export function validateWeeklyCoachingRunRequest(
+  raw: unknown
+): ValidationResult<WeeklyCoachingRunRequestContract> {
+  if (raw !== undefined && raw !== null && !isPlainObject(raw)) {
+    return fail('Weekly coaching run payload must be an object.');
+  }
+  const body = (raw || {}) as Record<string, unknown>;
+  const targetUserId =
+    typeof body.targetUserId === 'string' && body.targetUserId.trim()
+      ? clampString(body.targetUserId, 128)
+      : undefined;
+  if (targetUserId && !isSafeFirestoreId(targetUserId)) {
+    return fail('Invalid targetUserId.');
+  }
+  const triggerSource =
+    body.triggerSource === 'scheduled' ||
+    body.triggerSource === 'manual' ||
+    body.triggerSource === 'trainer_requested'
+      ? body.triggerSource
+      : 'manual';
+
+  const checkInRaw = isPlainObject(body.checkInOverride) ? body.checkInOverride : null;
+  const checkInOverride = checkInRaw
+    ? {
+        ...(checkInRaw.weightKg !== undefined
+          ? { weightKg: clampNumber(checkInRaw.weightKg, 25, 300, 70, 1) }
+          : {}),
+        ...(checkInRaw.waistCm !== undefined
+          ? { waistCm: clampNumber(checkInRaw.waistCm, 40, 220, 80, 1) }
+          : {}),
+        ...(checkInRaw.energyLevel !== undefined
+          ? { energyLevel: clampInt(checkInRaw.energyLevel, 1, 10, 7) }
+          : {}),
+        ...(typeof checkInRaw.mood === 'string' && checkInRaw.mood.trim()
+          ? { mood: clampString(checkInRaw.mood, 40) }
+          : {}),
+        ...(typeof checkInRaw.note === 'string' && checkInRaw.note.trim()
+          ? { note: clampString(checkInRaw.note, 500) }
+          : {}),
+      }
+    : undefined;
+
+  return ok({
+    ...(targetUserId ? { targetUserId } : {}),
+    triggerSource,
+    ...(isIsoDateString(body.localDate) ? { localDate: body.localDate } : {}),
+    ...(typeof body.timezone === 'string' && body.timezone.trim()
+      ? { timezone: clampString(body.timezone, 64) }
+      : {}),
+    ...(typeof body.forceRegenerate === 'boolean' ? { forceRegenerate: body.forceRegenerate } : {}),
+    ...(typeof body.activityScheduleNote === 'string' && body.activityScheduleNote.trim()
+      ? { activityScheduleNote: clampString(body.activityScheduleNote, 300) }
+      : {}),
+    ...(checkInOverride ? { checkInOverride } : {}),
+  });
+}
+
+export interface WeeklyCoachingDecideRequestContract {
+  summaryId: string;
+  action: 'accept' | 'edit' | 'reject';
+  targetUserId?: string;
+  rejectionReason?: string;
+  edits?: {
+    applyDiet?: boolean;
+    applyWorkout?: boolean;
+    targetKcal?: number;
+    targetProtein?: number;
+    targetCarbs?: number;
+    targetFat?: number;
+    targetFiberG?: number;
+    dietTitle?: string;
+    workoutTitle?: string;
+    daysPerWeek?: number;
+    durationMin?: number;
+    coachNote?: string;
+    dietDays?: import('../../types/calotrix.ts').DietPlanDay[];
+    workoutDays?: import('../../types/calotrix.ts').WorkoutPlanDay[];
+  };
+}
+
+export function validateWeeklyCoachingDecideRequest(
+  raw: unknown
+): ValidationResult<WeeklyCoachingDecideRequestContract> {
+  if (!isPlainObject(raw)) return fail('Decision payload must be an object.');
+  const summaryId = clampString(raw.summaryId, 160);
+  if (!summaryId || !isSafeFirestoreId(summaryId)) {
+    return fail('Valid summaryId is required.');
+  }
+  const action =
+    raw.action === 'accept' || raw.action === 'edit' || raw.action === 'reject'
+      ? raw.action
+      : null;
+  if (!action) {
+    return fail('Action must be accept, edit, or reject.');
+  }
+
+  const targetUserId =
+    typeof raw.targetUserId === 'string' && raw.targetUserId.trim()
+      ? clampString(raw.targetUserId, 128)
+      : undefined;
+  if (targetUserId && !isSafeFirestoreId(targetUserId)) {
+    return fail('Invalid targetUserId.');
+  }
+
+  const editsRaw = isPlainObject(raw.edits) ? raw.edits : null;
+  const edits = editsRaw
+    ? {
+        ...(typeof editsRaw.applyDiet === 'boolean' ? { applyDiet: editsRaw.applyDiet } : {}),
+        ...(typeof editsRaw.applyWorkout === 'boolean' ? { applyWorkout: editsRaw.applyWorkout } : {}),
+        ...(editsRaw.targetKcal !== undefined
+          ? { targetKcal: clampInt(editsRaw.targetKcal, 1200, 6500, 2000) }
+          : {}),
+        ...(editsRaw.targetProtein !== undefined
+          ? { targetProtein: clampInt(editsRaw.targetProtein, 30, 450, 130) }
+          : {}),
+        ...(editsRaw.targetCarbs !== undefined
+          ? { targetCarbs: clampInt(editsRaw.targetCarbs, 20, 800, 210) }
+          : {}),
+        ...(editsRaw.targetFat !== undefined
+          ? { targetFat: clampInt(editsRaw.targetFat, 20, 250, 65) }
+          : {}),
+        ...(editsRaw.targetFiberG !== undefined
+          ? { targetFiberG: clampInt(editsRaw.targetFiberG, 15, 70, 28) }
+          : {}),
+        ...(typeof editsRaw.dietTitle === 'string' && editsRaw.dietTitle.trim()
+          ? { dietTitle: clampString(editsRaw.dietTitle, 140) }
+          : {}),
+        ...(typeof editsRaw.workoutTitle === 'string' && editsRaw.workoutTitle.trim()
+          ? { workoutTitle: clampString(editsRaw.workoutTitle, 140) }
+          : {}),
+        ...(editsRaw.daysPerWeek !== undefined
+          ? { daysPerWeek: clampInt(editsRaw.daysPerWeek, 1, 7, 4) }
+          : {}),
+        ...(editsRaw.durationMin !== undefined
+          ? { durationMin: clampInt(editsRaw.durationMin, 15, 180, 45) }
+          : {}),
+        ...(typeof editsRaw.coachNote === 'string' && editsRaw.coachNote.trim()
+          ? { coachNote: clampString(editsRaw.coachNote, 300) }
+          : {}),
+        ...(Array.isArray(editsRaw.dietDays)
+          ? { dietDays: editsRaw.dietDays.slice(0, 7) as import('../../types/calotrix.ts').DietPlanDay[] }
+          : {}),
+        ...(Array.isArray(editsRaw.workoutDays)
+          ? { workoutDays: editsRaw.workoutDays.slice(0, 7) as import('../../types/calotrix.ts').WorkoutPlanDay[] }
+          : {}),
+      }
+    : undefined;
+
+  return ok({
+    summaryId,
+    action,
+    ...(targetUserId ? { targetUserId } : {}),
+    ...(typeof raw.rejectionReason === 'string' && raw.rejectionReason.trim()
+      ? { rejectionReason: clampString(raw.rejectionReason, 300) }
+      : {}),
+    ...(edits ? { edits } : {}),
+  });
+}
+
+
+
 

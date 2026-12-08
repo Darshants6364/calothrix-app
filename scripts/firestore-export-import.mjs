@@ -8,10 +8,12 @@ import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 dotenv.config();
 
 const TOP_LEVEL_COLLECTIONS = [
+  'admins',
   'users',
   'trainerCodes',
   'trainerLinks',
   'trainerNotes',
+  'invitePreviews',
   'mealLogs',
   'savedMeals',
   'waterLogs',
@@ -19,16 +21,23 @@ const TOP_LEVEL_COLLECTIONS = [
   'exercises',
   'dailyAdherence',
   'notifications',
+  'notificationRateLimits',
   'recipes',
   'recipeBookmarks',
   'workoutPlans',
   'dietPlans',
+  'planRevisions',
   'workoutSessions',
   'progressLogs',
   'weeklyCheckIns',
+  'weeklySummaries',
+  'weeklyAdaptationJobs',
   'chatThreads',
+  'aiAssistantThreads',
   'pendingInvites',
   'commissionLedger',
+  'billingSubscriptions',
+  'paymentTransactions',
   'media',
   'ai_scans',
   'appConfig',
@@ -37,6 +46,7 @@ const TOP_LEVEL_COLLECTIONS = [
 const SUBCOLLECTIONS = {
   users: ['private'],
   chatThreads: ['messages'],
+  aiAssistantThreads: ['messages'],
 };
 
 function parseArgs(argv) {

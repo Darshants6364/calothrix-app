@@ -13,7 +13,14 @@ import {
   sendChatMessage,
   subscribeChatMessages,
 } from '../../services/firestoreService.ts';
-import { ChatMessage, TrainerLink } from '../../types/calotrix.ts';
+import { generateTrainerClientIntelligenceWithAI } from '../../services/aiService.ts';
+import {
+  ChatMessage,
+  DEFAULT_TRAINER_PRIORITY_CONFIG,
+  TrainerAiClientBrief,
+  TrainerAttentionCategory,
+  TrainerLink,
+} from '../../types/calotrix.ts';
 import {
   build28DayAdherenceMatrix,
   evaluateTrainerClientStatus,
@@ -21,7 +28,8 @@ import {
 } from '../../utils/adherence.ts';
 import { todayDateIso } from '../../utils/image.ts';
 import { exportPlanAsPdf, exportPlanAsPng } from '../../utils/planExport.ts';
-import { Avatar, Icon, MediaImage } from '../shared/CommonUI.tsx';
+import { TRAINER_ATTENTION_CATEGORY_LABELS } from '../../utils/trainerIntelligence.ts';
+import { Avatar, ConfirmDialog, Icon, MediaImage } from '../shared/CommonUI.tsx';
 import { TrainerShell } from './TrainerShell.tsx';
 
 // 1. Trainer Today Dashboard
@@ -31,10 +39,18 @@ export const TrainerTodayView: React.FC = () => {
     trainerSharedAdherence,
     trainerSharedWorkouts,
     trainerSharedCheckIns,
+    chatThreads,
+    trainerPriorityConfig,
+    setTrainerPriorityConfig,
+    trainerAttentionQueue,
     setSelectedClientLink,
     setCurrentView,
+    openTrainerCopilot,
     showToast,
   } = useApp();
+
+  const [categoryFilter, setCategoryFilter] = useState<'all' | TrainerAttentionCategory>('all');
+  const [priorityConfigOpen, setPriorityConfigOpen] = useState(false);
 
   const activeClients = useMemo(
     () => trainerClientLinks.filter((l) => l.status === 'active'),
@@ -65,13 +81,26 @@ export const TrainerTodayView: React.FC = () => {
       )
   ).length;
   const dueCheckIns = trainerSharedCheckIns.filter((c) => !c.reviewedByTrainer);
+  const unreadMessagesCount = useMemo(
+    () =>
+      chatThreads
+        .filter((t) => activeClients.some((c) => c.clientId === t.clientId))
+        .reduce((sum, t) => sum + (t.unreadForTrainer || 0), 0),
+    [chatThreads, activeClients]
+  );
 
-  // TODO(fcm-push): Send Firebase Cloud Messaging push notification to trainer for high-priority adherence alerts once Blaze/IAM project is linked.
-  const attentionQueue = useMemo(() => {
-    return clientEvaluations.flatMap(({ link, eval: ev }) =>
-      ev.alerts.map((alert) => ({ link, alert }))
-    );
-  }, [clientEvaluations]);
+  const linkByClientId = useMemo(
+    () => new Map(activeClients.map((c) => [c.clientId, c])),
+    [activeClients]
+  );
+
+  const filteredAttentionQueue = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? trainerAttentionQueue
+        : trainerAttentionQueue.filter((item) => item.category === categoryFilter),
+    [trainerAttentionQueue, categoryFilter]
+  );
 
   const recentStream = useMemo(() => {
     const events: Array<{ id: string; title: string; subtitle: string; icon: string }> = [];
@@ -89,7 +118,7 @@ export const TrainerTodayView: React.FC = () => {
       events.push({
         id: `c-${ci.id}`,
         title: `${client?.clientName || 'Client'} submitted Week ${ci.weekNumber} check-in`,
-        subtitle: `${ci.weightKg} kg · Mood: ${ci.mood}`,
+        subtitle: `${ci.weightKg > 0 ? `${ci.weightKg} kg · ` : ''}Mood: ${ci.mood}`,
         icon: 'fact_check',
       });
     });
@@ -104,8 +133,8 @@ export const TrainerTodayView: React.FC = () => {
           {[
             { label: 'Active clients', value: activeClients.length, icon: 'groups' },
             { label: 'Trained / logged today', value: `${trainedTodayCount} / ${loggedTodayCount}`, icon: 'bolt' },
-            { label: 'Needs attention', value: attentionQueue.length, icon: 'warning' },
-            { label: 'Check-ins due', value: dueCheckIns.length, icon: 'fact_check' },
+            { label: 'Needs attention', value: trainerAttentionQueue.length, icon: 'warning' },
+            { label: 'Check-ins · Unread chat', value: `${dueCheckIns.length} · ${unreadMessagesCount}`, icon: 'fact_check' },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -123,17 +152,38 @@ export const TrainerTodayView: React.FC = () => {
         </section>
 
         {/* Quick Actions */}
-        <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
           {[
-            { label: 'Build workout plan', view: 'trainer_workout_builder' as const, icon: 'fitness_center' },
-            { label: 'Build diet plan', view: 'trainer_diet_builder' as const, icon: 'restaurant_menu' },
-            { label: 'Import plan with AI', view: 'trainer_import_plan' as const, icon: 'auto_awesome' },
-            { label: 'Invite client', view: 'trainer_invite_client' as const, icon: 'person_add' },
+            {
+              label: 'Ask AI Copilot',
+              action: () => openTrainerCopilot({ sourceScreen: 'today' }),
+              icon: 'smart_toy',
+            },
+            {
+              label: 'Build workout plan',
+              action: () => setCurrentView('trainer_workout_builder'),
+              icon: 'fitness_center',
+            },
+            {
+              label: 'Build diet plan',
+              action: () => setCurrentView('trainer_diet_builder'),
+              icon: 'restaurant_menu',
+            },
+            {
+              label: 'Import plan with AI',
+              action: () => setCurrentView('trainer_import_plan'),
+              icon: 'auto_awesome',
+            },
+            {
+              label: 'Invite client',
+              action: () => setCurrentView('trainer_invite_client'),
+              icon: 'person_add',
+            },
           ].map((qa) => (
             <button
-              key={qa.view}
+              key={qa.label}
               type="button"
-              onClick={() => setCurrentView(qa.view)}
+              onClick={qa.action}
               className="p-3.5 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-light-primary dark:hover:border-dark-primary flex items-center gap-2.5 text-left"
             >
               <Icon name={qa.icon} className="text-light-primary-text dark:text-dark-primary-text" />
@@ -143,18 +193,117 @@ export const TrainerTodayView: React.FC = () => {
         </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Needs Attention Queue */}
+          {/* Needs Attention Intelligence Queue */}
           <section className="lg:col-span-2 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-headline text-title-md">Needs attention ({attentionQueue.length})</h2>
-              <button
-                type="button"
-                onClick={() => setCurrentView('trainer_clients')}
-                className="text-label-md text-light-primary-text dark:text-dark-primary-text font-semibold"
-              >
-                All clients →
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-headline text-title-md">
+                  Needs attention ({filteredAttentionQueue.length})
+                </h2>
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  Ranked by your coaching priorities · Missing data kept separate from poor adherence
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPriorityConfigOpen((prev) => !prev)}
+                  className="px-2.5 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center gap-1"
+                >
+                  <Icon name="tune" className="text-[16px]" />
+                  Priority ranking
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentView('trainer_clients')}
+                  className="text-label-md text-light-primary-text dark:text-dark-primary-text font-semibold"
+                >
+                  All clients →
+                </button>
+              </div>
             </div>
+
+            {/* Configurable Priority Weights Drawer */}
+            {priorityConfigOpen && (
+              <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-label-md font-semibold">
+                    Configure attention priority weights (1 low – 5 urgent)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrainerPriorityConfig({ ...DEFAULT_TRAINER_PRIORITY_CONFIG });
+                      showToast('Reset attention priorities to defaults', 'info');
+                    }}
+                    className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold"
+                  >
+                    Reset defaults
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(Object.keys(TRAINER_ATTENTION_CATEGORY_LABELS) as TrainerAttentionCategory[]).map(
+                    (cat) => (
+                      <div
+                        key={cat}
+                        className="flex items-center justify-between gap-2 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2"
+                      >
+                        <span className="text-label-sm font-medium">
+                          {TRAINER_ATTENTION_CATEGORY_LABELS[cat]}
+                        </span>
+                        <select
+                          aria-label={`Priority weight for ${TRAINER_ATTENTION_CATEGORY_LABELS[cat]}`}
+                          value={trainerPriorityConfig[cat]}
+                          onChange={(e) =>
+                            setTrainerPriorityConfig({
+                              ...trainerPriorityConfig,
+                              [cat]: Number(e.target.value),
+                            })
+                          }
+                          className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1 text-label-sm tabular-nums font-semibold"
+                        >
+                          {[1, 2, 3, 4, 5].map((w) => (
+                            <option key={w} value={w}>
+                              {w} {w === 5 ? '(Urgent)' : w === 1 ? '(Low)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Category Filter Strip */}
+            {trainerAttentionQueue.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `All (${trainerAttentionQueue.length})` },
+                    { id: 'unanswered_messages', label: 'Messages' },
+                    { id: 'missed_workouts', label: 'Workouts' },
+                    { id: 'low_nutrition_adherence', label: 'Nutrition' },
+                    { id: 'incomplete_checkins', label: 'Check-ins' },
+                    { id: 'concerning_progress', label: 'Progress' },
+                    { id: 'inactive_logging', label: 'Missing data' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(item.id)}
+                    className={`px-2.5 py-1 rounded-md border text-label-sm ${
+                      categoryFilter === item.id
+                        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
+                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {activeClients.length === 0 ? (
               <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-6 text-center flex flex-col gap-3">
@@ -170,60 +319,81 @@ export const TrainerTodayView: React.FC = () => {
                   Open invite card
                 </button>
               </div>
-            ) : attentionQueue.length === 0 && dueCheckIns.length === 0 ? (
+            ) : filteredAttentionQueue.length === 0 ? (
               <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary py-4">
-                All active clients are on track today.
+                {trainerAttentionQueue.length === 0
+                  ? 'All active clients are on track today across shared logs, messages, and check-ins.'
+                  : 'No signals in this category.'}
               </p>
             ) : (
               <div className="flex flex-col gap-2.5">
-                {attentionQueue.map(({ link, alert }) => (
-                  <div
-                    key={`${link.id}-${alert.id}`}
-                    className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3">
-                      <Avatar name={link.clientName} />
-                      <div>
-                        <p className="font-headline text-title-md">{link.clientName}</p>
-                        <p className="text-label-sm text-light-warning dark:text-dark-warning">
-                          {alert.title}
-                        </p>
+                {filteredAttentionQueue.map((sig) => {
+                  const link = linkByClientId.get(sig.clientId);
+                  if (!link) return null;
+                  const metaTone = sig.isMissingData
+                    ? 'text-light-text-secondary dark:text-dark-text-secondary'
+                    : sig.severity === 'high'
+                      ? 'text-light-error dark:text-dark-error'
+                      : 'text-light-warning dark:text-dark-warning';
+                  return (
+                    <div
+                      key={sig.id}
+                      className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <Avatar name={sig.clientName} />
+                          <div className="min-w-0">
+                            <p className="font-headline text-title-md">{sig.title}</p>
+                            <p className={`text-label-sm font-medium ${metaTone}`}>
+                              {TRAINER_ATTENTION_CATEGORY_LABELS[sig.category]} · {sig.periodLabel} · Priority{' '}
+                              <span className="tabular-nums">{sig.priorityScore}</span>
+                              {sig.isMissingData ? ' · Missing data notice' : ''}
+                            </p>
+                            <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary mt-1">
+                              {sig.detail}
+                            </p>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-1 tabular-nums">
+                              Evidence: {sig.supportingData}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedClientLink(link);
+                              setCurrentView('trainer_messages');
+                            }}
+                            className="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium"
+                          >
+                            Message
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedClientLink(link);
+                              setCurrentView('trainer_client_detail');
+                            }}
+                            className="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium"
+                          >
+                            Review
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await dismissTrainerAlert(link.id, sig.id);
+                              showToast(`Dismissed alert for ${link.clientName}`, 'success');
+                            }}
+                            className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedClientLink(link);
-                          setCurrentView('trainer_messages');
-                        }}
-                        className="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium"
-                      >
-                        Message
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedClientLink(link);
-                          setCurrentView('trainer_client_detail');
-                        }}
-                        className="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium"
-                      >
-                        Review
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await dismissTrainerAlert(link.id, alert.id);
-                          showToast(`Dismissed alert for ${link.clientName}`, 'success');
-                        }}
-                        className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -333,7 +503,7 @@ export const TrainerClientsView: React.FC = () => {
                   key={f.id}
                   type="button"
                   onClick={() => setFilter(f.id)}
-                  className={`px-3 py-1.5 rounded-full text-label-md border ${
+                  className={`min-h-[38px] px-3 py-1.5 rounded-md text-label-md border ${
                     filter === f.id
                       ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
                       : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
@@ -502,7 +672,7 @@ export const TrainerClientsView: React.FC = () => {
   );
 };
 
-// 3. Client Detail View (7 Tabs)
+// 3. Client Detail View (7 Tabs + Integrated AI Client Intelligence)
 export const TrainerClientDetailView: React.FC = () => {
   const {
     firebaseUser,
@@ -517,18 +687,49 @@ export const TrainerClientDetailView: React.FC = () => {
     trainerNotes,
     workoutPlans,
     dietPlans,
+    getTrainerClientIntelligence,
+    trainerSharedWeeklySummaries,
+    trainerClientPlanRevisions,
+    weeklyCoachingRunning,
+    weeklyCoachingDeciding,
+    runWeeklyCoachingEvaluation,
+    decideWeeklyCoachingProposal,
+    setSelectedClientLink,
     setCurrentView,
+    openTrainerCopilot,
     showToast,
   } = useApp();
 
   const client = selectedClientLink || trainerClientLinks.find((l) => l.status === 'active') || null;
   const [tab, setTab] = useState<'overview' | 'workouts' | 'food' | 'progress' | 'photos' | 'notes' | 'chat'>('overview');
+  const [comparisonTab, setComparisonTab] = useState<
+    'week' | '28d' | 'plans' | 'nutrition' | 'body'
+  >('week');
   const [noteInput, setNoteInput] = useState('');
+  const [notePendingDelete, setNotePendingDelete] = useState<string | null>(null);
+  const [deletingNote, setDeletingNote] = useState(false);
   const [threadId, setThreadId] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatDraft, setChatDraft] = useState('');
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [copyTargets, setCopyTargets] = useState<Record<string, string>>({});
+  const [aiBrief, setAiBrief] = useState<TrainerAiClientBrief | null>(null);
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [briefError, setBriefError] = useState('');
+  const [trEditKcal, setTrEditKcal] = useState('');
+  const [trEditProtein, setTrEditProtein] = useState('');
+  const [trEditCarbs, setTrEditCarbs] = useState('');
+  const [trEditFat, setTrEditFat] = useState('');
+  const [trEditDays, setTrEditDays] = useState('');
+  const [trEditDuration, setTrEditDuration] = useState('');
+  const [trCoachNote, setTrCoachNote] = useState('');
+  const [trApplyDiet, setTrApplyDiet] = useState(true);
+  const [trApplyWorkout, setTrApplyWorkout] = useState(true);
+
+  useEffect(() => {
+    setAiBrief(null);
+    setBriefError('');
+  }, [client?.clientId]);
 
   const cMeals = useMemo(
     () => (client?.shareFood ? trainerSharedMeals.filter((m) => m.userId === client.clientId) : []),
@@ -543,7 +744,10 @@ export const TrainerClientDetailView: React.FC = () => {
     [trainerSharedProgress, client]
   );
   const cCheckIns = useMemo(
-    () => (client?.sharePhotos ? trainerSharedCheckIns.filter((ci) => ci.userId === client.clientId) : []),
+    () =>
+      client && (client.shareWeight || client.sharePhotos)
+        ? trainerSharedCheckIns.filter((ci) => ci.userId === client.clientId)
+        : [],
     [trainerSharedCheckIns, client]
   );
   const cAdherence = useMemo(
@@ -555,11 +759,11 @@ export const TrainerClientDetailView: React.FC = () => {
     [trainerNotes, client]
   );
   const cWorkoutPlans = useMemo(
-    () => (client ? workoutPlans.filter((p) => p.clientId === client.clientId) : []),
+    () => (client ? workoutPlans.filter((p) => !p.isTemplate && p.clientId === client.clientId) : []),
     [workoutPlans, client]
   );
   const cDietPlans = useMemo(
-    () => (client ? dietPlans.filter((p) => p.clientId === client.clientId) : []),
+    () => (client ? dietPlans.filter((p) => !p.isTemplate && p.clientId === client.clientId) : []),
     [dietPlans, client]
   );
 
@@ -569,6 +773,33 @@ export const TrainerClientDetailView: React.FC = () => {
   );
 
   const today = todayDateIso();
+  const clientIntel = useMemo(
+    () => (client ? getTrainerClientIntelligence(client.clientId) : null),
+    [client, getTrainerClientIntelligence]
+  );
+
+  const clientLatestWeekly = useMemo(
+    () => (client ? trainerSharedWeeklySummaries.find((w) => w.userId === client.clientId) || null : null),
+    [client, trainerSharedWeeklySummaries]
+  );
+
+  const clientPlanRevisions = useMemo(
+    () => (client ? trainerClientPlanRevisions.filter((r) => r.userId === client.clientId).slice(0, 6) : []),
+    [client, trainerClientPlanRevisions]
+  );
+
+  useEffect(() => {
+    if (!clientLatestWeekly) return;
+    setTrEditKcal(String(clientLatestWeekly.nutritionAdaptation.targetKcal || 2000));
+    setTrEditProtein(String(clientLatestWeekly.nutritionAdaptation.targetProtein || 130));
+    setTrEditCarbs(String(clientLatestWeekly.nutritionAdaptation.targetCarbs || 200));
+    setTrEditFat(String(clientLatestWeekly.nutritionAdaptation.targetFat || 65));
+    setTrEditDays(String(clientLatestWeekly.workoutAdaptation.targetDaysPerWeek || 4));
+    setTrEditDuration(String(clientLatestWeekly.workoutAdaptation.targetDurationMin || 45));
+    setTrApplyDiet(Boolean(clientLatestWeekly.proposedDietPlanId));
+    setTrApplyWorkout(Boolean(clientLatestWeekly.proposedWorkoutPlanId));
+  }, [clientLatestWeekly?.id, clientLatestWeekly?.approvalStatus]);
+
   const matrix28 = useMemo(
     () =>
       client
@@ -584,6 +815,32 @@ export const TrainerClientDetailView: React.FC = () => {
     const hitCount = recent28.filter((d) => d.proteinHit).length;
     return Math.round((hitCount / recent28.length) * 100);
   }, [client?.shareFood, matrix28]);
+
+  const draftQuestionToChat = (question: string) => {
+    setChatDraft(question);
+    setTab('chat');
+    showToast('Draft placed in Chat — review and send when ready', 'info');
+  };
+
+  const handleGenerateAiBrief = async () => {
+    if (!client) return;
+    setBriefLoading(true);
+    setBriefError('');
+    try {
+      const res = await generateTrainerClientIntelligenceWithAI({
+        clientId: client.clientId,
+        localDate: today,
+      });
+      setAiBrief(res.brief);
+      showToast('AI Client Brief generated from shared data', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not generate AI Coach Brief.';
+      setBriefError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setBriefLoading(false);
+    }
+  };
 
   const handleSendComment = async (
     col: 'mealLogs' | 'workoutSessions' | 'weeklyCheckIns',
@@ -644,6 +901,13 @@ export const TrainerClientDetailView: React.FC = () => {
       ? Number((latestWeight - firstWeight).toFixed(1))
       : null;
 
+  const statusTextColor = (status: string) => {
+    if (status === 'positive') return 'text-light-success dark:text-dark-success';
+    if (status === 'attention') return 'text-light-error dark:text-dark-error';
+    if (status === 'watch') return 'text-light-warning dark:text-dark-warning';
+    return 'text-light-text-secondary dark:text-dark-text-secondary';
+  };
+
   return (
     <TrainerShell activeView="trainer_client_detail" title={client.clientName}>
       <div className="max-w-5xl mx-auto flex flex-col gap-5">
@@ -653,22 +917,63 @@ export const TrainerClientDetailView: React.FC = () => {
             <div>
               <h2 className="font-headline text-headline-lg">{client.clientName}</h2>
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary capitalize">
-                Goal: {client.clientGoal || 'General fitness'}
+                Goal: {client.clientGoal || 'General fitness'} · Shared:{' '}
+                {[
+                  client.shareFood && 'Food',
+                  client.shareWorkouts && 'Workouts',
+                  client.shareWeight && 'Weight',
+                  client.sharePhotos && 'Photos',
+                ]
+                  .filter(Boolean)
+                  .join(' / ') || 'None'}
               </p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {otherActiveClients.length > 0 && (
+              <select
+                aria-label="Switch client"
+                value={client.clientId}
+                onChange={(e) => {
+                  const nextClient = trainerClientLinks.find(
+                    (l) => l.status === 'active' && l.clientId === e.target.value
+                  );
+                  if (nextClient) setSelectedClientLink(nextClient);
+                }}
+                className="min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md font-medium"
+              >
+                <option value={client.clientId}>{client.clientName}</option>
+                {otherActiveClients.map((other) => (
+                  <option key={other.id} value={other.clientId}>
+                    Switch: {other.clientName}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                openTrainerCopilot({
+                  clientId: client.clientId,
+                  sourceScreen: 'client_detail',
+                })
+              }
+              className="min-h-[40px] px-3.5 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold inline-flex items-center gap-1.5"
+            >
+              <Icon name="smart_toy" className="text-[18px] text-light-primary-text dark:text-dark-primary-text" />
+              <span>Ask AI Copilot</span>
+            </button>
             <button
               type="button"
               onClick={() => setCurrentView('trainer_workout_builder')}
-              className="px-3.5 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
+              className="min-h-[40px] px-3.5 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
             >
               Assign workout
             </button>
             <button
               type="button"
               onClick={() => setCurrentView('trainer_diet_builder')}
-              className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+              className="min-h-[40px] px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
             >
               Assign diet
             </button>
@@ -730,6 +1035,654 @@ export const TrainerClientDetailView: React.FC = () => {
                 </p>
               </div>
             </div>
+
+            {/* Dedicated AI Client Intelligence Section */}
+            {clientIntel && (
+              <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Icon name="psychology" className="text-light-primary-text dark:text-dark-primary-text" />
+                      <h3 className="font-headline text-title-md">AI Client Intelligence</h3>
+                    </div>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                      {clientIntel.disclaimer} Private coach notes are never included.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={briefLoading}
+                    onClick={handleGenerateAiBrief}
+                    className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    <Icon name="auto_awesome" className="text-[18px]" />
+                    {briefLoading ? 'Synthesizing brief...' : aiBrief ? 'Refresh AI Coach Brief' : 'Generate AI Coach Brief'}
+                  </button>
+                </div>
+
+                {briefError && (
+                  <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-error/40 dark:border-dark-error/40 p-3 flex items-center justify-between gap-2">
+                    <p className="text-label-md text-light-error dark:text-dark-error">{briefError}</p>
+                    <button
+                      type="button"
+                      disabled={briefLoading}
+                      onClick={handleGenerateAiBrief}
+                      className="min-h-[36px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {aiBrief && (
+                  <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/40 dark:border-dark-primary/40 p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-headline text-title-md">{aiBrief.headline}</p>
+                      <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        AI Coach Brief · Shared scopes: {aiBrief.sharedScopesUsed.join(', ') || 'None'} · Private notes excluded
+                      </span>
+                    </div>
+                    <p className="text-body-md">{aiBrief.executiveSummary}</p>
+                    {aiBrief.keyEvidencePoints.length > 0 && (
+                      <ul className="list-disc pl-5 text-label-md text-light-text-secondary dark:text-dark-text-secondary flex flex-col gap-1">
+                        {aiBrief.keyEvidencePoints.map((pt, i) => (
+                          <li key={i}>{pt}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {aiBrief.recommendedCoachingMoves.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {aiBrief.recommendedCoachingMoves.map((mv, i) => (
+                          <div
+                            key={i}
+                            className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3"
+                          >
+                            <p className="text-label-md font-semibold">{mv.title}</p>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                              {mv.detail}
+                            </p>
+                            <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text mt-1">
+                              Evidence: {mv.periodAndEvidence}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {clientIntel.missingDataSummary.length > 0 && (
+                  <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5">
+                    <p className="text-label-md font-semibold">Missing &amp; unshared data notices</p>
+                    <ul className="list-disc pl-5 text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-1 flex flex-col gap-1">
+                      {clientIntel.missingDataSummary.map((gap, i) => (
+                        <li key={i}>{gap}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* All 10 Structured Intelligence Sections with Supporting Data + Time Periods */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {[
+                    clientIntel.sections.currentStatus,
+                    clientIntel.sections.nutritionAdherence,
+                    clientIntel.sections.workoutAdherence,
+                    clientIntel.sections.weightMeasurementTrends,
+                    clientIntel.sections.strengthProgression,
+                    clientIntel.sections.recoveryObservations,
+                    clientIntel.sections.positiveDevelopments,
+                    clientIntel.sections.potentialProblems,
+                    clientIntel.sections.missingData,
+                    clientIntel.sections.suggestedCoachingActions,
+                  ].map((sec) => (
+                    <div
+                      key={sec.key}
+                      className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-headline text-title-md">{sec.title}</p>
+                        <span className={`text-label-sm font-semibold capitalize ${statusTextColor(sec.status)}`}>
+                          {sec.status.replace('_', ' ')} · {sec.periodLabel}
+                        </span>
+                      </div>
+                      <p className="text-body-md">{sec.summary}</p>
+                      {sec.supportingData.length > 0 && (
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                          Data: {sec.supportingData.join(' · ')}
+                        </p>
+                      )}
+                      {sec.items.length > 0 && (
+                        <ul className="list-disc pl-4 text-label-sm text-light-text-secondary dark:text-dark-text-secondary flex flex-col gap-0.5 mt-0.5">
+                          {sec.items.slice(0, 3).map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Client Comparisons */}
+                <div className="border-t border-light-border dark:border-dark-border pt-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-headline text-title-md">Client comparisons</h4>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'week', label: 'This wk vs Last wk' },
+                          { id: '28d', label: '28d vs Prev 28d' },
+                          { id: 'plans', label: 'Workout plans' },
+                          { id: 'nutrition', label: 'Nutrition vs Targets' },
+                          { id: 'body', label: 'Weight & Measurements' },
+                        ] as const
+                      ).map((ct) => (
+                        <button
+                          key={ct.id}
+                          type="button"
+                          onClick={() => setComparisonTab(ct.id)}
+                          className={`px-2.5 py-1 rounded-md border text-label-sm ${
+                            comparisonTab === ct.id
+                              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
+                              : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
+                          }`}
+                        >
+                          {ct.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(comparisonTab === 'week' || comparisonTab === '28d') && (() => {
+                    const win =
+                      comparisonTab === 'week'
+                        ? clientIntel.comparisons.thisWeekVsLastWeek
+                        : clientIntel.comparisons.last28VsPrevious28;
+                    return (
+                      <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2">
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          Current ({win.periodCurrentLabel}) vs Previous ({win.periodPreviousLabel})
+                          {!win.hasPriorBaseline ? ' · No prior period logs recorded yet' : ''}
+                        </p>
+                        <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 tabular-nums">
+                          <div>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Workouts</p>
+                            <p className="font-headline text-title-md">
+                              {win.workoutsCurrent ?? 'Hidden'} vs {win.workoutsPrevious ?? 'Hidden'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Volume (kg)</p>
+                            <p className="font-headline text-title-md">
+                              {win.volumeCurrentKg !== null ? win.volumeCurrentKg.toLocaleString() : 'Hidden'} vs{' '}
+                              {win.volumePreviousKg !== null ? win.volumePreviousKg.toLocaleString() : 'Hidden'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Well-logged days</p>
+                            <p className="font-headline text-title-md">
+                              {win.wellLoggedDaysCurrent ?? 'Hidden'} vs {win.wellLoggedDaysPrevious ?? 'Hidden'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Avg kcal / protein</p>
+                            <p className="font-headline text-title-md">
+                              {win.avgCaloriesCurrent ?? '—'} ({win.avgProteinCurrent ?? '—'}g)
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Adherence / Weight Δ</p>
+                            <p className="font-headline text-title-md">
+                              {win.adherencePctCurrent !== null ? `${win.adherencePctCurrent}%` : '—'} ·{' '}
+                              {win.weightDeltaCurrentKg !== null
+                                ? `${win.weightDeltaCurrentKg >= 0 ? '+' : ''}${win.weightDeltaCurrentKg}kg`
+                                : '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {comparisonTab === 'plans' && (
+                    <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2">
+                      <p className="text-body-md font-medium">
+                        {clientIntel.comparisons.workoutPlanComparison.summary}
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        <div>
+                          Current: {clientIntel.comparisons.workoutPlanComparison.currentPlanTitle} (
+                          {clientIntel.comparisons.workoutPlanComparison.currentDaysPerWeek}d/wk ·{' '}
+                          {clientIntel.comparisons.workoutPlanComparison.currentWeeklySets} weekly sets)
+                        </div>
+                        {clientIntel.comparisons.workoutPlanComparison.previousPlanTitle && (
+                          <div>
+                            Previous: {clientIntel.comparisons.workoutPlanComparison.previousPlanTitle} (
+                            {clientIntel.comparisons.workoutPlanComparison.previousDaysPerWeek}d/wk ·{' '}
+                            {clientIntel.comparisons.workoutPlanComparison.previousWeeklySets} weekly sets)
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {comparisonTab === 'nutrition' && (
+                    <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-1.5">
+                      <p className="text-body-md font-medium">
+                        {clientIntel.comparisons.nutritionVsTargets.summary}
+                      </p>
+                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                        Source: {clientIntel.comparisons.nutritionVsTargets.targetSource} · Complete days:{' '}
+                        {clientIntel.comparisons.nutritionVsTargets.wellLoggedDays} · Sparse:{' '}
+                        {clientIntel.comparisons.nutritionVsTargets.sparseLoggedDays} · Unlogged:{' '}
+                        {clientIntel.comparisons.nutritionVsTargets.unloggedDays}
+                      </p>
+                    </div>
+                  )}
+
+                  {comparisonTab === 'body' && (
+                    <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-1.5">
+                      <p className="text-body-md font-medium">
+                        {clientIntel.comparisons.weightAndMeasurements.summary}
+                      </p>
+                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        Period: {clientIntel.comparisons.weightAndMeasurements.periodLabel} · Alignment:{' '}
+                        <span className="capitalize font-semibold">
+                          {clientIntel.comparisons.weightAndMeasurements.goalAlignment.replace('_', ' ')}
+                        </span>
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Advisory Trainer Recommendations + Follow-Up Drafts */}
+                <div className="border-t border-light-border dark:border-dark-border pt-4 flex flex-col gap-3">
+                  <div>
+                    <h4 className="font-headline text-title-md">Coach recommendations (advisory)</h4>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      Suggestions only — nothing alters the client&apos;s active workout, diet, or chat until you decide.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {[
+                      clientIntel.recommendations.planReviewNeeded,
+                      ...(clientIntel.recommendations.nutritionReassessment
+                        ? [clientIntel.recommendations.nutritionReassessment]
+                        : []),
+                      ...clientIntel.recommendations.exerciseModifications,
+                      ...clientIntel.recommendations.guidanceNeeded,
+                    ].map((rec) => (
+                      <div
+                        key={rec.id}
+                        className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-headline text-title-md">{rec.title}</p>
+                          <span className={`text-label-sm font-semibold capitalize ${statusTextColor(rec.priority === 'high' ? 'attention' : rec.priority === 'medium' ? 'watch' : 'on_track')}`}>
+                            {rec.priority}
+                          </span>
+                        </div>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          {rec.rationale}
+                        </p>
+                        <p className="text-label-sm font-medium mt-0.5">Suggested: {rec.suggestedAction}</p>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          Evidence: {rec.supportingData}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {clientIntel.recommendations.followUpQuestions.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-label-md font-semibold">Suggested follow-up questions (1-click draft to chat)</p>
+                      {clientIntel.recommendations.followUpQuestions.map((q, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-2.5 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <p className="text-label-md flex-1 min-w-[200px]">&ldquo;{q}&rdquo;</p>
+                          <button
+                            type="button"
+                            onClick={() => draftQuestionToChat(q)}
+                            className="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                          >
+                            Draft to Chat
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Weekly Adaptive Coaching & Trainer Approval */}
+            <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-headline text-title-md">Weekly Adaptive Coaching</h3>
+                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                    Evaluates the previous 7 days vs prior 7 days using authorized shared data only. Private coach notes are excluded.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={weeklyCoachingRunning}
+                  onClick={() =>
+                    runWeeklyCoachingEvaluation({
+                      targetUserId: client.clientId,
+                      triggerSource: 'trainer_requested',
+                      forceRegenerate: Boolean(clientLatestWeekly),
+                    }).catch(() => {})
+                  }
+                  className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  <Icon name="tune" className="text-[18px]" />
+                  <span>
+                    {weeklyCoachingRunning
+                      ? 'Evaluating 7 days...'
+                      : clientLatestWeekly
+                        ? 'Re-evaluate last 7 days'
+                        : 'Evaluate last 7 days'}
+                  </span>
+                </button>
+              </div>
+
+              {!clientLatestWeekly ? (
+                <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                  No weekly adaptive evaluation generated for {client.clientName} yet. Run an evaluation to inspect shared progress and draft proposals before publishing.
+                </p>
+              ) : (
+                <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider">
+                      {clientLatestWeekly.periodStart} to {clientLatestWeekly.periodEnd} ·{' '}
+                      {clientLatestWeekly.decision.replace(/_/g, ' ')}
+                    </span>
+                    <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary capitalize">
+                      Status: {clientLatestWeekly.approvalStatus.replace(/_/g, ' ')} · Data:{' '}
+                      {clientLatestWeekly.dataReliability}
+                    </span>
+                  </div>
+
+                  <div>
+                    <p className="font-headline text-title-md">{clientLatestWeekly.headline}</p>
+                    <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary mt-1">
+                      {clientLatestWeekly.summary}
+                    </p>
+                  </div>
+
+                  {clientLatestWeekly.metrics.hiddenScopes.length > 0 && (
+                    <p className="text-label-sm text-light-warning dark:text-dark-warning">
+                      Client privacy hidden scopes: {clientLatestWeekly.metrics.hiddenScopes.join(', ')} (not assessed).
+                    </p>
+                  )}
+
+                  {clientLatestWeekly.incompleteLoggingDays > 0 && (
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      {clientLatestWeekly.incompleteLoggingDays} incomplete/unlogged day(s) kept separate from confirmed non-adherence.
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-1">
+                      <p className="text-label-sm font-semibold">
+                        Nutrition proposal · {clientLatestWeekly.nutritionAdaptation.action.replace(/_/g, ' ')}
+                      </p>
+                      <p className="text-label-md font-semibold tabular-nums">
+                        {clientLatestWeekly.nutritionAdaptation.previousTargetKcal} →{' '}
+                        {clientLatestWeekly.nutritionAdaptation.targetKcal} kcal · P{' '}
+                        {clientLatestWeekly.nutritionAdaptation.targetProtein}g
+                      </p>
+                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                        Floor {clientLatestWeekly.nutritionAdaptation.calorieFloorApplied} kcal · Carbs{' '}
+                        {clientLatestWeekly.nutritionAdaptation.targetCarbs}g · Fat{' '}
+                        {clientLatestWeekly.nutritionAdaptation.targetFat}g
+                      </p>
+                      {clientLatestWeekly.nutritionAdaptation.reasons[0] && (
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          {clientLatestWeekly.nutritionAdaptation.reasons[0]}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-1">
+                      <p className="text-label-sm font-semibold">
+                        Workout proposal · {clientLatestWeekly.workoutAdaptation.action.replace(/_/g, ' ')}
+                      </p>
+                      <p className="text-label-md font-semibold tabular-nums">
+                        {clientLatestWeekly.workoutAdaptation.previousDaysPerWeek}d →{' '}
+                        {clientLatestWeekly.workoutAdaptation.targetDaysPerWeek}d/wk ·{' '}
+                        {clientLatestWeekly.workoutAdaptation.targetDurationMin} min
+                      </p>
+                      {clientLatestWeekly.workoutAdaptation.deloadRecommended && (
+                        <p className="text-label-sm text-light-warning dark:text-dark-warning font-semibold">
+                          Deload recovery week recommended
+                        </p>
+                      )}
+                      {clientLatestWeekly.workoutAdaptation.reasons[0] && (
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          {clientLatestWeekly.workoutAdaptation.reasons[0]}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {clientLatestWeekly.approvalStatus === 'pending' && (
+                    <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary p-3.5 flex flex-col gap-3">
+                      <div>
+                        <p className="font-headline text-label-md">Trainer review &amp; publish</p>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                          Previous active plans stay untouched and are archived automatically only when you publish.
+                        </p>
+                      </div>
+
+                      {clientLatestWeekly.proposedDietPlanId && (
+                        <div className="flex flex-col gap-2">
+                          <label className="inline-flex items-center gap-2 text-label-sm font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={trApplyDiet}
+                              onChange={(e) => setTrApplyDiet(e.target.checked)}
+                            />
+                            Publish adapted diet draft
+                          </label>
+                          {trApplyDiet && (
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                              <label className="flex flex-col gap-1 text-label-sm">
+                                Calories (min {clientLatestWeekly.nutritionAdaptation.calorieFloorApplied})
+                                <input
+                                  type="number"
+                                  min={clientLatestWeekly.nutritionAdaptation.calorieFloorApplied}
+                                  value={trEditKcal}
+                                  onChange={(e) => setTrEditKcal(e.target.value)}
+                                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1 text-label-sm">
+                                Protein (g)
+                                <input
+                                  type="number"
+                                  min={30}
+                                  value={trEditProtein}
+                                  onChange={(e) => setTrEditProtein(e.target.value)}
+                                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1 text-label-sm">
+                                Carbs (g)
+                                <input
+                                  type="number"
+                                  min={20}
+                                  value={trEditCarbs}
+                                  onChange={(e) => setTrEditCarbs(e.target.value)}
+                                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1 text-label-sm">
+                                Fat (g)
+                                <input
+                                  type="number"
+                                  min={20}
+                                  value={trEditFat}
+                                  onChange={(e) => setTrEditFat(e.target.value)}
+                                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {clientLatestWeekly.proposedWorkoutPlanId && (
+                        <div className="flex flex-col gap-2">
+                          <label className="inline-flex items-center gap-2 text-label-sm font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={trApplyWorkout}
+                              onChange={(e) => setTrApplyWorkout(e.target.checked)}
+                            />
+                            Publish adapted workout draft
+                          </label>
+                          {trApplyWorkout && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="flex flex-col gap-1 text-label-sm">
+                                Days / week
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={7}
+                                  value={trEditDays}
+                                  onChange={(e) => setTrEditDays(e.target.value)}
+                                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1 text-label-sm">
+                                Duration (min)
+                                <input
+                                  type="number"
+                                  min={15}
+                                  max={180}
+                                  value={trEditDuration}
+                                  onChange={(e) => setTrEditDuration(e.target.value)}
+                                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                                />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <input
+                        type="text"
+                        value={trCoachNote}
+                        onChange={(e) => setTrCoachNote(e.target.value)}
+                        placeholder="Optional revision note saved to version history"
+                        className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                      />
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={weeklyCoachingDeciding}
+                          onClick={() =>
+                            decideWeeklyCoachingProposal({
+                              summaryId: clientLatestWeekly.id,
+                              targetUserId: client.clientId,
+                              action: 'accept',
+                              edits: {
+                                applyDiet: trApplyDiet,
+                                applyWorkout: trApplyWorkout,
+                              },
+                            }).catch(() => {})
+                          }
+                          className="px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold disabled:opacity-50"
+                        >
+                          Approve &amp; publish to client
+                        </button>
+                        <button
+                          type="button"
+                          disabled={weeklyCoachingDeciding}
+                          onClick={() =>
+                            decideWeeklyCoachingProposal({
+                              summaryId: clientLatestWeekly.id,
+                              targetUserId: client.clientId,
+                              action: 'edit',
+                              edits: {
+                                applyDiet: trApplyDiet,
+                                applyWorkout: trApplyWorkout,
+                                ...(trApplyDiet && clientLatestWeekly.proposedDietPlanId
+                                  ? {
+                                      targetKcal: Math.max(
+                                        clientLatestWeekly.nutritionAdaptation.calorieFloorApplied || 1200,
+                                        Number(trEditKcal) || 2000
+                                      ),
+                                      targetProtein: Math.max(30, Number(trEditProtein) || 130),
+                                      targetCarbs: Math.max(20, Number(trEditCarbs) || 200),
+                                      targetFat: Math.max(20, Number(trEditFat) || 65),
+                                    }
+                                  : {}),
+                                ...(trApplyWorkout && clientLatestWeekly.proposedWorkoutPlanId
+                                  ? {
+                                      daysPerWeek: Math.max(1, Math.min(7, Number(trEditDays) || 4)),
+                                      durationMin: Math.max(15, Math.min(180, Number(trEditDuration) || 45)),
+                                    }
+                                  : {}),
+                                ...(trCoachNote.trim() ? { coachNote: trCoachNote.trim() } : {}),
+                              },
+                            }).catch(() => {})
+                          }
+                          className="px-3.5 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text text-label-sm font-semibold disabled:opacity-50"
+                        >
+                          Save edits &amp; publish
+                        </button>
+                        <button
+                          type="button"
+                          disabled={weeklyCoachingDeciding}
+                          onClick={() =>
+                            decideWeeklyCoachingProposal({
+                              summaryId: clientLatestWeekly.id,
+                              targetUserId: client.clientId,
+                              action: 'reject',
+                              rejectionReason:
+                                trCoachNote.trim() || 'Coach chose to keep the existing client plan active.',
+                            }).catch(() => {})
+                          }
+                          className="px-3.5 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium disabled:opacity-50"
+                        >
+                          Reject proposal
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {clientPlanRevisions.length > 0 && (
+                <div className="flex flex-col gap-1.5 border-t border-light-border dark:border-dark-border pt-3">
+                  <p className="text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary">
+                    Recent plan revisions ({clientPlanRevisions.length})
+                  </p>
+                  {clientPlanRevisions.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-sm flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span>
+                        <strong className="capitalize">
+                          {rev.planType} v{rev.version} · {rev.action.replace(/_/g, ' ')}
+                        </strong>{' '}
+                        — {rev.summary}
+                      </span>
+                      <span className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary capitalize">
+                        by {rev.actorRole}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
 
             {/* 4-week adherence matrix */}
             <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-3">
@@ -871,43 +1824,76 @@ export const TrainerClientDetailView: React.FC = () => {
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
                 Client has paused workout sharing in Settings.
               </p>
-            ) : cWorkouts.length === 0 ? (
-              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-                No completed workout sessions shared yet.
-              </p>
             ) : (
-              cWorkouts.map((w) => (
-                <div key={w.id} className="p-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised flex flex-col gap-2">
-                  <div className="flex justify-between">
-                    <div>
-                      <p className="font-medium text-body-md">{w.title}</p>
-                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">{w.sessionDate}</p>
+              <>
+                {clientIntel && (
+                  <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-headline text-title-md">Strength &amp; plan intelligence</p>
+                      <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        {clientIntel.sections.strengthProgression.periodLabel}
+                      </span>
                     </div>
-                    <span className="font-headline tabular-nums">{w.totalVolumeKg.toLocaleString()} kg</span>
-                  </div>
-                  {w.trainerComment && (
-                    <p className="text-label-sm rounded-sm bg-light-surface dark:bg-dark-surface border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5">
-                      Coach comment: {w.trainerComment}
+                    <p className="text-label-md">{clientIntel.sections.strengthProgression.summary}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      {clientIntel.comparisons.workoutPlanComparison.summary}
                     </p>
-                  )}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={commentDrafts[w.id] || ''}
-                      onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [w.id]: e.target.value }))}
-                      placeholder="Add coach comment on workout..."
-                      className="flex-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSendComment('workoutSessions', w.id)}
-                      className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
-                    >
-                      Comment
-                    </button>
+                    {clientIntel.progressionHighlights.deloadRecommended && (
+                      <p className="text-label-sm text-light-warning dark:text-dark-warning font-medium">
+                        Deload check ({clientIntel.progressionHighlights.deloadUrgency}):{' '}
+                        {clientIntel.progressionHighlights.deloadReason}
+                      </p>
+                    )}
+                    {clientIntel.recommendations.exerciseModifications.length > 0 && (
+                      <ul className="list-disc pl-4 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        {clientIntel.recommendations.exerciseModifications.map((mod) => (
+                          <li key={mod.id}>
+                            {mod.title}: {mod.suggestedAction}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                </div>
-              ))
+                )}
+                {cWorkouts.length === 0 ? (
+                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                    No completed workout sessions shared yet.
+                  </p>
+                ) : (
+                  cWorkouts.map((w) => (
+                    <div key={w.id} className="p-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised flex flex-col gap-2">
+                      <div className="flex justify-between">
+                        <div>
+                          <p className="font-medium text-body-md">{w.title}</p>
+                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">{w.sessionDate}</p>
+                        </div>
+                        <span className="font-headline tabular-nums">{w.totalVolumeKg.toLocaleString()} kg</span>
+                      </div>
+                      {w.trainerComment && (
+                        <p className="text-label-sm rounded-sm bg-light-surface dark:bg-dark-surface border border-light-primary/35 dark:border-dark-primary/35 px-2.5 py-1.5">
+                          Coach comment: {w.trainerComment}
+                        </p>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={commentDrafts[w.id] || ''}
+                          onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [w.id]: e.target.value }))}
+                          placeholder="Add coach comment on workout..."
+                          className="flex-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSendComment('workoutSessions', w.id)}
+                          className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                        >
+                          Comment
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </>
             )}
           </section>
         )}
@@ -918,52 +1904,73 @@ export const TrainerClientDetailView: React.FC = () => {
               <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
                 Client has paused food log sharing in Settings.
               </p>
-            ) : cMeals.length === 0 ? (
-              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-                No shared meals logged yet.
-              </p>
             ) : (
-              cMeals.map((m) => (
-                <div key={m.id} className="p-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised flex flex-col gap-2">
-                  <div className="flex justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <p className="font-medium text-body-md">{m.foodName}</p>
-                        {m.isEstimate && (
-                          <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
-                            Estimate-quality
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                        {m.logDate} · {m.mealSlot} · P {m.protein}g
-                      </p>
+              <>
+                {clientIntel && (
+                  <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-headline text-title-md">Nutrition adherence intelligence</p>
+                      <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                        {clientIntel.sections.nutritionAdherence.periodLabel}
+                      </span>
                     </div>
-                    <span className="font-headline tabular-nums">{m.calories} kcal</span>
+                    <p className="text-label-md">{clientIntel.sections.nutritionAdherence.summary}</p>
+                    {clientIntel.recommendations.nutritionReassessment && (
+                      <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium">
+                        {clientIntel.recommendations.nutritionReassessment.title}:{' '}
+                        {clientIntel.recommendations.nutritionReassessment.suggestedAction}
+                      </p>
+                    )}
                   </div>
-                  {m.trainerComment && (
-                    <p className="text-label-sm rounded-sm bg-light-surface dark:bg-dark-surface border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5">
-                      Coach comment: {m.trainerComment}
-                    </p>
-                  )}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={commentDrafts[m.id] || ''}
-                      onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                      placeholder="Comment on this meal..."
-                      className="flex-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSendComment('mealLogs', m.id)}
-                      className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
-                    >
-                      Comment
-                    </button>
-                  </div>
-                </div>
-              ))
+                )}
+                {cMeals.length === 0 ? (
+                  <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                    No shared meals logged yet.
+                  </p>
+                ) : (
+                  cMeals.map((m) => (
+                    <div key={m.id} className="p-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised flex flex-col gap-2">
+                      <div className="flex justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-medium text-body-md">{m.foodName}</p>
+                            {m.isEstimate && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
+                                Estimate-quality
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                            {m.logDate} · {m.mealSlot} · P {m.protein}g
+                          </p>
+                        </div>
+                        <span className="font-headline tabular-nums">{m.calories} kcal</span>
+                      </div>
+                      {m.trainerComment && (
+                        <p className="text-label-sm rounded-sm bg-light-surface dark:bg-dark-surface border border-light-primary/35 dark:border-dark-primary/35 px-2.5 py-1.5">
+                          Coach comment: {m.trainerComment}
+                        </p>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={commentDrafts[m.id] || ''}
+                          onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                          placeholder="Comment on this meal..."
+                          className="flex-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSendComment('mealLogs', m.id)}
+                          className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                        >
+                          Comment
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </>
             )}
           </section>
         )}
@@ -980,6 +1987,15 @@ export const TrainerClientDetailView: React.FC = () => {
               </p>
             ) : (
               <>
+                {clientIntel && (
+                  <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-1">
+                    <p className="font-headline text-title-md">Weight velocity &amp; recovery context</p>
+                    <p className="text-label-md">{clientIntel.comparisons.weightAndMeasurements.summary}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      {clientIntel.sections.recoveryObservations.summary}
+                    </p>
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-2">
                   <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-3">
                     <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Latest weight</p>
@@ -1019,10 +2035,10 @@ export const TrainerClientDetailView: React.FC = () => {
 
         {tab === 'photos' && (
           <section className="flex flex-col gap-4">
-            {!client.sharePhotos ? (
+            {!client.sharePhotos && !client.shareWeight ? (
               <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5">
                 <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-                  Client has progress photo sharing disabled.
+                  Client has check-in weight and progress photo sharing disabled.
                 </p>
               </div>
             ) : cCheckIns.length === 0 ? (
@@ -1040,7 +2056,8 @@ export const TrainerClientDetailView: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="font-headline text-title-md">
-                        Week {ci.weekNumber} · {ci.weightKg} kg
+                        Week {ci.weekNumber}
+                        {client.shareWeight && ci.weightKg > 0 ? ` · ${ci.weightKg} kg` : ''}
                       </p>
                       <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
                         Energy {ci.energyLevel}/10 · {ci.mood}
@@ -1064,22 +2081,28 @@ export const TrainerClientDetailView: React.FC = () => {
                     )}
                   </div>
                   {ci.note && <p className="text-body-md">{ci.note}</p>}
-                  <div className="grid grid-cols-3 gap-2">
-                    {[ci.frontPhotoId, ci.sidePhotoId, ci.backPhotoId].map((pid, idx) =>
-                      pid ? (
-                        <div key={`${ci.id}-${idx}`} className="h-32 w-full rounded-md overflow-hidden">
-                          <MediaImage
-                            src={pid}
-                            alt={`Angle ${idx + 1}`}
-                            className="h-32 w-full object-cover rounded-md"
-                            fallbackIcon="photo"
-                          />
-                        </div>
-                      ) : null
-                    )}
-                  </div>
+                  {client.sharePhotos ? (
+                    <div className="grid grid-cols-3 gap-2">
+                      {[ci.frontPhotoId, ci.sidePhotoId, ci.backPhotoId].map((pid, idx) =>
+                        pid ? (
+                          <div key={`${ci.id}-${idx}`} className="h-32 w-full rounded-md overflow-hidden">
+                            <MediaImage
+                              src={pid}
+                              alt={`Angle ${idx + 1}`}
+                              className="h-32 w-full object-cover rounded-md"
+                              fallbackIcon="photo"
+                            />
+                          </div>
+                        ) : null
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      Progress photos are hidden by client privacy settings.
+                    </p>
+                  )}
                   {ci.trainerComment && (
-                    <p className="text-label-sm rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5">
+                    <p className="text-label-sm rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/35 dark:border-dark-primary/35 px-2.5 py-1.5">
                       Coach comment: {ci.trainerComment}
                     </p>
                   )}
@@ -1140,8 +2163,9 @@ export const TrainerClientDetailView: React.FC = () => {
                 <p className="text-body-md">{n.content}</p>
                 <button
                   type="button"
-                  onClick={() => deleteTrainerNote(n.id)}
-                  className="text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
+                  aria-label="Delete private note"
+                  onClick={() => setNotePendingDelete(n.id)}
+                  className="w-10 h-10 rounded-md flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
                 >
                   <Icon name="delete_outline" />
                 </button>
@@ -1203,6 +2227,28 @@ export const TrainerClientDetailView: React.FC = () => {
           </section>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(notePendingDelete)}
+        title="Delete coach note?"
+        description="Permanently delete this private note?"
+        confirmLabel="Delete note"
+        busy={deletingNote}
+        onCancel={() => setNotePendingDelete(null)}
+        onConfirm={async () => {
+          if (!notePendingDelete) return;
+          setDeletingNote(true);
+          try {
+            await deleteTrainerNote(notePendingDelete);
+            setNotePendingDelete(null);
+            showToast('Private note deleted', 'info');
+          } catch {
+            showToast('Could not delete note.', 'error');
+          } finally {
+            setDeletingNote(false);
+          }
+        }}
+      />
     </TrainerShell>
   );
 };
