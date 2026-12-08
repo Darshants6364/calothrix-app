@@ -9,7 +9,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase.ts';
-import { MediaCategory, uploadMediaDataUrlStrictToStorage } from './storageService.ts';
+import { type MediaCategory, uploadMediaDataUrlStrictToStorage } from './storageService.ts';
 
 export interface MediaMigrationSummary {
   totalFound: number;

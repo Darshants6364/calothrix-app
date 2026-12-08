@@ -82,25 +82,31 @@ export function createRestWeeklyJobStore(): WeeklyJobStore {
 
     async saveJob(job, isNew, authHeader) {
       if (!authHeader) return;
+      const allFields = encodeJobFields(job);
+      const IMMUTABLE_JOB_FIELDS = new Set(['jobId', 'userId', 'weekKey']);
+      const fields = isNew
+        ? allFields
+        : Object.fromEntries(
+            Object.entries(allFields).filter(([k]) => !IMMUTABLE_JOB_FIELDS.has(k))
+          );
       const updateTransforms = isNew
         ? [
             { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
             { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
           ]
         : [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }];
-      const res = await commitFirestoreWritesRest(
-        [
-          {
-            update: {
-              name: firestoreDocResourceName(`weeklyAdaptationJobs/${job.jobId}`),
-              fields: encodeJobFields(job),
-            },
-            updateTransforms,
-            currentDocument: { exists: !isNew },
-          },
-        ],
-        authHeader
-      );
+      const writeOp: Record<string, unknown> = {
+        update: {
+          name: firestoreDocResourceName(`weeklyAdaptationJobs/${job.jobId}`),
+          fields,
+        },
+        updateTransforms,
+        currentDocument: { exists: !isNew },
+      };
+      if (!isNew) {
+        writeOp.updateMask = { fieldPaths: Object.keys(fields) };
+      }
+      const res = await commitFirestoreWritesRest([writeOp], authHeader);
       if (!res.ok) {
         throw new Error(`Could not persist job ${job.jobId}: ${res.status}`);
       }

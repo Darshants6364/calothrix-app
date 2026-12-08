@@ -557,34 +557,47 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.post('/jobs/weekly-coaching/tick', async (req: AuthRequest, res) => {
-    const cronHeader = typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'] : undefined;
-    const cronAuthorized = isValidCronSecretHeader(cronHeader);
-    if (!cronAuthorized) {
-      // Allow authenticated admin caller as manual scheduler fallback
-      await new Promise<void>((resolve) => {
-        requireAuth(req, res, () => {
-          requireAdmin(req, res, () => resolve());
-        });
-      });
-      if (res.headersSent) return;
+  const requireCronOrAdmin: express.RequestHandler = (req: AuthRequest, res, next) => {
+    const cronHeader =
+      typeof req.headers['x-cron-secret'] === 'string'
+        ? req.headers['x-cron-secret']
+        : undefined;
+    if (isValidCronSecretHeader(cronHeader)) {
+      (req as AuthRequest & { cronAuthorized?: boolean }).cronAuthorized = true;
+      next();
+      return;
     }
+    requireAuth(req, res, () => {
+      requireAdmin(req, res, next);
+    });
+  };
 
-    const body = (req.body || {}) as { targets?: ScheduledUserTarget[]; forceRun?: boolean; nowIso?: string };
-    const targets = Array.isArray(body.targets) ? body.targets.slice(0, 100) : [];
-    const now = body.nowIso && !Number.isNaN(Date.parse(body.nowIso)) ? new Date(body.nowIso) : new Date();
-    try {
-      const result = await runWeeklyAdaptiveSchedulerTick({
-        targets,
-        now,
-        forceRun: Boolean(body.forceRun),
-        lockOwner: cronAuthorized ? 'cloud_scheduler' : `admin_${req.user?.uid || 'manual'}`,
-      });
-      res.json(result);
-    } catch (error) {
-      handleAiError(res, error, 'Weekly coaching scheduler tick failed.');
+  router.post(
+    '/jobs/weekly-coaching/tick',
+    requireCronOrAdmin,
+    async (req: AuthRequest & { cronAuthorized?: boolean }, res) => {
+      const cronAuthorized = Boolean(req.cronAuthorized);
+      const body = (req.body || {}) as {
+        targets?: ScheduledUserTarget[];
+        forceRun?: boolean;
+        nowIso?: string;
+      };
+      const targets = Array.isArray(body.targets) ? body.targets.slice(0, 100) : [];
+      const now =
+        body.nowIso && !Number.isNaN(Date.parse(body.nowIso)) ? new Date(body.nowIso) : new Date();
+      try {
+        const result = await runWeeklyAdaptiveSchedulerTick({
+          targets,
+          now,
+          forceRun: Boolean(body.forceRun),
+          lockOwner: cronAuthorized ? 'cloud_scheduler' : `admin_${req.user?.uid || 'manual'}`,
+        });
+        res.json(result);
+      } catch (error) {
+        handleAiError(res, error, 'Weekly coaching scheduler tick failed.');
+      }
     }
-  });
+  );
 
   router.get('/jobs/weekly-coaching/status', requireAuth, async (req: AuthRequest, res) => {
     const callerUid = req.user?.uid;

@@ -5,6 +5,8 @@ import {
   fetchFirestoreDocRest,
   firestoreDocResourceName,
   parseFirestoreBool,
+  parseFirestoreInt,
+  parseFirestoreTimestampIso,
 } from '../config/firebaseRest.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
 
@@ -73,6 +75,31 @@ export async function dispatchInAppNotificationRest(params: {
     }
   }
 
+  const rateDoc = await fetchFirestoreDocRest(
+    'notificationRateLimits',
+    input.senderId,
+    authHeader
+  ).catch(() => ({
+    exists: false,
+    fields: {} as Record<string, Record<string, unknown>>,
+  }));
+
+  let nextCount = 1;
+  let resetWindow = true;
+  let existingWindowStartIso = '';
+  if (rateDoc.exists) {
+    existingWindowStartIso = parseFirestoreTimestampIso(rateDoc.fields?.windowStart);
+    const existingCount = parseFirestoreInt(rateDoc.fields?.count) || 0;
+    const wsMs = existingWindowStartIso ? Date.parse(existingWindowStartIso) : 0;
+    if (wsMs > 0 && Date.now() - wsMs < 55_000) {
+      resetWindow = false;
+      nextCount = existingCount + 1;
+    }
+  }
+  if (nextCount > 15) {
+    return { dispatched: false, reason: 'rate_limited' };
+  }
+
   const notificationId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const fields: Record<string, unknown> = {
     userId: { stringValue: input.userId },
@@ -89,6 +116,19 @@ export async function dispatchInAppNotificationRest(params: {
     fields.relatedId = { stringValue: input.relatedId };
   }
 
+  const rateFields: Record<string, unknown> = {
+    senderId: { stringValue: input.senderId },
+    count: { integerValue: String(nextCount) },
+  };
+  const rateTransforms: Array<Record<string, unknown>> = [
+    { fieldPath: 'lastSentAt', setToServerValue: 'REQUEST_TIME' },
+  ];
+  if (resetWindow || !existingWindowStartIso) {
+    rateTransforms.push({ fieldPath: 'windowStart', setToServerValue: 'REQUEST_TIME' });
+  } else {
+    rateFields.windowStart = { timestampValue: existingWindowStartIso };
+  }
+
   const writes: Array<Record<string, unknown>> = [
     {
       update: {
@@ -101,15 +141,10 @@ export async function dispatchInAppNotificationRest(params: {
     {
       update: {
         name: firestoreDocResourceName(`notificationRateLimits/${input.senderId}`),
-        fields: {
-          senderId: { stringValue: input.senderId },
-          count: { integerValue: '1' },
-        },
+        fields: rateFields,
       },
-      updateTransforms: [
-        { fieldPath: 'lastSentAt', setToServerValue: 'REQUEST_TIME' },
-        { fieldPath: 'windowStart', setToServerValue: 'REQUEST_TIME' },
-      ],
+      updateTransforms: rateTransforms,
+      ...(rateDoc.exists ? { currentDocument: { exists: true } } : {}),
     },
   ];
 

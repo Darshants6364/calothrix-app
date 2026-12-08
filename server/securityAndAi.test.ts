@@ -23,6 +23,8 @@ import {
   checkAdminDocWithCallerToken,
   verifyTrainerClientRelationship,
 } from '../server/services/authPermissionsService.ts';
+import { dispatchInAppNotificationRest } from '../server/services/notificationService.ts';
+import { createRestWeeklyAdaptiveRepository } from '../server/services/weeklyAdaptiveService.ts';
 
 function firestoreDocPayload(fields: Record<string, unknown>) {
   return {
@@ -363,5 +365,103 @@ describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
     expect(quotaHit.status).toBe(429);
     const quotaJson = (await quotaHit.json()) as { error?: string };
     expect(quotaJson.error).toContain('Weekly free AI limit reached');
+
+    // 7. Scheduler tick cleanly returns 401 without cron secret or auth, and 403 for non-admin
+    const unauthTick = await originalFetch(`${baseUrl}/api/jobs/weekly-coaching/tick`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targets: [] }),
+    });
+    expect(unauthTick.status).toBe(401);
+
+    const nonAdminTick = await originalFetch(`${baseUrl}/api/jobs/weekly-coaching/tick`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer regular_user',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ targets: [] }),
+    });
+    expect(nonAdminTick.status).toBe(403);
+  });
+
+  it('preserves notificationRateLimits windowStart and REST updateMask createdAt on updates', async () => {
+    const commits: Array<{ writes: Array<Record<string, unknown>> }> = [];
+    const activeWindowIso = new Date(Date.now() - 10_000).toISOString();
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/notificationRateLimits/u_notif')) {
+        return new Response(
+          JSON.stringify(
+            firestoreDocPayload({
+              senderId: { stringValue: 'u_notif' },
+              windowStart: { timestampValue: activeWindowIso },
+              count: { integerValue: '2' },
+            })
+          ),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/users/u_notif') || url.includes('/weeklySummaries/u_notif_2026-12-07')) {
+        return new Response(
+          JSON.stringify(
+            firestoreDocPayload({
+              userId: { stringValue: 'u_notif' },
+            })
+          ),
+          { status: 200 }
+        );
+      }
+      if (url.includes(':commit')) {
+        const parsed = JSON.parse(String(init?.body || '{}')) as {
+          writes: Array<Record<string, unknown>>;
+        };
+        commits.push(parsed);
+        return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const notifRes = await dispatchInAppNotificationRest({
+      authHeader: 'Bearer tok_notif',
+      input: {
+        userId: 'u_notif',
+        senderId: 'u_notif',
+        category: 'plans',
+        title: 'Plan update',
+        body: 'Ready to review.',
+      },
+    });
+    expect(notifRes.dispatched).toBe(true);
+    const rateWrite = commits[0].writes[1] as {
+      update: { fields: { count?: { integerValue?: string }; windowStart?: { timestampValue?: string } } };
+    };
+    expect(rateWrite.update.fields.count?.integerValue).toBe('3');
+    expect(rateWrite.update.fields.windowStart?.timestampValue).toBe(activeWindowIso);
+
+    const repo = createRestWeeklyAdaptiveRepository();
+    await repo.saveDietPlan(
+      {
+        ownerId: 'u_notif',
+        title: 'Adapted Diet',
+        targetKcal: 2100,
+        isTemplate: false,
+        status: 'active',
+        days: [],
+        id: 'diet_existing',
+      } as never,
+      'diet_existing',
+      'Bearer tok_notif'
+    );
+    const dietWrite = commits[1].writes[0] as {
+      update: { fields: Record<string, unknown> };
+      updateMask?: { fieldPaths?: string[] };
+    };
+    expect(dietWrite.update.fields.id).toBeUndefined();
+    expect(dietWrite.update.fields.ownerId).toBeUndefined();
+    expect(dietWrite.updateMask?.fieldPaths).toContain('title');
+    expect(dietWrite.updateMask?.fieldPaths).not.toContain('createdAt');
+    expect(dietWrite.updateMask?.fieldPaths).not.toContain('ownerId');
   });
 });

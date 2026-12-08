@@ -271,6 +271,21 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
       delete cleanRecord.createdAt;
       delete cleanRecord.updatedAt;
 
+      const IMMUTABLE_SUMMARY_FIELDS = new Set([
+        'userId',
+        'weekKey',
+        'periodStart',
+        'periodEnd',
+        'previousPeriodStart',
+        'previousPeriodEnd',
+      ]);
+      const fieldsToWrite = existing.exists
+        ? Object.fromEntries(
+            Object.entries(cleanRecord).filter(([k]) => !IMMUTABLE_SUMMARY_FIELDS.has(k))
+          )
+        : cleanRecord;
+      const encodedFields = encodeFirestoreObject(fieldsToWrite);
+
       const updateTransforms = existing.exists
         ? [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]
         : [
@@ -278,19 +293,19 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
             { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
           ];
 
-      const res = await commitFirestoreWritesRest(
-        [
-          {
-            update: {
-              name: firestoreDocResourceName(`weeklySummaries/${summary.id}`),
-              fields: encodeFirestoreObject(cleanRecord),
-            },
-            updateTransforms,
-            currentDocument: { exists: existing.exists },
-          },
-        ],
-        authHeader
-      );
+      const writeOp: Record<string, unknown> = {
+        update: {
+          name: firestoreDocResourceName(`weeklySummaries/${summary.id}`),
+          fields: encodedFields,
+        },
+        updateTransforms,
+        currentDocument: { exists: existing.exists },
+      };
+      if (existing.exists) {
+        writeOp.updateMask = { fieldPaths: Object.keys(encodedFields) };
+      }
+
+      const res = await commitFirestoreWritesRest([writeOp], authHeader);
       if (!res.ok) {
         throw new Error(`Could not save weeklySummaries/${summary.id}: ${res.status} ${res.errorText}`);
       }
@@ -310,27 +325,31 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
       if (!authHeader) throw new Error('Authentication required to save diet plan.');
       const planId = existingId || `diet_adp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const clean: Record<string, unknown> = { ...plan };
+      delete clean.id;
       delete clean.createdAt;
       delete clean.updatedAt;
+      if (existingId) {
+        delete clean.ownerId;
+      }
+      const encodedFields = encodeFirestoreObject(clean);
       const updateTransforms = existingId
         ? [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]
         : [
             { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
             { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
           ];
-      const res = await commitFirestoreWritesRest(
-        [
-          {
-            update: {
-              name: firestoreDocResourceName(`dietPlans/${planId}`),
-              fields: encodeFirestoreObject(clean),
-            },
-            updateTransforms,
-            currentDocument: { exists: Boolean(existingId) },
-          },
-        ],
-        authHeader
-      );
+      const writeOp: Record<string, unknown> = {
+        update: {
+          name: firestoreDocResourceName(`dietPlans/${planId}`),
+          fields: encodedFields,
+        },
+        updateTransforms,
+        currentDocument: { exists: Boolean(existingId) },
+      };
+      if (existingId) {
+        writeOp.updateMask = { fieldPaths: Object.keys(encodedFields) };
+      }
+      const res = await commitFirestoreWritesRest([writeOp], authHeader);
       if (!res.ok) {
         throw new Error(`Could not save dietPlans/${planId}: ${res.status} ${res.errorText}`);
       }
@@ -351,27 +370,31 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
       if (!authHeader) throw new Error('Authentication required to save workout plan.');
       const planId = existingId || `wp_adp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const clean: Record<string, unknown> = { ...plan };
+      delete clean.id;
       delete clean.createdAt;
       delete clean.updatedAt;
+      if (existingId) {
+        delete clean.ownerId;
+      }
+      const encodedFields = encodeFirestoreObject(clean);
       const updateTransforms = existingId
         ? [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]
         : [
             { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
             { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
           ];
-      const res = await commitFirestoreWritesRest(
-        [
-          {
-            update: {
-              name: firestoreDocResourceName(`workoutPlans/${planId}`),
-              fields: encodeFirestoreObject(clean),
-            },
-            updateTransforms,
-            currentDocument: { exists: Boolean(existingId) },
-          },
-        ],
-        authHeader
-      );
+      const writeOp: Record<string, unknown> = {
+        update: {
+          name: firestoreDocResourceName(`workoutPlans/${planId}`),
+          fields: encodedFields,
+        },
+        updateTransforms,
+        currentDocument: { exists: Boolean(existingId) },
+      };
+      if (existingId) {
+        writeOp.updateMask = { fieldPaths: Object.keys(encodedFields) };
+      }
+      const res = await commitFirestoreWritesRest([writeOp], authHeader);
       if (!res.ok) {
         throw new Error(`Could not save workoutPlans/${planId}: ${res.status} ${res.errorText}`);
       }
@@ -999,7 +1022,11 @@ export async function decideWeeklyAdaptiveCoaching(params: {
     // Archive existing active diet plan cleanly before activating the new version
     if (summary.previousDietPlanId && summary.previousDietPlanId !== proposedDiet.id) {
       const prevDiet = await repo.getDietPlan(summary.previousDietPlanId, params.authHeader);
-      if (prevDiet && prevDiet.status === 'active') {
+      if (
+        prevDiet &&
+        prevDiet.status === 'active' &&
+        (!isTrainer || prevDiet.ownerId === params.callerUid || prevDiet.trainerId === params.callerUid)
+      ) {
         await repo.saveDietPlan({ ...prevDiet, status: 'archived' }, prevDiet.id, params.authHeader);
         await repo.createPlanRevision(
           {
@@ -1106,7 +1133,11 @@ export async function decideWeeklyAdaptiveCoaching(params: {
   if (proposedWorkout && edits.applyWorkout !== false) {
     if (summary.previousWorkoutPlanId && summary.previousWorkoutPlanId !== proposedWorkout.id) {
       const prevWp = await repo.getWorkoutPlan(summary.previousWorkoutPlanId, params.authHeader);
-      if (prevWp && prevWp.status === 'active') {
+      if (
+        prevWp &&
+        prevWp.status === 'active' &&
+        (!isTrainer || prevWp.ownerId === params.callerUid || prevWp.trainerId === params.callerUid)
+      ) {
         await repo.saveWorkoutPlan({ ...prevWp, status: 'archived' }, prevWp.id, params.authHeader);
         await repo.createPlanRevision(
           {

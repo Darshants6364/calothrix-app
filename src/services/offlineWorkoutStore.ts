@@ -1,4 +1,4 @@
-import { SessionExerciseLog, WorkoutSession } from '../types/calotrix.ts';
+import type { SessionExerciseLog, WorkoutSession } from '../types/calotrix.ts';
 
 export interface WorkoutDraftState {
   planId: string;
