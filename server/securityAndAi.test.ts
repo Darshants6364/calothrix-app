@@ -4,11 +4,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 import { callGeminiWithResilience, formatGeminiApiError } from '../server/ai/orchestrator.ts';
 import { createApiApp } from '../server/app.ts';
@@ -26,11 +31,23 @@ import {
 import { dispatchInAppNotificationRest } from '../server/services/notificationService.ts';
 import { createRestWeeklyAdaptiveRepository } from '../server/services/weeklyAdaptiveService.ts';
 
-function firestoreDocPayload(fields: Record<string, unknown>) {
-  return {
-    name: 'projects/test/databases/test/documents/mock/doc',
-    fields,
-  };
+function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>) {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+  });
+}
+
+function notFoundRowResponse() {
+  return jsonResponse(
+    {
+      code: 'PGRST116',
+      details: 'The result contains 0 rows',
+      hint: null,
+      message: 'JSON object requested, multiple (or no) rows returned',
+    },
+    406
+  );
 }
 
 describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
@@ -156,40 +173,34 @@ describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
   it('verifies trainer-client relationship and granular sharing flags on backend', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/trainerLinks/trainer_1_client_1')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              status: { stringValue: 'active' },
-              shareFood: { booleanValue: true },
-              shareWorkouts: { booleanValue: false },
-              shareWeight: { booleanValue: true },
-              sharePhotos: { booleanValue: false },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-      if (url.includes('/trainerLinks/trainer_paused_client_1')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              status: { stringValue: 'paused' },
-              shareFood: { booleanValue: true },
-              shareWorkouts: { booleanValue: true },
-              shareWeight: { booleanValue: true },
-              sharePhotos: { booleanValue: true },
-            })
-          ),
-          { status: 200 }
-        );
-      }
-      if (url.includes('/admins/admin_1')) {
-        return new Response(JSON.stringify(firestoreDocPayload({ uid: { stringValue: 'admin_1' } })), {
-          status: 200,
+      if (url.includes('/rest/v1/trainer_links') && url.includes('id=eq.trainer_1_client_1')) {
+        return jsonResponse({
+          id: 'trainer_1_client_1',
+          trainer_id: 'trainer_1',
+          client_id: 'client_1',
+          status: 'active',
+          share_food: true,
+          share_workouts: false,
+          share_weight: true,
+          share_photos: false,
         });
       }
-      return new Response('Not found', { status: 404 });
+      if (url.includes('/rest/v1/trainer_links') && url.includes('id=eq.trainer_paused_client_1')) {
+        return jsonResponse({
+          id: 'trainer_paused_client_1',
+          trainer_id: 'trainer_paused',
+          client_id: 'client_1',
+          status: 'paused',
+          share_food: true,
+          share_workouts: true,
+          share_weight: true,
+          share_photos: true,
+        });
+      }
+      if (url.includes('/rest/v1/admins') && url.includes('uid=eq.admin_1')) {
+        return jsonResponse({ uid: 'admin_1', role: 'admin' });
+      }
+      return notFoundRowResponse();
     }) as typeof fetch;
 
     const foodOk = await verifyTrainerClientRelationship({
@@ -231,59 +242,47 @@ describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
   });
 
   it('enforces auth, admin RBAC, trainer access, notification dispatch, and AI quota via HTTP routes', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/admins/admin_1')) {
-        return new Response(JSON.stringify(firestoreDocPayload({ uid: { stringValue: 'admin_1' } })), {
-          status: 200,
+      if (url.includes('/rest/v1/admins') && url.includes('uid=eq.admin_1')) {
+        return jsonResponse({ uid: 'admin_1', role: 'admin' });
+      }
+      if (url.includes('/rest/v1/trainer_links') && url.includes('id=eq.trainer_1_client_1')) {
+        return jsonResponse({
+          id: 'trainer_1_client_1',
+          trainer_id: 'trainer_1',
+          client_id: 'client_1',
+          status: 'active',
+          share_food: true,
+          share_workouts: false,
+          share_weight: true,
+          share_photos: false,
         });
       }
-      if (url.includes('/trainerLinks/trainer_1_client_1')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              status: { stringValue: 'active' },
-              shareFood: { booleanValue: true },
-              shareWorkouts: { booleanValue: false },
-              shareWeight: { booleanValue: true },
-              sharePhotos: { booleanValue: false },
-            })
-          ),
-          { status: 200 }
-        );
+      if (url.includes('/rest/v1/app_config') && url.includes('id=eq.limits')) {
+        return jsonResponse({
+          id: 'limits',
+          free_ai_scans_per_week: 2,
+        });
       }
-      if (url.includes('/appConfig/limits')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              freeAiScansPerWeek: { integerValue: '2' },
-            })
-          ),
-          { status: 200 }
-        );
+      if (url.includes('/rest/v1/users') && url.includes('uid=eq.client_quota')) {
+        return jsonResponse({
+          uid: 'client_quota',
+          is_pro: false,
+          sex: 'male',
+          timezone: 'Asia/Kolkata',
+        });
       }
-      if (url.includes('/users/client_quota')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              isPro: { booleanValue: false },
-              sex: { stringValue: 'male' },
-              timezone: { stringValue: 'Asia/Kolkata' },
-            })
-          ),
-          { status: 200 }
-        );
+      if (url.includes('/rest/v1/ai_scans')) {
+        if ((init?.method || 'GET').toUpperCase() === 'HEAD') {
+          return jsonResponse(null, 200, { 'content-range': '0-1/2' });
+        }
+        return jsonResponse([
+          { id: 'scan_1', scan_type: 'meal_photo' },
+          { id: 'scan_2', scan_type: 'meal_photo' },
+        ]);
       }
-      if (url.includes(':runQuery')) {
-        return new Response(
-          JSON.stringify([
-            { document: firestoreDocPayload({ scanType: { stringValue: 'meal_photo' } }) },
-            { document: firestoreDocPayload({ scanType: { stringValue: 'meal_photo' } }) },
-          ]),
-          { status: 200 }
-        );
-      }
-      return new Response('Not found', { status: 404 });
+      return notFoundRowResponse();
     }) as typeof fetch;
 
     // 1. Health endpoint
@@ -385,42 +384,31 @@ describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
     expect(nonAdminTick.status).toBe(403);
   });
 
-  it('preserves notificationRateLimits windowStart and REST updateMask createdAt on updates', async () => {
-    const commits: Array<{ writes: Array<Record<string, unknown>> }> = [];
+  it('preserves notificationRateLimits windowStart and strips immutable keys on diet plan updates', async () => {
+    const writes: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
     const activeWindowIso = new Date(Date.now() - 10_000).toISOString();
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/notificationRateLimits/u_notif')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              senderId: { stringValue: 'u_notif' },
-              windowStart: { timestampValue: activeWindowIso },
-              count: { integerValue: '2' },
-            })
-          ),
-          { status: 200 }
-        );
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'POST' || method === 'PATCH') {
+        const parsed = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        writes.push({ url, method, body: parsed });
+        return jsonResponse(null, 201);
       }
-      if (url.includes('/users/u_notif') || url.includes('/weeklySummaries/u_notif_2026-12-07')) {
-        return new Response(
-          JSON.stringify(
-            firestoreDocPayload({
-              userId: { stringValue: 'u_notif' },
-            })
-          ),
-          { status: 200 }
-        );
+      if (url.includes('/rest/v1/notification_rate_limits') && url.includes('sender_id=eq.u_notif')) {
+        return jsonResponse({
+          sender_id: 'u_notif',
+          window_start: activeWindowIso,
+          count: 2,
+        });
       }
-      if (url.includes(':commit')) {
-        const parsed = JSON.parse(String(init?.body || '{}')) as {
-          writes: Array<Record<string, unknown>>;
-        };
-        commits.push(parsed);
-        return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
+      if (url.includes('/rest/v1/users') && url.includes('uid=eq.u_notif')) {
+        return jsonResponse({
+          uid: 'u_notif',
+        });
       }
-      return new Response('Not found', { status: 404 });
+      return notFoundRowResponse();
     }) as typeof fetch;
 
     const notifRes = await dispatchInAppNotificationRest({
@@ -434,11 +422,10 @@ describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
       },
     });
     expect(notifRes.dispatched).toBe(true);
-    const rateWrite = commits[0].writes[1] as {
-      update: { fields: { count?: { integerValue?: string }; windowStart?: { timestampValue?: string } } };
-    };
-    expect(rateWrite.update.fields.count?.integerValue).toBe('3');
-    expect(rateWrite.update.fields.windowStart?.timestampValue).toBe(activeWindowIso);
+    const rateWrite = writes.find((w) => w.url.includes('/rest/v1/notification_rate_limits'));
+    expect(rateWrite).toBeDefined();
+    expect(rateWrite!.body.count).toBe(3);
+    expect(rateWrite!.body.window_start).toBe(activeWindowIso);
 
     const repo = createRestWeeklyAdaptiveRepository();
     await repo.saveDietPlan(
@@ -454,14 +441,11 @@ describe('Phase 1 Backend Security, AI Resilience & API Routing', () => {
       'diet_existing',
       'Bearer tok_notif'
     );
-    const dietWrite = commits[1].writes[0] as {
-      update: { fields: Record<string, unknown> };
-      updateMask?: { fieldPaths?: string[] };
-    };
-    expect(dietWrite.update.fields.id).toBeUndefined();
-    expect(dietWrite.update.fields.ownerId).toBeUndefined();
-    expect(dietWrite.updateMask?.fieldPaths).toContain('title');
-    expect(dietWrite.updateMask?.fieldPaths).not.toContain('createdAt');
-    expect(dietWrite.updateMask?.fieldPaths).not.toContain('ownerId');
+    const dietWrite = writes.find((w) => w.url.includes('/rest/v1/diet_plans'));
+    expect(dietWrite).toBeDefined();
+    expect(dietWrite!.method).toBe('PATCH');
+    expect(dietWrite!.body.id).toBeUndefined();
+    expect(dietWrite!.body.title).toBe('Adapted Diet');
+    expect(dietWrite!.body.created_at).toBeUndefined();
   });
 });

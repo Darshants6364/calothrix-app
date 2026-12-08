@@ -2,11 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 import {
   decideWeeklyAdaptiveCoaching,

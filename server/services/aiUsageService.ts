@@ -4,10 +4,9 @@ import {
   type AiTaskName,
 } from '../ai/modelConfig.ts';
 import {
-  fetchFirestoreDocRest,
-  parseFirestoreInt,
-  runFirestoreQueryRest,
-} from '../config/firebaseRest.ts';
+  countTableRows,
+  getTableRowByKey,
+} from '../config/supabaseStore.ts';
 
 export interface AppLimitsPayload {
   freeAiScansPerWeek: number | null;
@@ -126,55 +125,36 @@ export function resetRateLimitsForTests(): void {
   recentAiTelemetry.length = 0;
 }
 
-export async function readAppLimitsWithCallerToken(authHeader?: string): Promise<AppLimitsPayload> {
-  if (!authHeader) return DEFAULT_LIMITS;
+function parseNullableInt(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return Math.round(val);
+  if (typeof val === 'string' && val.trim() && Number.isFinite(Number(val))) {
+    return Math.round(Number(val));
+  }
+  return null;
+}
+
+export async function readAppLimitsWithCallerToken(_authHeader?: string): Promise<AppLimitsPayload> {
   try {
-    const doc = await fetchFirestoreDocRest('appConfig', 'limits', authHeader);
-    if (!doc.exists) return DEFAULT_LIMITS;
-    const fields = doc.fields;
+    const doc = await getTableRowByKey<Record<string, unknown>>('app_config', 'limits');
+    if (!doc) return DEFAULT_LIMITS;
     return {
-      freeAiScansPerWeek: parseFirestoreInt(fields.freeAiScansPerWeek),
-      freeHistoryDays: parseFirestoreInt(fields.freeHistoryDays),
-      freePlanCount: parseFirestoreInt(fields.freePlanCount),
+      freeAiScansPerWeek: parseNullableInt(doc.freeAiScansPerWeek),
+      freeHistoryDays: parseNullableInt(doc.freeHistoryDays),
+      freePlanCount: parseNullableInt(doc.freePlanCount),
     };
   } catch {
     return DEFAULT_LIMITS;
   }
 }
 
-export async function countRecentWeeklyAiScans(uid: string, authHeader?: string): Promise<number> {
-  if (!authHeader || !uid) return 0;
+export async function countRecentWeeklyAiScans(uid: string, _authHeader?: string): Promise<number> {
+  if (!uid) return 0;
   try {
     const cutoffIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-    const rows = await runFirestoreQueryRest(
-      {
-        from: [{ collectionId: 'ai_scans' }],
-        where: {
-          compositeFilter: {
-            op: 'AND',
-            filters: [
-              {
-                fieldFilter: {
-                  field: { fieldPath: 'userId' },
-                  op: 'EQUAL',
-                  value: { stringValue: uid },
-                },
-              },
-              {
-                fieldFilter: {
-                  field: { fieldPath: 'createdAt' },
-                  op: 'GREATER_THAN_OR_EQUAL',
-                  value: { timestampValue: cutoffIso },
-                },
-              },
-            ],
-          },
-        },
-        limit: 50,
-      },
-      authHeader
-    );
-    return rows.filter((r) => Boolean(r.document)).length;
+    return await countTableRows('ai_scans', [
+      { col: 'user_id', op: 'eq', val: uid },
+      { col: 'created_at', op: 'gte', val: cutoffIso },
+    ]);
   } catch {
     return 0;
   }

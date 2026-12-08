@@ -5,11 +5,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 const generateContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 vi.mock('@google/genai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@google/genai')>();
@@ -41,28 +46,11 @@ import {
   substituteSavedMeal,
 } from '../src/utils/nutritionIntelligence.ts';
 
-function toFirestoreProfileResponse(fields: Record<string, unknown>) {
-  const encoded: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(fields)) {
-    if (typeof v === 'string') encoded[k] = { stringValue: v };
-    else if (typeof v === 'number') {
-      encoded[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
-    } else if (typeof v === 'boolean') {
-      encoded[k] = { booleanValue: v };
-    } else if (Array.isArray(v)) {
-      encoded[k] = {
-        arrayValue: {
-          values: v.map((item) => ({ stringValue: String(item) })),
-        },
-      };
-    }
-  }
-  return { fields: encoded };
-}
+import { domainToRow } from '../src/shared/supabaseMappers.ts';
 
 const nativeFetch = globalThis.fetch;
 
-function mockFirestoreFetch(options?: {
+function mockSupabaseFetch(options?: {
   profile?: Record<string, unknown>;
   mealLogs?: Array<Record<string, unknown>>;
 }) {
@@ -88,29 +76,39 @@ function mockFirestoreFetch(options?: {
 
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
     if (url.startsWith('http://127.0.0.1:')) {
       return nativeFetch(input, init);
     }
-    if (url.includes('/documents/users/')) {
-      return new Response(JSON.stringify(toFirestoreProfileResponse(profile)), {
+    if (method === 'POST' || method === 'PATCH') {
+      return new Response(null, { status: 201 });
+    }
+    if (method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+    }
+    if (url.includes('/rest/v1/users')) {
+      return new Response(JSON.stringify(domainToRow('users', profile)), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    if (url.includes(':runQuery')) {
-      const rows = (options?.mealLogs || []).map((doc, idx) => ({
-        document: {
-          name: `projects/test/databases/(default)/documents/mealLogs/ml_${idx}`,
-          fields: toFirestoreProfileResponse(doc).fields,
-        },
-      }));
+    if (url.includes('/rest/v1/meal_logs')) {
+      const rows = (options?.mealLogs || []).map((doc, idx) =>
+        domainToRow('meal_logs', { id: `ml_${idx}`, ...doc })
+      );
       return new Response(JSON.stringify(rows), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    if (url.includes('/aiRecommendations')) {
-      return new Response(JSON.stringify({ name: 'aiRecommendations/rec_p4' }), {
+    if (url.includes('/rest/v1/')) {
+      if ((init?.headers as Record<string, string> | undefined)?.Accept?.includes('object+json')) {
+        return new Response(
+          JSON.stringify({ code: 'PGRST116', message: 'Not found' }),
+          { status: 406, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -676,7 +674,7 @@ describe('Phase 4 Advanced Nutrition Intelligence', () => {
 
     // 3) Authenticated minor user requesting aggressive lose_fat @ 950 kcal -> forced maintain & floor >= 1600
     const minorYear = new Date().getFullYear() - 15;
-    globalThis.fetch = mockFirestoreFetch({
+    globalThis.fetch = mockSupabaseFetch({
       profile: {
         uid: 'minor_client',
         isPro: true,
@@ -888,7 +886,7 @@ describe('Phase 4 Advanced Nutrition Intelligence', () => {
     ).toBe('ai_estimate');
 
     // 3. AI Meal Photo preserves matched verified reliability & explicitly marks unmatched items as AI estimate
-    globalThis.fetch = mockFirestoreFetch();
+    globalThis.fetch = mockSupabaseFetch();
     generateContentMock.mockResolvedValueOnce({
       text: JSON.stringify({
         mealSummary: 'Toor Dal Tadka and Street Noodle Bowl',

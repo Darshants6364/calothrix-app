@@ -8,11 +8,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 const generateContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 vi.mock('@google/genai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@google/genai')>();
@@ -52,11 +57,23 @@ import {
   sanitizeSharedClientScope,
 } from '../src/utils/trainerIntelligence.ts';
 
-function firestoreDoc(fields: Record<string, unknown>) {
-  return {
-    name: 'projects/test/databases/test/documents/mock/doc',
-    fields,
-  };
+function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>) {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...(headers || {}) },
+  });
+}
+
+function notFoundRowResponse() {
+  return jsonResponse(
+    {
+      code: 'PGRST116',
+      details: 'The result contains 0 rows',
+      hint: null,
+      message: 'JSON object requested, multiple (or no) rows returned',
+    },
+    406
+  );
 }
 
 function readPngDimensions(filePath: string): { isPng: boolean; width: number; height: number } {
@@ -108,15 +125,13 @@ describe('Phase 10 Production Readiness, Security, Billing, Telemetry, Scale & M
   it('1. Enforces HTTP hardening headers, correlation IDs, RBAC, and cross-user isolation', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/admins/admin_p10')) {
-        return new Response(JSON.stringify(firestoreDoc({ role: { stringValue: 'admin' } })), {
-          status: 200,
-        });
+      if (url.includes('/rest/v1/admins') && url.includes('uid=eq.admin_p10')) {
+        return jsonResponse({ uid: 'admin_p10', role: 'admin' });
       }
-      if (url.includes('/trainerLinks/')) {
-        return new Response('Not found', { status: 404 });
+      if (url.includes('/rest/v1/trainer_links')) {
+        return notFoundRowResponse();
       }
-      return new Response('Not found', { status: 404 });
+      return notFoundRowResponse();
     }) as typeof fetch;
 
     const readyRes = await originalFetch(`${baseUrl}/api/health/ready`);
@@ -276,24 +291,25 @@ describe('Phase 10 Production Readiness, Security, Billing, Telemetry, Scale & M
 
   it('3. Tracks AI usage telemetry across model, task, trainer, tokens, latency, failure, and quota', async () => {
     process.env.GEMINI_API_KEY = 'test_key';
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/appConfig/limits')) {
-        return new Response(
-          JSON.stringify(firestoreDoc({ freeAiScansPerWeek: { integerValue: '5' } })),
-          { status: 200 }
-        );
+      const method = (init?.method || 'GET').toUpperCase();
+      if (method === 'POST' || method === 'PATCH') {
+        return jsonResponse(null, 201);
       }
-      if (url.includes('/users/client_t1')) {
-        return new Response(
-          JSON.stringify(firestoreDoc({ isPro: { booleanValue: false }, sex: { stringValue: 'male' } })),
-          { status: 200 }
-        );
+      if (url.includes('/rest/v1/app_config') && url.includes('id=eq.limits')) {
+        return jsonResponse({ id: 'limits', free_ai_scans_per_week: 5 });
       }
-      if (url.includes(':runQuery')) {
-        return new Response(JSON.stringify([]), { status: 200 });
+      if (url.includes('/rest/v1/users') && url.includes('uid=eq.client_t1')) {
+        return jsonResponse({ uid: 'client_t1', is_pro: false, sex: 'male' });
       }
-      return new Response('Not found', { status: 404 });
+      if (url.includes('/rest/v1/ai_scans')) {
+        if (method === 'HEAD') {
+          return jsonResponse(null, 200, { 'content-range': '*/0' });
+        }
+        return jsonResponse([]);
+      }
+      return notFoundRowResponse();
     }) as typeof fetch;
 
     generateContentMock.mockResolvedValueOnce({
@@ -433,21 +449,22 @@ describe('Phase 10 Production Readiness, Security, Billing, Telemetry, Scale & M
     });
     expect(failTick.results[0].outcome).toBe('retry_scheduled');
 
-    // Verify backup script manifest includes critical collections
+    // Verify backup script manifest includes critical tables
     const backupSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'scripts/firestore-export-import.mjs'),
+      path.resolve(process.cwd(), 'scripts/supabase-export-import.mjs'),
       'utf8'
     );
-    for (const col of [
+    for (const table of [
       'users',
       'admins',
-      'billingSubscriptions',
-      'paymentTransactions',
-      'weeklyAdaptationJobs',
-      'aiAssistantThreads',
-      'commissionLedger',
+      'ai_scans',
+      'weekly_summaries',
+      'plan_revisions',
+      'weekly_adaptation_jobs',
+      'ai_assistant_threads',
+      'commission_ledger',
     ]) {
-      expect(backupSrc).toContain(`'${col}'`);
+      expect(backupSrc).toContain(`'${table}'`);
     }
   });
 

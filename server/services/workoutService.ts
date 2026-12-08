@@ -31,7 +31,7 @@ import {
 } from '../../src/utils/workoutIntelligence.ts';
 import { executeStructuredAiTask } from '../ai/orchestrator.ts';
 import { AI_PROMPT_VERSIONS, buildWorkoutPlanPrompt } from '../ai/prompts.ts';
-import { decodeFirestoreFields, runFirestoreQueryRest, type FirestoreFields } from '../config/firebaseRest.ts';
+import { queryTableRows } from '../config/supabaseStore.ts';
 
 export function matchCatalogExercise(rawId?: string, rawName?: string): ExerciseDef | null {
   return findCatalogMatchByNameOrId(rawId, rawName, EXERCISE_LIBRARY_DATA);
@@ -91,53 +91,27 @@ function inferNaturalLanguageConstraints(prompt?: string): {
   };
 }
 
-async function fetchRecentProgressDocs(uid: string, authHeader?: string): Promise<{
+async function fetchRecentProgressDocs(uid: string, _authHeader?: string): Promise<{
   sessions: WorkoutSession[];
   checkIns: WeeklyCheckIn[];
 }> {
-  if (!authHeader) return { sessions: [], checkIns: [] };
+  if (!uid) return { sessions: [], checkIns: [] };
   try {
-    const queryCollection = async (
-      collectionId: string,
-      limit: number
-    ): Promise<Array<Record<string, unknown>>> => {
-      const rows = await runFirestoreQueryRest(
-        {
-          from: [{ collectionId }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'userId' },
-              op: 'EQUAL',
-              value: { stringValue: uid },
-            },
-          },
-          limit,
-        },
-        authHeader
-      );
-      return rows
-        .filter((r) => Boolean(r.document?.fields))
-        .map((r): Record<string, unknown> => {
-          const docName = r.document?.name || '';
-          const id = docName.split('/').pop() || '';
-          return {
-            id,
-            ...decodeFirestoreFields(r.document?.fields as FirestoreFields),
-          };
-        });
-    };
-
     const [sessionRows, checkInRows] = await Promise.all([
-      queryCollection('workoutSessions', 25).catch(() => []),
-      queryCollection('weeklyCheckIns', 6).catch(() => []),
+      queryTableRows<WorkoutSession>(
+        'workout_sessions',
+        [{ col: 'user_id', op: 'eq', val: uid }],
+        25
+      ).catch(() => []),
+      queryTableRows<WeeklyCheckIn>(
+        'weekly_check_ins',
+        [{ col: 'user_id', op: 'eq', val: uid }],
+        6
+      ).catch(() => []),
     ]);
 
-    const sessions = sessionRows.filter(
-      (s) => typeof s.sessionDate === 'string'
-    ) as unknown as WorkoutSession[];
-    const checkIns = checkInRows.filter(
-      (c) => typeof c.weekNumber === 'number'
-    ) as unknown as WeeklyCheckIn[];
+    const sessions = sessionRows.filter((s) => typeof s.sessionDate === 'string');
+    const checkIns = checkInRows.filter((c) => typeof c.weekNumber === 'number');
     return { sessions, checkIns };
   } catch {
     return { sessions: [], checkIns: [] };

@@ -474,7 +474,7 @@ describe('Phase 9 End-to-End User Personas & UX Guardrails', () => {
 
     const appCtx = readWorkspaceFile('src/context/AppContext.tsx');
     expect(appCtx).toContain('prefers-color-scheme: dark');
-    expect(appCtx).toContain('getDocs(');
+    expect(appCtx).toContain('.from(');
     expect(appCtx).toContain('isTrainerActive');
     expect(appCtx).toContain('useMemo(');
 

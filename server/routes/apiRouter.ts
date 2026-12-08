@@ -4,9 +4,15 @@ import {
   type ShareScope,
 } from '../../src/shared/contracts/index.ts';
 import type { NotificationCategory } from '../../src/types/calotrix.ts';
+import {
+  isSupabaseConfigured,
+  supabaseAdmin,
+  SUPABASE_STORAGE_BUCKET,
+} from '../../src/lib/supabaseAdmin.ts';
 import { optionalAuth } from '../../src/middleware/auth.ts';
 import type { ApiRequestWithMeta } from '../app.ts';
 import { AiServiceError, formatGeminiApiError } from '../ai/orchestrator.ts';
+import { deleteTableRowsWhere } from '../config/supabaseStore.ts';
 import { getAiUsageTelemetry, getRecentAiErrors } from '../services/aiUsageService.ts';
 import {
   checkAdminDocWithCallerToken,
@@ -84,6 +90,7 @@ export function createApiRouter(): express.Router {
     const aiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
     const razorpayConfigured = isPaymentGatewayConfigured();
     const weeklyCronSecretConfigured = Boolean(process.env.WEEKLY_COACHING_CRON_SECRET?.trim());
+    const supabaseConfigured = isSupabaseConfigured();
     res.json({
       ok: true,
       status: aiConfigured ? 'ok' : 'degraded',
@@ -91,6 +98,7 @@ export function createApiRouter(): express.Router {
       timestamp: new Date().toISOString(),
       integrations: {
         aiConfigured,
+        supabaseConfigured,
         razorpayConfigured,
         weeklyCronSecretConfigured,
       },
@@ -127,6 +135,7 @@ export function createApiRouter(): express.Router {
       uptimeSec: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
       aiConfigured,
+      supabaseConfigured: isSupabaseConfigured(),
       razorpayConfigured: isPaymentGatewayConfigured(),
       weeklyCronSecretConfigured: Boolean(process.env.WEEKLY_COACHING_CRON_SECRET?.trim()),
       recentErrorCount: getRecentAiErrors().length,
@@ -635,6 +644,100 @@ export function createApiRouter(): express.Router {
       res.json({ ok: true, userId: targetUserId, jobs });
     } catch {
       res.status(500).json({ ok: false, error: 'Failed to load weekly job status.' });
+    }
+  });
+
+  router.post('/account/delete', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    if (!isSupabaseConfigured()) {
+      res.status(503).json({ error: 'Account deletion service is not configured.' });
+      return;
+    }
+
+    try {
+      // 1. Delete user storage objects recursively under users/{uid}
+      const pathsToRemove: string[] = [];
+      const queue: string[] = [`users/${uid}`];
+      while (queue.length > 0) {
+        const prefix = queue.shift()!;
+        const { data: entries } = await supabaseAdmin.storage
+          .from(SUPABASE_STORAGE_BUCKET)
+          .list(prefix, { limit: 500 });
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+          const fullPath = `${prefix}/${entry.name}`;
+          if (entry.id === null) {
+            queue.push(fullPath);
+          } else {
+            pathsToRemove.push(fullPath);
+          }
+        }
+      }
+      for (let i = 0; i < pathsToRemove.length; i += 100) {
+        const chunk = pathsToRemove.slice(i, i + 100);
+        await supabaseAdmin.storage.from(SUPABASE_STORAGE_BUCKET).remove(chunk).catch(() => {});
+      }
+
+      // 2. Delete user-owned and coach/client records
+      const singleKeyDeletions: Array<[string, string]> = [
+        ['meal_logs', 'userId'],
+        ['saved_meals', 'userId'],
+        ['water_logs', 'userId'],
+        ['progress_logs', 'userId'],
+        ['weekly_check_ins', 'userId'],
+        ['workout_sessions', 'userId'],
+        ['daily_adherence', 'userId'],
+        ['notifications', 'userId'],
+        ['notification_rate_limits', 'senderId'],
+        ['ai_scans', 'userId'],
+        ['ai_assistant_messages', 'userId'],
+        ['ai_assistant_threads', 'userId'],
+        ['weekly_summaries', 'userId'],
+        ['plan_revisions', 'userId'],
+        ['weekly_adaptation_jobs', 'userId'],
+        ['recipe_bookmarks', 'userId'],
+        ['media', 'userId'],
+        ['foods', 'ownerId'],
+        ['recipes', 'ownerId'],
+        ['workout_plans', 'ownerId'],
+        ['diet_plans', 'ownerId'],
+        ['pending_invites', 'trainerId'],
+        ['commission_ledger', 'trainerId'],
+        ['trainer_codes', 'trainerUid'],
+        ['invite_previews', 'trainerUid'],
+        ['trainer_notes', 'trainerId'],
+        ['trainer_notes', 'clientId'],
+        ['chat_messages', 'trainerId'],
+        ['chat_messages', 'clientId'],
+        ['chat_threads', 'trainerId'],
+        ['chat_threads', 'clientId'],
+        ['trainer_links', 'clientId'],
+        ['trainer_links', 'trainerId'],
+        ['user_private_info', 'uid'],
+        ['users', 'uid'],
+      ];
+
+      for (const [table, col] of singleKeyDeletions) {
+        await deleteTableRowsWhere(table, [{ col, val: uid }]).catch(() => {});
+      }
+
+      // 3. Delete Auth user
+      const { error: authDelError } = await supabaseAdmin.auth.admin.deleteUser(uid);
+      if (authDelError) {
+        console.error('Supabase auth admin.deleteUser error:', authDelError);
+        res.status(502).json({ error: 'Account records cleared, but auth deletion failed.' });
+        return;
+      }
+
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Account deletion failed:', err);
+      res.status(500).json({ error: 'Could not complete account deletion.' });
     }
   });
 

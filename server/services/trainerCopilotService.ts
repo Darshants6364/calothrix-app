@@ -50,11 +50,10 @@ import { hardenAndValidateWorkoutPlan } from '../../src/utils/workoutIntelligenc
 import { executeStructuredAiTask } from '../ai/orchestrator.ts';
 import { AI_PROMPT_VERSIONS, buildTrainerCopilotPrompt } from '../ai/prompts.ts';
 import {
-  decodeFirestoreFields,
-  fetchFirestoreDocRest,
-  runFirestoreQueryRest,
-  type FirestoreFields,
-} from '../config/firebaseRest.ts';
+  getTableRowByKey,
+  queryTableRows,
+  type TableQueryFilter,
+} from '../config/supabaseStore.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
 import { hardenAndValidateDietPlan } from './nutritionService.ts';
 import { formatTrainerIntelligencePromptInputs } from './trainerCoachingService.ts';
@@ -63,46 +62,17 @@ function todayIsoUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function docNameToId(name?: string): string {
-  if (!name) return '';
-  const idx = name.lastIndexOf('/');
-  return idx >= 0 ? name.slice(idx + 1) : name;
-}
-
-function queryFieldEq(fieldPath: string, value: string | boolean) {
-  return {
-    fieldFilter: {
-      field: { fieldPath },
-      op: 'EQUAL',
-      value: typeof value === 'boolean' ? { booleanValue: value } : { stringValue: value },
-    },
-  };
+function queryFieldEq(col: string, val: string | boolean): TableQueryFilter {
+  return { col, op: 'eq', val };
 }
 
 async function queryCopilotScopedDocs<T>(params: {
   collectionId: string;
-  filters: Array<Record<string, unknown>>;
+  filters: TableQueryFilter[];
   limit?: number;
-  authHeader: string;
 }): Promise<T[]> {
   try {
-    const rows = await runFirestoreQueryRest(
-      {
-        from: [{ collectionId: params.collectionId }],
-        where:
-          params.filters.length === 1
-            ? params.filters[0]
-            : { compositeFilter: { op: 'AND', filters: params.filters } },
-        limit: params.limit || 160,
-      },
-      params.authHeader
-    );
-    return rows
-      .filter((r) => Boolean(r.document?.fields))
-      .map((r) => ({
-        id: docNameToId(r.document?.name),
-        ...decodeFirestoreFields(r.document?.fields as FirestoreFields),
-      })) as T[];
+    return await queryTableRows<T>(params.collectionId, params.filters, params.limit || 160);
   } catch {
     return [];
   }
@@ -110,7 +80,7 @@ async function queryCopilotScopedDocs<T>(params: {
 
 export interface TrainerCopilotServiceDeps {
   verifyAccess?: typeof verifyTrainerClientRelationship;
-  fetchDoc?: typeof fetchFirestoreDocRest;
+  fetchDoc?: (table: string, id: string) => Promise<Record<string, unknown> | null>;
   queryDocs?: typeof queryCopilotScopedDocs;
   executeAi?: typeof executeStructuredAiTask;
 }
@@ -136,16 +106,11 @@ async function loadAuthorizedClientContext(params: {
   clientId: string;
   linkId: string;
   sharing: { shareFood: boolean; shareWorkouts: boolean; shareWeight: boolean; sharePhotos: boolean };
-  authHeader: string;
   todayIso: string;
-  fetchDoc: typeof fetchFirestoreDocRest;
+  fetchDoc: (table: string, id: string) => Promise<Record<string, unknown> | null>;
   queryDocs: typeof queryCopilotScopedDocs;
 }): Promise<AuthorizedClientContextBundle> {
-  const linkDoc = await params.fetchDoc('trainerLinks', params.linkId, params.authHeader).catch(() => ({
-    exists: false,
-    fields: {} as FirestoreFields,
-  }));
-  const linkDecoded = linkDoc.exists ? decodeFirestoreFields(linkDoc.fields) : {};
+  const linkDecoded = (await params.fetchDoc('trainerLinks', params.linkId).catch(() => null)) || {};
   const link: TrainerLink = {
     id: params.linkId,
     trainerId: params.trainerUid,
@@ -163,7 +128,7 @@ async function loadAuthorizedClientContext(params: {
       : [],
   };
 
-  // PRIVACY INVARIANT: private `trainerNotes` are NEVER queried or added to Copilot context.
+  // PRIVACY INVARIANT: private `trainer_notes` are NEVER queried or added to Copilot context.
   // Each client collection is strictly gated by its individual sharing flag.
   const [meals, workouts, progressLogs, checkIns, adherence, workoutPlans, dietPlans, chatThreads] =
     await Promise.all([
@@ -176,7 +141,6 @@ async function loadAuthorizedClientContext(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 160,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareWorkouts
@@ -188,7 +152,6 @@ async function loadAuthorizedClientContext(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 80,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareWeight
@@ -200,7 +163,6 @@ async function loadAuthorizedClientContext(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 80,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareWeight || link.sharePhotos
@@ -212,7 +174,6 @@ async function loadAuthorizedClientContext(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 16,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareFood || link.shareWorkouts
@@ -224,7 +185,6 @@ async function loadAuthorizedClientContext(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 60,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       params.queryDocs<WorkoutPlan>({
@@ -234,7 +194,6 @@ async function loadAuthorizedClientContext(params: {
           queryFieldEq('clientId', params.clientId),
         ],
         limit: 12,
-        authHeader: params.authHeader,
       }),
       params.queryDocs<DietPlan>({
         collectionId: 'dietPlans',
@@ -243,7 +202,6 @@ async function loadAuthorizedClientContext(params: {
           queryFieldEq('clientId', params.clientId),
         ],
         limit: 12,
-        authHeader: params.authHeader,
       }),
       params.queryDocs<ChatThread>({
         collectionId: 'chatThreads',
@@ -252,7 +210,6 @@ async function loadAuthorizedClientContext(params: {
           queryFieldEq('clientId', params.clientId),
         ],
         limit: 2,
-        authHeader: params.authHeader,
       }),
     ]);
 
@@ -348,7 +305,9 @@ export async function runTrainerCopilotTask(params: {
   const input: TrainerCopilotRequestContract = reqVal.data;
 
   const verifyAccess = params.deps?.verifyAccess || verifyTrainerClientRelationship;
-  const fetchDoc = params.deps?.fetchDoc || fetchFirestoreDocRest;
+  const fetchDoc =
+    params.deps?.fetchDoc ||
+    ((table: string, id: string) => getTableRowByKey<Record<string, unknown>>(table, id));
   const queryDocs = params.deps?.queryDocs || queryCopilotScopedDocs;
   const executeAi: typeof executeStructuredAiTask = params.deps?.executeAi || executeStructuredAiTask;
   const todayIso = input.localDate || todayIsoUtc();
@@ -361,11 +320,8 @@ export async function runTrainerCopilotTask(params: {
   });
 
   // Load trainer display name (safe public/self profile fields)
-  const trainerDoc = await fetchDoc('users', params.trainerUid, authHeader).catch(() => ({
-    exists: false,
-    fields: {} as FirestoreFields,
-  }));
-  const trainerProfile = trainerDoc.exists ? decodeFirestoreFields(trainerDoc.fields) : {};
+  const trainerProfile =
+    (await fetchDoc('users', params.trainerUid).catch(() => null)) || {};
   const trainerName = String(trainerProfile.displayName || 'Coach');
 
   // Strict authorization gate when clientId is supplied
@@ -390,7 +346,6 @@ export async function runTrainerCopilotTask(params: {
       clientId: input.clientId,
       linkId: access.linkId,
       sharing: access.sharing,
-      authHeader,
       todayIso,
       fetchDoc,
       queryDocs,
@@ -407,7 +362,6 @@ export async function runTrainerCopilotTask(params: {
       collectionId: 'trainerLinks',
       filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('status', 'active')],
       limit: 25,
-      authHeader,
     });
 
     const bundles = await Promise.all(
@@ -423,7 +377,6 @@ export async function runTrainerCopilotTask(params: {
           clientId: lnk.clientId,
           linkId: access.linkId,
           sharing: access.sharing,
-          authHeader,
           todayIso,
           fetchDoc,
           queryDocs,
@@ -1678,7 +1631,9 @@ export async function generateBulkTrainerPlans(params: {
   const input = reqVal.data;
 
   const verifyAccess = params.deps?.verifyAccess || verifyTrainerClientRelationship;
-  const fetchDoc = params.deps?.fetchDoc || fetchFirestoreDocRest;
+  const fetchDoc =
+    params.deps?.fetchDoc ||
+    ((table: string, id: string) => getTableRowByKey<Record<string, unknown>>(table, id));
   const queryDocs = params.deps?.queryDocs || queryCopilotScopedDocs;
   const executeAi: typeof executeStructuredAiTask = params.deps?.executeAi || executeStructuredAiTask;
   const todayIso = input.localDate || todayIsoUtc();
@@ -1704,7 +1659,6 @@ export async function generateBulkTrainerPlans(params: {
       clientId,
       linkId: access.linkId,
       sharing: access.sharing,
-      authHeader: params.authHeader,
       todayIso,
       fetchDoc,
       queryDocs,

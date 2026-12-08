@@ -8,29 +8,17 @@ import React, {
   useState,
 } from 'react';
 import {
-  ConfirmationResult,
-  createUserWithEmailAndPassword,
-  deleteUser,
-  onAuthStateChanged,
-  RecaptchaVerifier,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPhoneNumber,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-  User,
-} from 'firebase/auth';
-import { collection, doc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
-import {
-  appleAuthProvider,
-  auth,
-  db,
-  googleAuthProvider,
-  handleFirestoreError,
+  getCachedAuthUser,
+  handleDatabaseError,
   OperationType,
-} from '../lib/firebase.ts';
+  setCachedAuthUser,
+  subscribeTableChange,
+  supabase,
+  toAppAuthUser,
+  type AppAuthUser,
+} from '../lib/supabase.ts';
+import { apiRequest } from '../services/api/apiClient.ts';
+import { rowToDomain } from '../shared/supabaseMappers.ts';
 import { captureError, identifyUser, resetAnalyticsUser, trackEvent } from '../lib/analytics.ts';
 import {
   AiAssistantLaunchConfig,
@@ -134,7 +122,7 @@ interface ToastState {
 }
 
 interface AppContextValue {
-  firebaseUser: User | null;
+  firebaseUser: AppAuthUser | null;
   authLoading: boolean;
   emailVerificationPending: boolean;
   profile: UserProfile | null;
@@ -330,7 +318,7 @@ export class AppErrorBoundary extends React.Component<
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<AppAuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [emailVerificationPending, setEmailVerificationPending] = useState(false);
   const [verifiedTick, setVerifiedTick] = useState(0);
@@ -398,8 +386,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
   });
-  const phoneConfirmRef = useRef<ConfirmationResult | null>(null);
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+  const pendingPhoneRef = useRef<string>('');
+  const pendingEmailRef = useRef<string>('');
 
   const setPreAuthConsentAccepted = (accepted: boolean) => {
     setPreAuthConsentAcceptedState(accepted);
@@ -585,7 +573,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const applyPendingOnboardingDraft = async (
-    user: User,
+    user: AppAuthUser,
     currentProfile: UserProfile,
     adminStatus: boolean
   ): Promise<boolean> => {
@@ -759,10 +747,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await applyPendingOnboardingDraft(firebaseUser, profile, isAdmin);
   };
 
-  const isUnverifiedEmailUser = (user: User | null): boolean =>
+  const isUnverifiedEmailUser = (user: AppAuthUser | null): boolean =>
     Boolean(user && user.providerData.some((p) => p.providerId === 'password') && !user.emailVerified);
 
-  const bootstrapAuthenticatedUser = async (user: User) => {
+  const bootstrapAuthenticatedUser = async (user: AppAuthUser) => {
     const [existing, adminStatus] = await Promise.all([
       fetchUserDocuments(user.uid),
       checkIsAdmin(user.uid),
@@ -805,7 +793,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    // Do NOT create users/{uid} or users/{uid}/private/pii until consent is accepted
+    // Do NOT create users or user_private_info rows until consent is accepted
     setProfile(existing.profile);
     setPrivateInfo(existing.privateInfo);
     if (isAdminPathRequested()) {
@@ -815,11 +803,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Listen to Firebase Auth state
+  // Listen to Supabase Auth state
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
+    let cancelled = false;
+    let activeUid: string | null = null;
+
+    const handleSessionUser = async (rawUser: import('@supabase/supabase-js').User | null) => {
+      if (cancelled) return;
+      const user = toAppAuthUser(rawUser);
+      setCachedAuthUser(user);
       setFirebaseUser(user);
+
       if (!user) {
+        activeUid = null;
         setEmailVerificationPending(false);
         setProfile(null);
         setPrivateInfo(null);
@@ -882,6 +878,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (isUnverifiedEmailUser(user)) {
         setEmailVerificationPending(true);
+        if (user.email) pendingEmailRef.current = user.email;
         setProfile(null);
         setPrivateInfo(null);
         const draft = loadOnboardingDraft();
@@ -891,6 +888,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       setEmailVerificationPending(false);
+      // Avoid redundant full bootstrap on silent token refresh for the same verified user if profile is loaded
+      if (activeUid === user.uid && profile?.uid === user.uid) {
+        setAuthLoading(false);
+        return;
+      }
+      activeUid = user.uid;
       try {
         await bootstrapAuthenticatedUser(user);
       } catch (err) {
@@ -898,10 +901,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         captureError(err, { scope: 'auth_bootstrap' });
         showToast('Could not load your profile. Please refresh.', 'error');
       } finally {
-        setAuthLoading(false);
+        if (!cancelled) setAuthLoading(false);
       }
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => handleSessionUser(data.session?.user ?? null))
+      .catch(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'TOKEN_REFRESHED' && activeUid && session?.user?.id === activeUid) {
+        const mapped = toAppAuthUser(session.user);
+        setCachedAuthUser(mapped);
+        setFirebaseUser(mapped);
+        return;
+      }
+      void handleSessionUser(session?.user ?? null);
     });
-    return () => unsub();
+
+    return () => {
+      cancelled = true;
+      authSub.subscription.unsubscribe();
+    };
   }, []);
 
   // Sync queued offline workouts when verified & online
@@ -926,7 +950,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     profile?.role === 'trainer' || profile?.role === 'both' || profile?.activeMode === 'trainer'
   );
 
-  // Attach Firestore real-time listeners ONLY when authenticated, verified, AND DPDP consent accepted
+  // Attach Supabase queries, Realtime channels, and local mutation subscriptions ONLY when authenticated, verified, AND DPDP consent accepted
   useEffect(() => {
     if (!firebaseUser || emailVerificationPending || !profile?.dpdpConsentAt) return;
     const uid = firebaseUser.uid;
@@ -936,8 +960,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
       return tb - ta;
     };
+    const byUpdatedDesc = (a: { updatedAt?: unknown }, b: { updatedAt?: unknown }) => {
+      const ta = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const tb = (b.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return tb - ta;
+    };
 
-    // Session-cached system catalog fetches (avoid permanent onSnapshot listeners on static catalogs)
+    // Session-cached system catalog fetches (avoid permanent listeners on static catalogs)
     const winCache = window as unknown as {
       __calotrixSystemFoods?: FoodItem[];
       __calotrixSystemExercises?: ExerciseDef[];
@@ -945,9 +974,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (winCache.__calotrixSystemFoods) {
       setFirestoreSystemFoods(winCache.__calotrixSystemFoods);
     } else {
-      getDocs(query(collection(db, 'foods'), where('ownerId', '==', 'system'), limit(500)))
-        .then((snap) => {
-          const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }));
+      void Promise.resolve(
+        supabase.from('foods').select('*').eq('owner_id', 'system').limit(500)
+      )
+        .then(({ data }) => {
+          const items = (data || []).map((r) => rowToDomain<FoodItem>('foods', r as Record<string, unknown>));
           winCache.__calotrixSystemFoods = items;
           if (!cancelled) setFirestoreSystemFoods(items);
         })
@@ -957,289 +988,358 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (winCache.__calotrixSystemExercises) {
       setFirestoreSystemExercises(winCache.__calotrixSystemExercises);
     } else {
-      getDocs(query(collection(db, 'exercises'), where('ownerId', '==', 'system'), limit(500)))
-        .then((snap) => {
-          const items = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ExerciseDef, 'id'>),
-          }));
+      void Promise.resolve(
+        supabase.from('exercises').select('*').eq('owner_id', 'system').limit(500)
+      )
+        .then(({ data }) => {
+          const items = (data || []).map((r) =>
+            rowToDomain<ExerciseDef>('exercises', r as Record<string, unknown>)
+          );
           winCache.__calotrixSystemExercises = items;
           if (!cancelled) setFirestoreSystemExercises(items);
         })
         .catch(() => {});
     }
 
-    const unsubs = [
-      onSnapshot(
-        doc(db, 'users', uid),
-        (snap) => {
-          if (snap.exists()) {
-            setProfile(snap.data() as UserProfile);
-          }
-        },
-        (e) => handleFirestoreError(e, OperationType.GET, `users/${uid}`)
-      ),
-      onSnapshot(
-        doc(db, 'users', uid, 'private', 'pii'),
-        (snap) => {
-          if (snap.exists()) {
-            setPrivateInfo(snap.data() as UserPrivateInfo);
-          }
-        },
-        (e) => handleFirestoreError(e, OperationType.GET, `users/${uid}/private/pii`)
-      ),
-      onSnapshot(
-        query(collection(db, 'mealLogs'), where('userId', '==', uid), limit(250)),
-        (snap) =>
-          setMealLogs(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) })).sort(bySecDesc)
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'savedMeals'), where('userId', '==', uid), limit(100)),
-        (snap) =>
-          setSavedMeals(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SavedMeal, 'id'>) })).sort(bySecDesc)
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'savedMeals')
-      ),
-      onSnapshot(
-        query(collection(db, 'waterLogs'), where('userId', '==', uid), limit(180)),
-        (snap) => setWaterLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WaterLog, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'waterLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'foods'), where('ownerId', '==', uid), limit(200)),
-        (snap) => setCustomFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'foods')
-      ),
-      onSnapshot(
-        query(collection(db, 'recipes'), where('ownerId', '==', uid), limit(120)),
-        (snap) => setUserRecipes(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Recipe, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'recipes')
-      ),
-      onSnapshot(
-        query(collection(db, 'recipeBookmarks'), where('userId', '==', uid), limit(120)),
-        (snap) => setBookmarkedRecipeIds(snap.docs.map((d) => String(d.data().recipeId))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'recipeBookmarks')
-      ),
-      onSnapshot(
-        query(collection(db, 'workoutPlans'), where('ownerId', '==', uid), limit(60)),
-        (snap) => {
-          const own = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutPlan, 'id'>) }));
-          setWorkoutPlans((prev) => {
-            const byId = new Map(prev.filter((p) => p.clientId === uid).map((p) => [p.id, p]));
-            own.forEach((p) => byId.set(p.id, p));
-            return Array.from(byId.values());
-          });
-          setOwnWorkoutPlansLoaded(true);
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
-      ),
-      onSnapshot(
-        query(collection(db, 'workoutPlans'), where('clientId', '==', uid), limit(60)),
-        (snap) => {
-          const assigned = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutPlan, 'id'>) }));
-          setWorkoutPlans((prev) => {
-            const byId = new Map(prev.filter((p) => p.ownerId === uid).map((p) => [p.id, p]));
-            assigned.forEach((p) => byId.set(p.id, p));
-            return Array.from(byId.values());
-          });
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
-      ),
-      onSnapshot(
-        query(collection(db, 'dietPlans'), where('ownerId', '==', uid), limit(60)),
-        (snap) => {
-          const own = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DietPlan, 'id'>) }));
-          setDietPlans((prev) => {
-            const byId = new Map(prev.filter((p) => p.clientId === uid).map((p) => [p.id, p]));
-            own.forEach((p) => byId.set(p.id, p));
-            return Array.from(byId.values());
-          });
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'dietPlans')
-      ),
-      onSnapshot(
-        query(collection(db, 'dietPlans'), where('clientId', '==', uid), limit(60)),
-        (snap) => {
-          const assigned = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DietPlan, 'id'>) }));
-          setDietPlans((prev) => {
-            const byId = new Map(prev.filter((p) => p.ownerId === uid).map((p) => [p.id, p]));
-            assigned.forEach((p) => byId.set(p.id, p));
-            return Array.from(byId.values());
-          });
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'dietPlans')
-      ),
-      onSnapshot(
-        query(collection(db, 'workoutSessions'), where('userId', '==', uid), limit(120)),
-        (snap) =>
-          setWorkoutSessions(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) })).sort(bySecDesc)
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
-      ),
-      onSnapshot(
-        query(collection(db, 'progressLogs'), where('userId', '==', uid), limit(180)),
-        (snap) =>
-          setProgressLogs(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }))
-              .sort((a, b) => a.logDate.localeCompare(b.logDate))
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'weeklyCheckIns'), where('userId', '==', uid), limit(60)),
-        (snap) =>
-          setWeeklyCheckIns(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) })).sort(bySecDesc)
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
-      ),
-      onSnapshot(
-        query(collection(db, 'trainerLinks'), where('clientId', '==', uid), limit(20)),
-        (snap) => setClientLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
-      ),
-      onSnapshot(
-        query(collection(db, 'chatThreads'), where('clientId', '==', uid), limit(20)),
-        (snap) => {
-          const threads = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatThread, 'id'>) }));
-          setChatThreads((prev) => {
-            const map = new Map(prev.map((t) => [t.id, t]));
-            threads.forEach((t) => map.set(t.id, t));
-            return Array.from(map.values());
-          });
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
-      ),
-      onSnapshot(
-        query(collection(db, 'dailyAdherence'), where('userId', '==', uid), limit(120)),
-        (snap) => setDailyAdherenceLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'notifications'), where('userId', '==', uid), limit(60)),
-        (snap) =>
-          setRawNotifications(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) })).sort(bySecDesc)
-          ),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'aiAssistantThreads'), where('userId', '==', uid), limit(30)),
-        (snap) => {
-          const byUpdatedDesc = (a: { updatedAt?: unknown }, b: { updatedAt?: unknown }) => {
-            const ta = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
-            const tb = (b.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
-            return tb - ta;
-          };
-          setAiAssistantThreads(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<AiAssistantThread, 'id'>) }))
-              .sort(byUpdatedDesc)
+    const reloaders = new Map<string, () => Promise<void>>();
+    const registerTable = (table: string, loader: () => Promise<void>) => {
+      reloaders.set(table, loader);
+      void loader();
+    };
+
+    registerTable('users', async () => {
+      const { data, error } = await supabase.from('users').select('*').eq('uid', uid).maybeSingle();
+      if (error) {
+        try {
+          handleDatabaseError(error, OperationType.GET, `users/${uid}`);
+        } catch {
+          return;
+        }
+      }
+      if (!cancelled && data) setProfile(rowToDomain<UserProfile>('users', data as Record<string, unknown>));
+    });
+
+    registerTable('user_private_info', async () => {
+      const { data, error } = await supabase
+        .from('user_private_info')
+        .select('*')
+        .eq('uid', uid)
+        .maybeSingle();
+      if (error) {
+        try {
+          handleDatabaseError(error, OperationType.GET, `user_private_info/${uid}`);
+        } catch {
+          return;
+        }
+      }
+      if (!cancelled && data) {
+        setPrivateInfo(rowToDomain<UserPrivateInfo>('user_private_info', data as Record<string, unknown>));
+      }
+    });
+
+    registerTable('meal_logs', async () => {
+      const { data, error } = await supabase.from('meal_logs').select('*').eq('user_id', uid).limit(250);
+      if (error || cancelled) return;
+      setMealLogs(
+        (data || []).map((r) => rowToDomain<MealLog>('meal_logs', r as Record<string, unknown>)).sort(bySecDesc)
+      );
+    });
+
+    registerTable('saved_meals', async () => {
+      const { data, error } = await supabase.from('saved_meals').select('*').eq('user_id', uid).limit(100);
+      if (error || cancelled) return;
+      setSavedMeals(
+        (data || []).map((r) => rowToDomain<SavedMeal>('saved_meals', r as Record<string, unknown>)).sort(bySecDesc)
+      );
+    });
+
+    registerTable('water_logs', async () => {
+      const { data, error } = await supabase.from('water_logs').select('*').eq('user_id', uid).limit(180);
+      if (error || cancelled) return;
+      setWaterLogs((data || []).map((r) => rowToDomain<WaterLog>('water_logs', r as Record<string, unknown>)));
+    });
+
+    registerTable('foods', async () => {
+      const { data, error } = await supabase.from('foods').select('*').eq('owner_id', uid).limit(200);
+      if (error || cancelled) return;
+      setCustomFoods((data || []).map((r) => rowToDomain<FoodItem>('foods', r as Record<string, unknown>)));
+    });
+
+    registerTable('recipes', async () => {
+      const { data, error } = await supabase.from('recipes').select('*').eq('owner_id', uid).limit(120);
+      if (error || cancelled) return;
+      setUserRecipes((data || []).map((r) => rowToDomain<Recipe>('recipes', r as Record<string, unknown>)));
+    });
+
+    registerTable('recipe_bookmarks', async () => {
+      const { data, error } = await supabase
+        .from('recipe_bookmarks')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(120);
+      if (error || cancelled) return;
+      setBookmarkedRecipeIds(
+        (data || []).map((r) => String((r as Record<string, unknown>).recipe_id ?? ''))
+      );
+    });
+
+    registerTable('workout_plans', async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .select('*')
+        .or(`owner_id.eq.${uid},client_id.eq.${uid}`)
+        .limit(120);
+      if (error || cancelled) return;
+      setWorkoutPlans(
+        (data || []).map((r) => rowToDomain<WorkoutPlan>('workout_plans', r as Record<string, unknown>))
+      );
+      setOwnWorkoutPlansLoaded(true);
+    });
+
+    registerTable('diet_plans', async () => {
+      const { data, error } = await supabase
+        .from('diet_plans')
+        .select('*')
+        .or(`owner_id.eq.${uid},client_id.eq.${uid}`)
+        .limit(120);
+      if (error || cancelled) return;
+      setDietPlans((data || []).map((r) => rowToDomain<DietPlan>('diet_plans', r as Record<string, unknown>)));
+    });
+
+    registerTable('workout_sessions', async () => {
+      const { data, error } = await supabase
+        .from('workout_sessions')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(120);
+      if (error || cancelled) return;
+      setWorkoutSessions(
+        (data || [])
+          .map((r) => rowToDomain<WorkoutSession>('workout_sessions', r as Record<string, unknown>))
+          .sort(bySecDesc)
+      );
+    });
+
+    registerTable('progress_logs', async () => {
+      const { data, error } = await supabase.from('progress_logs').select('*').eq('user_id', uid).limit(180);
+      if (error || cancelled) return;
+      setProgressLogs(
+        (data || [])
+          .map((r) => rowToDomain<ProgressLog>('progress_logs', r as Record<string, unknown>))
+          .sort((a, b) => a.logDate.localeCompare(b.logDate))
+      );
+    });
+
+    registerTable('weekly_check_ins', async () => {
+      const { data, error } = await supabase
+        .from('weekly_check_ins')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(60);
+      if (error || cancelled) return;
+      setWeeklyCheckIns(
+        (data || [])
+          .map((r) => rowToDomain<WeeklyCheckIn>('weekly_check_ins', r as Record<string, unknown>))
+          .sort(bySecDesc)
+      );
+    });
+
+    registerTable('trainer_links', async () => {
+      const [clientRes, trainerRes] = await Promise.all([
+        supabase.from('trainer_links').select('*').eq('client_id', uid).limit(20),
+        isTrainerActive
+          ? supabase.from('trainer_links').select('*').eq('trainer_id', uid).limit(120)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (cancelled) return;
+      if (!clientRes.error) {
+        setClientLinks(
+          (clientRes.data || []).map((r) =>
+            rowToDomain<TrainerLink>('trainer_links', r as Record<string, unknown>)
+          )
+        );
+      }
+      if (isTrainerActive) {
+        if (!trainerRes.error) {
+          setTrainerClientLinks(
+            (trainerRes.data || []).map((r) =>
+              rowToDomain<TrainerLink>('trainer_links', r as Record<string, unknown>)
+            )
           );
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'aiAssistantThreads')
-      ),
-      onSnapshot(
-        query(collection(db, 'weeklySummaries'), where('userId', '==', uid), limit(40)),
-        (snap) =>
-          setWeeklySummaries(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklySummaryRecord, 'id'>) }))
-              .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
-          ),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'planRevisions'), where('userId', '==', uid), limit(60)),
-        (snap) =>
-          setPlanRevisions(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<PlanRevisionRecord, 'id'>) }))
-              .sort(bySecDesc)
-          ),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'weeklyAdaptationJobs'), where('userId', '==', uid), limit(24)),
-        (snap) =>
-          setWeeklyAdaptationJobs(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyAdaptationJobRecord, 'id'>) }))
-              .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
-          ),
-        () => {}
-      ),
-    ];
+        }
+      } else {
+        setTrainerClientLinks([]);
+      }
+    });
+
+    registerTable('chat_threads', async () => {
+      const { data, error } = await supabase
+        .from('chat_threads')
+        .select('*')
+        .or(`client_id.eq.${uid},trainer_id.eq.${uid}`)
+        .limit(120);
+      if (error || cancelled) return;
+      setChatThreads(
+        (data || []).map((r) => rowToDomain<ChatThread>('chat_threads', r as Record<string, unknown>))
+      );
+    });
+
+    registerTable('daily_adherence', async () => {
+      const { data, error } = await supabase
+        .from('daily_adherence')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(120);
+      if (error || cancelled) return;
+      setDailyAdherenceLogs(
+        (data || []).map((r) => rowToDomain<DailyAdherence>('daily_adherence', r as Record<string, unknown>))
+      );
+    });
+
+    registerTable('notifications', async () => {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(60);
+      if (error || cancelled) return;
+      setRawNotifications(
+        (data || [])
+          .map((r) => rowToDomain<AppNotification>('notifications', r as Record<string, unknown>))
+          .sort(bySecDesc)
+      );
+    });
+
+    registerTable('ai_assistant_threads', async () => {
+      const { data, error } = await supabase
+        .from('ai_assistant_threads')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(30);
+      if (error || cancelled) return;
+      setAiAssistantThreads(
+        (data || [])
+          .map((r) => rowToDomain<AiAssistantThread>('ai_assistant_threads', r as Record<string, unknown>))
+          .sort(byUpdatedDesc)
+      );
+    });
+
+    registerTable('weekly_summaries', async () => {
+      const { data, error } = await supabase
+        .from('weekly_summaries')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(40);
+      if (error || cancelled) return;
+      setWeeklySummaries(
+        (data || [])
+          .map((r) => rowToDomain<WeeklySummaryRecord>('weekly_summaries', r as Record<string, unknown>))
+          .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+      );
+    });
+
+    registerTable('plan_revisions', async () => {
+      const { data, error } = await supabase
+        .from('plan_revisions')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(60);
+      if (error || cancelled) return;
+      setPlanRevisions(
+        (data || [])
+          .map((r) => rowToDomain<PlanRevisionRecord>('plan_revisions', r as Record<string, unknown>))
+          .sort(bySecDesc)
+      );
+    });
+
+    registerTable('weekly_adaptation_jobs', async () => {
+      const { data, error } = await supabase
+        .from('weekly_adaptation_jobs')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(24);
+      if (error || cancelled) return;
+      setWeeklyAdaptationJobs(
+        (data || [])
+          .map((r) =>
+            rowToDomain<WeeklyAdaptationJobRecord>('weekly_adaptation_jobs', r as Record<string, unknown>)
+          )
+          .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+      );
+    });
 
     if (isTrainerActive) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'trainerLinks'), where('trainerId', '==', uid), limit(120)),
-          (snap) =>
-            setTrainerClientLinks(
-              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))
-            ),
-          (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
-        ),
-        onSnapshot(
-          query(collection(db, 'trainerNotes'), where('trainerId', '==', uid), limit(200)),
-          (snap) =>
-            setTrainerNotes(
-              snap.docs
-                .map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerNote, 'id'>) }))
-                .sort(bySecDesc)
-            ),
-          (e) => handleFirestoreError(e, OperationType.LIST, 'trainerNotes')
-        ),
-        onSnapshot(
-          query(collection(db, 'chatThreads'), where('trainerId', '==', uid), limit(120)),
-          (snap) => {
-            const threads = snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<ChatThread, 'id'>),
-            }));
-            setChatThreads((prev) => {
-              const map = new Map(prev.map((t) => [t.id, t]));
-              threads.forEach((t) => map.set(t.id, t));
-              return Array.from(map.values());
-            });
-          },
-          (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
-        ),
-        onSnapshot(
-          query(collection(db, 'pendingInvites'), where('trainerId', '==', uid), limit(80)),
-          (snap) =>
-            setPendingInvites(
-              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PendingInvite, 'id'>) }))
-            ),
-          (e) => handleFirestoreError(e, OperationType.LIST, 'pendingInvites')
-        ),
-        onSnapshot(
-          query(collection(db, 'commissionLedger'), where('trainerId', '==', uid), limit(120)),
-          (snap) =>
-            setCommissionEntries(
-              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommissionEntry, 'id'>) }))
-            ),
-          (e) => handleFirestoreError(e, OperationType.LIST, 'commissionLedger')
-        )
-      );
+      registerTable('trainer_notes', async () => {
+        const { data, error } = await supabase
+          .from('trainer_notes')
+          .select('*')
+          .eq('trainer_id', uid)
+          .limit(200);
+        if (error || cancelled) return;
+        setTrainerNotes(
+          (data || [])
+            .map((r) => rowToDomain<TrainerNote>('trainer_notes', r as Record<string, unknown>))
+            .sort(bySecDesc)
+        );
+      });
+
+      registerTable('pending_invites', async () => {
+        const { data, error } = await supabase
+          .from('pending_invites')
+          .select('*')
+          .eq('trainer_id', uid)
+          .limit(80);
+        if (error || cancelled) return;
+        setPendingInvites(
+          (data || []).map((r) => rowToDomain<PendingInvite>('pending_invites', r as Record<string, unknown>))
+        );
+      });
+
+      registerTable('commission_ledger', async () => {
+        const { data, error } = await supabase
+          .from('commission_ledger')
+          .select('*')
+          .eq('trainer_id', uid)
+          .limit(120);
+        if (error || cancelled) return;
+        setCommissionEntries(
+          (data || []).map((r) =>
+            rowToDomain<CommissionEntry>('commission_ledger', r as Record<string, unknown>)
+          )
+        );
+      });
     } else {
-      setTrainerClientLinks([]);
       setTrainerNotes([]);
       setPendingInvites([]);
       setCommissionEntries([]);
     }
 
+    const unsubs: Array<() => void> = [];
+    for (const [table, reload] of reloaders.entries()) {
+      unsubs.push(
+        subscribeTableChange(table, () => {
+          void reload();
+        })
+      );
+    }
+
+    const channel = supabase.channel(`calotrix-user-${uid}-${isTrainerActive ? 'trainer' : 'client'}`);
+    for (const [table, reload] of reloaders.entries()) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        () => {
+          void reload();
+        }
+      );
+    }
+    channel.subscribe();
+
     return () => {
       cancelled = true;
       setOwnWorkoutPlansLoaded(false);
       unsubs.forEach((u) => u());
+      void supabase.removeChannel(channel);
     };
   }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt), isTrainerActive]);
 
@@ -1253,7 +1353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [trainerClientLinks]
   );
 
-  // Attach trainer-shared listeners ONLY when the signed-in user has active linked clients
+  // Attach trainer-shared queries ONLY when the signed-in user has active linked clients
   useEffect(() => {
     if (!firebaseUser || emailVerificationPending || !profile?.dpdpConsentAt) return;
     if (!activeLinkedClientIds) {
@@ -1267,6 +1367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    let cancelled = false;
     const uid = firebaseUser.uid;
     const activeSet = new Set(activeLinkedClientIds.split(',').filter(Boolean));
     const byRevDesc = (a: { createdAt?: unknown }, b: { createdAt?: unknown }) => {
@@ -1274,83 +1375,144 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
       return tb - ta;
     };
-    const unsubs = [
-      onSnapshot(
-        query(collection(db, 'mealLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(300)),
-        (snap) =>
-          setTrainerSharedMeals(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) }))
-              .filter((m) => activeSet.has(m.userId))
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'workoutSessions'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(250)),
-        (snap) =>
-          setTrainerSharedWorkouts(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) }))
-              .filter((w) => activeSet.has(w.userId))
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
-      ),
-      onSnapshot(
-        query(collection(db, 'progressLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(250)),
-        (snap) =>
-          setTrainerSharedProgress(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }))
-              .filter((p) => activeSet.has(p.userId))
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
-      ),
-      onSnapshot(
-        query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(120)),
-        (snap) =>
-          setTrainerSharedCheckIns(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) }))
-              .filter((c) => activeSet.has(c.userId))
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
-      ),
-      onSnapshot(
-        query(collection(db, 'dailyAdherence'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(250)),
-        (snap) =>
-          setTrainerSharedAdherence(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))
-              .filter((a) => activeSet.has(a.userId))
-          ),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'weeklySummaries'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(120)),
-        (snap) =>
-          setTrainerSharedWeeklySummaries(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklySummaryRecord, 'id'>) }))
-              .filter((w) => activeSet.has(w.userId))
-              .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
-          ),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'planRevisions'), where('trainerId', '==', uid), limit(120)),
-        (snap) =>
-          setTrainerClientPlanRevisions(
-            snap.docs
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<PlanRevisionRecord, 'id'>) }))
-              .filter((r) => activeSet.has(r.userId))
-              .sort(byRevDesc)
-          ),
-        () => {}
-      ),
-    ];
+
+    const reloadSharedTable = new Map<string, () => Promise<void>>();
+    const registerShared = (table: string, loader: () => Promise<void>) => {
+      reloadSharedTable.set(table, loader);
+      void loader();
+    };
+
+    registerShared('meal_logs', async () => {
+      const { data, error } = await supabase
+        .from('meal_logs')
+        .select('*')
+        .eq('trainer_id', uid)
+        .eq('shared_with_trainer', true)
+        .limit(300);
+      if (error || cancelled) return;
+      setTrainerSharedMeals(
+        (data || [])
+          .map((r) => rowToDomain<MealLog>('meal_logs', r as Record<string, unknown>))
+          .filter((m) => activeSet.has(m.userId))
+      );
+    });
+
+    registerShared('workout_sessions', async () => {
+      const { data, error } = await supabase
+        .from('workout_sessions')
+        .select('*')
+        .eq('trainer_id', uid)
+        .eq('shared_with_trainer', true)
+        .limit(250);
+      if (error || cancelled) return;
+      setTrainerSharedWorkouts(
+        (data || [])
+          .map((r) => rowToDomain<WorkoutSession>('workout_sessions', r as Record<string, unknown>))
+          .filter((w) => activeSet.has(w.userId))
+      );
+    });
+
+    registerShared('progress_logs', async () => {
+      const { data, error } = await supabase
+        .from('progress_logs')
+        .select('*')
+        .eq('trainer_id', uid)
+        .eq('shared_with_trainer', true)
+        .limit(250);
+      if (error || cancelled) return;
+      setTrainerSharedProgress(
+        (data || [])
+          .map((r) => rowToDomain<ProgressLog>('progress_logs', r as Record<string, unknown>))
+          .filter((p) => activeSet.has(p.userId))
+      );
+    });
+
+    registerShared('weekly_check_ins', async () => {
+      const { data, error } = await supabase
+        .from('weekly_check_ins')
+        .select('*')
+        .eq('trainer_id', uid)
+        .eq('shared_with_trainer', true)
+        .limit(120);
+      if (error || cancelled) return;
+      setTrainerSharedCheckIns(
+        (data || [])
+          .map((r) => rowToDomain<WeeklyCheckIn>('weekly_check_ins', r as Record<string, unknown>))
+          .filter((c) => activeSet.has(c.userId))
+      );
+    });
+
+    registerShared('daily_adherence', async () => {
+      const { data, error } = await supabase
+        .from('daily_adherence')
+        .select('*')
+        .eq('trainer_id', uid)
+        .eq('shared_with_trainer', true)
+        .limit(250);
+      if (error || cancelled) return;
+      setTrainerSharedAdherence(
+        (data || [])
+          .map((r) => rowToDomain<DailyAdherence>('daily_adherence', r as Record<string, unknown>))
+          .filter((a) => activeSet.has(a.userId))
+      );
+    });
+
+    registerShared('weekly_summaries', async () => {
+      const { data, error } = await supabase
+        .from('weekly_summaries')
+        .select('*')
+        .eq('trainer_id', uid)
+        .eq('shared_with_trainer', true)
+        .limit(120);
+      if (error || cancelled) return;
+      setTrainerSharedWeeklySummaries(
+        (data || [])
+          .map((r) => rowToDomain<WeeklySummaryRecord>('weekly_summaries', r as Record<string, unknown>))
+          .filter((w) => activeSet.has(w.userId))
+          .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+      );
+    });
+
+    registerShared('plan_revisions', async () => {
+      const { data, error } = await supabase
+        .from('plan_revisions')
+        .select('*')
+        .eq('trainer_id', uid)
+        .limit(120);
+      if (error || cancelled) return;
+      setTrainerClientPlanRevisions(
+        (data || [])
+          .map((r) => rowToDomain<PlanRevisionRecord>('plan_revisions', r as Record<string, unknown>))
+          .filter((r) => activeSet.has(r.userId))
+          .sort(byRevDesc)
+      );
+    });
+
+    const unsubs: Array<() => void> = [];
+    for (const [table, reload] of reloadSharedTable.entries()) {
+      unsubs.push(
+        subscribeTableChange(table, () => {
+          void reload();
+        })
+      );
+    }
+
+    const channel = supabase.channel(`calotrix-trainer-shared-${uid}`);
+    for (const [table, reload] of reloadSharedTable.entries()) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table, filter: `trainer_id=eq.${uid}` },
+        () => {
+          void reload();
+        }
+      );
+    }
+    channel.subscribe();
 
     return () => {
+      cancelled = true;
       unsubs.forEach((u) => u());
+      void supabase.removeChannel(channel);
     };
   }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt), activeLinkedClientIds]);
 
@@ -1365,32 +1527,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const signInWithGoogle = async () => {
+  const signInWithOAuthProvider = async (provider: 'google' | 'apple') => {
     if (!ensurePreAuthConsent()) return;
+    const isInIframe = (() => {
+      try {
+        return typeof window !== 'undefined' && window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
     try {
-      await signInWithPopup(auth, googleAuthProvider);
-      showToast('Signed in to Calotrix', 'success');
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: {
+          redirectTo: window.location.origin,
+          skipBrowserRedirect: isInIframe,
+        },
+      });
+      if (error) throw error;
+      if (isInIframe && data?.url) {
+        const popup = window.open(data.url, '_blank', 'width=520,height=640');
+        if (!popup) {
+          window.location.href = data.url;
+        }
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in was cancelled or failed.';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : provider === 'apple'
+            ? 'Apple sign-in could not be completed.'
+            : 'Sign-in was cancelled or failed.';
       showToast(msg, 'error');
     }
   };
 
-  const signInWithApple = async () => {
-    if (!ensurePreAuthConsent()) return;
-    try {
-      await signInWithPopup(auth, appleAuthProvider);
-      showToast('Signed in with Apple', 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Apple sign-in could not be completed.';
-      showToast(msg, 'error');
-    }
-  };
+  const signInWithGoogle = async () => signInWithOAuthProvider('google');
+
+  const signInWithApple = async () => signInWithOAuthProvider('apple');
 
   const signInWithEmail = async (email: string, password: string) => {
     if (!ensurePreAuthConsent()) return;
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) throw error;
       showToast('Signed in to Calotrix', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Invalid email or password.';
@@ -1401,14 +1585,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signUpWithEmail = async (name: string, email: string, password: string) => {
     if (!ensurePreAuthConsent()) return;
+    const normalizedEmail = email.trim();
+    pendingEmailRef.current = normalizedEmail;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      if (name.trim()) {
-        await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
+      const { data, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: name.trim() ? { full_name: name.trim() } : undefined,
+          emailRedirectTo: window.location.origin,
+        },
+      });
+      if (error) throw error;
+      if (!data.session) {
+        setEmailVerificationPending(true);
+        showToast('Account created! Check your inbox to verify your email.', 'success');
+      } else {
+        setEmailVerificationPending(false);
+        showToast('Account created! Signed in to Calotrix.', 'success');
       }
-      await sendEmailVerification(cred.user).catch(() => {});
-      setEmailVerificationPending(true);
-      showToast('Account created! Check your inbox to verify your email.', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not create account.';
       showToast(msg, 'error');
@@ -1422,7 +1617,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: window.location.origin,
+      });
+      if (error) throw error;
       showToast('Password reset link sent to your email.', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not send reset email.';
@@ -1431,9 +1629,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const resendEmailVerification = async () => {
-    if (!auth.currentUser) return;
+    const email = pendingEmailRef.current || firebaseUser?.email || getCachedAuthUser()?.email || '';
+    if (!email) {
+      showToast('Enter your email address to resend verification.', 'error');
+      return;
+    }
     try {
-      await sendEmailVerification(auth.currentUser);
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email,
+      });
+      if (error) throw error;
       showToast('Verification link resent to your email.', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not resend verification email.';
@@ -1442,11 +1648,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const reloadFirebaseUser = async () => {
-    if (!auth.currentUser) return;
     try {
-      await auth.currentUser.reload();
-      const refreshed = auth.currentUser;
-      if (refreshed.emailVerified) {
+      await supabase.auth.refreshSession().catch(() => {});
+      const { data, error } = await supabase.auth.getUser();
+      if (error) throw error;
+      const refreshed = toAppAuthUser(data.user);
+      if (refreshed) {
+        setCachedAuthUser(refreshed);
+        setFirebaseUser(refreshed);
+      }
+      if (refreshed?.emailVerified) {
         setEmailVerificationPending(false);
         setVerifiedTick((t) => t + 1);
         await bootstrapAuthenticatedUser(refreshed);
@@ -1460,21 +1671,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const startPhoneOtp = async (phoneE164: string, containerId: string) => {
+  const startPhoneOtp = async (phoneE164: string, _containerId: string) => {
     if (!ensurePreAuthConsent()) return;
+    const phone = phoneE164.trim();
+    pendingPhoneRef.current = phone;
     try {
-      if (recaptchaRef.current) {
-        try {
-          recaptchaRef.current.clear();
-        } catch {
-          // ignore
-        }
-        recaptchaRef.current = null;
-      }
-      const verifier = new RecaptchaVerifier(auth, containerId, { size: 'invisible' });
-      recaptchaRef.current = verifier;
-      const result = await signInWithPhoneNumber(auth, phoneE164.trim(), verifier);
-      phoneConfirmRef.current = result;
+      const { error } = await supabase.auth.signInWithOtp({ phone });
+      if (error) throw error;
       showToast('OTP sent to your phone.', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not send phone OTP.';
@@ -1484,13 +1687,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const confirmPhoneOtp = async (code: string) => {
-    if (!phoneConfirmRef.current) {
+    const phone = pendingPhoneRef.current;
+    if (!phone) {
       showToast('Request an OTP first.', 'error');
       return;
     }
     try {
-      await phoneConfirmRef.current.confirm(code.trim());
-      phoneConfirmRef.current = null;
+      const { error } = await supabase.auth.verifyOtp({
+        phone,
+        token: code.trim(),
+        type: 'sms',
+      });
+      if (error) throw error;
+      pendingPhoneRef.current = '';
       showToast('Phone verified & signed in!', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Invalid verification code.';
@@ -1535,7 +1744,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOutUser = async () => {
     setPreAuthConsentAccepted(false);
     resetOnboardingDraft();
-    await signOut(auth);
+    await supabase.auth.signOut().catch(() => {});
+    setCachedAuthUser(null);
     resetAnalyticsUser();
     setCurrentView('welcome');
     showToast('Signed out', 'info');
@@ -1545,23 +1755,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!firebaseUser) return;
     const uid = firebaseUser.uid;
     try {
-      await deleteAllUserAccountData(uid);
+      let deletedOnServer = false;
+      try {
+        await apiRequest<{ ok: boolean }>('/api/account/delete', {
+          method: 'POST',
+          authMode: 'required',
+        });
+        deletedOnServer = true;
+      } catch {
+        await deleteAllUserAccountData(uid);
+      }
       clearWorkoutDraft(uid);
       resetOnboardingDraft();
-      try {
-        await deleteUser(firebaseUser);
-        showToast('Account and all data permanently deleted.', 'info');
-      } catch (authErr) {
-        await signOut(auth);
-        const code = (authErr as { code?: string })?.code;
-        if (code === 'auth/requires-recent-login') {
-          showToast('All your Calotrix data was deleted. Re-authenticate if needed to clear your login credential.', 'info');
-        } else {
-          showToast('All your Calotrix data was deleted.', 'info');
-        }
-      }
+      await supabase.auth.signOut().catch(() => {});
+      setCachedAuthUser(null);
       resetAnalyticsUser();
       setCurrentView('welcome');
+      showToast(
+        deletedOnServer
+          ? 'Account and all data permanently deleted.'
+          : 'All your Calotrix data was deleted.',
+        'info'
+      );
     } catch (err) {
       captureError(err, { scope: 'delete_account' });
       showToast('Could not complete account deletion. Please try again.', 'error');

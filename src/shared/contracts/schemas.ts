@@ -131,6 +131,7 @@ export const CONTRACT_PLAN_APPROVAL_STATUSES = [
   'pending',
   'approved',
   'needs_revision',
+  'rejected',
   'auto_applied',
 ] as const;
 
@@ -145,7 +146,7 @@ export function validatePlanVersionMetadata(raw: unknown): ValidationResult<Plan
   const source =
     validateOneOf(
       raw.source,
-      ['ai_coach', 'trainer', 'client_custom', 'imported'] as const,
+      ['ai_coach', 'trainer', 'client_custom', 'imported', 'weekly_adaptive'] as const,
       'client_custom'
     ) || 'client_custom';
   const approvalStatus =
@@ -154,6 +155,11 @@ export function validatePlanVersionMetadata(raw: unknown): ValidationResult<Plan
   const parentPlanId = isSafeFirestoreId(raw.parentPlanId) ? raw.parentPlanId : undefined;
   const approvedBy = isSafeFirestoreId(raw.approvedBy) ? raw.approvedBy : undefined;
   const approvedAt = typeof raw.approvedAt === 'string' ? clampString(raw.approvedAt, 64) : undefined;
+  const rejectedBy = isSafeFirestoreId(raw.rejectedBy) ? raw.rejectedBy : undefined;
+  const rejectedAt = typeof raw.rejectedAt === 'string' ? clampString(raw.rejectedAt, 64) : undefined;
+  const rejectionReason =
+    typeof raw.rejectionReason === 'string' ? clampString(raw.rejectionReason, 300) : undefined;
+  const weeklySummaryId = isSafeFirestoreId(raw.weeklySummaryId) ? raw.weeklySummaryId : undefined;
   const changeSummary =
     typeof raw.changeSummary === 'string' ? clampString(raw.changeSummary, 400) : undefined;
 
@@ -164,6 +170,10 @@ export function validatePlanVersionMetadata(raw: unknown): ValidationResult<Plan
     ...(parentPlanId ? { parentPlanId } : {}),
     ...(approvedBy ? { approvedBy } : {}),
     ...(approvedAt ? { approvedAt } : {}),
+    ...(rejectedBy ? { rejectedBy } : {}),
+    ...(rejectedAt ? { rejectedAt } : {}),
+    ...(rejectionReason ? { rejectionReason } : {}),
+    ...(weeklySummaryId ? { weeklySummaryId } : {}),
     ...(changeSummary ? { changeSummary } : {}),
   });
 }

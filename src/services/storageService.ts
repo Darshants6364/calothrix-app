@@ -1,5 +1,4 @@
-import { deleteObject, getDownloadURL, listAll, ref, updateMetadata, uploadBytes } from 'firebase/storage';
-import { storage } from '../lib/firebase.ts';
+import { supabase, SUPABASE_STORAGE_BUCKET } from '../lib/supabase.ts';
 import { fetchMediaDataUrl, uploadMediaAsset } from './firestoreService.ts';
 
 export type MediaCategory =
@@ -45,18 +44,17 @@ export async function uploadMediaDataUrlStrictToStorage(params: {
   const ext = params.mimeType.includes('png') ? 'png' : params.mimeType.includes('webp') ? 'webp' : 'jpg';
   const fileId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
   const storagePath = `users/${params.ownerId}/media/${params.category}/${fileId}`;
-  const fileRef = ref(storage, storagePath);
   const blob = dataUrlToBlob(params.dataUrl, params.mimeType);
-  await uploadBytes(fileRef, blob, {
-    contentType: params.mimeType || 'image/jpeg',
-    customMetadata: {
-      ownerId: params.ownerId,
-      trainerId: params.trainerId || '',
-      clientId: params.clientId || '',
-      sharedWithTrainer: String(Boolean(params.sharedWithTrainer)),
-      sharedWithClient: String(Boolean(params.sharedWithClient)),
-    },
-  });
+
+  const { error } = await supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .upload(storagePath, blob, {
+      contentType: params.mimeType || 'image/jpeg',
+      upsert: true,
+    });
+  if (error) {
+    throw error;
+  }
   return `storage://${storagePath}`;
 }
 
@@ -73,7 +71,7 @@ export async function uploadMediaFile(params: {
   try {
     return await uploadMediaDataUrlStrictToStorage(params);
   } catch (err) {
-    console.warn('Firebase Storage upload unavailable, falling back to media collection:', err);
+    console.warn('Supabase Storage upload unavailable, falling back to media table:', err);
     const legacyId = await uploadMediaAsset(params);
     return `media://${legacyId}`;
   }
@@ -90,30 +88,30 @@ export async function resolveMediaSrc(src?: string): Promise<string | null> {
     if (cached && cached.expiresAt > Date.now()) {
       return cached.url;
     }
-    const url = await getDownloadURL(ref(storage, storagePath));
-    urlCache.set(storagePath, { url, expiresAt: Date.now() + 10 * 60 * 1000 });
-    return url;
+    const { data, error } = await supabase.storage
+      .from(SUPABASE_STORAGE_BUCKET)
+      .createSignedUrl(storagePath, 3600);
+    if (error || !data?.signedUrl) {
+      return null;
+    }
+    urlCache.set(storagePath, { url: data.signedUrl, expiresAt: Date.now() + 10 * 60 * 1000 });
+    return data.signedUrl;
   }
   const legacyId = src.startsWith('media://') ? src.replace('media://', '') : src;
   return fetchMediaDataUrl(legacyId);
 }
 
 export async function syncStorageCheckInSharing(uid: string, sharePhotos: boolean): Promise<void> {
-  const categories: MediaCategory[] = ['checkin_front', 'checkin_side', 'checkin_back'];
-  for (const cat of categories) {
-    try {
-      const folderRef = ref(storage, `users/${uid}/media/${cat}`);
-      const res = await listAll(folderRef);
-      await Promise.all(
-        res.items.map((itemRef) =>
-          updateMetadata(itemRef, {
-            customMetadata: { sharedWithTrainer: String(sharePhotos) },
-          }).catch(() => {})
-        )
-      );
-    } catch {
-      // Storage folder may not exist yet
-    }
+  // Supabase Storage RLS checks active `trainer_links.share_photos` dynamically,
+  // and we also sync any fallback rows in `public.media`.
+  try {
+    await supabase
+      .from('media')
+      .update({ shared_with_trainer: sharePhotos })
+      .eq('owner_id', uid)
+      .in('category', ['checkin_front', 'checkin_side', 'checkin_back']);
+  } catch {
+    // Ignore if media table has no rows
   }
 }
 
@@ -133,16 +131,17 @@ export async function uploadExerciseVideoFile(params: {
   const ext = mime.includes('webm') ? 'webm' : mime.includes('quicktime') ? 'mov' : 'mp4';
   const fileId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
   const storagePath = `users/${params.ownerId}/media/exercise_video/${fileId}`;
-  const fileRef = ref(storage, storagePath);
-  await uploadBytes(fileRef, params.file, {
-    contentType: mime,
-    cacheControl: 'public,max-age=604800',
-    customMetadata: {
-      ownerId: params.ownerId,
-      clientId: params.clientId || '',
-      sharedWithClient: String(params.sharedWithClient ?? true),
-    },
-  });
+
+  const { error } = await supabase.storage
+    .from(SUPABASE_STORAGE_BUCKET)
+    .upload(storagePath, params.file, {
+      contentType: mime,
+      cacheControl: '604800',
+      upsert: true,
+    });
+  if (error) {
+    throw error;
+  }
   return `storage://${storagePath}`;
 }
 
@@ -158,9 +157,12 @@ export async function deleteUserStorageMedia(uid: string): Promise<void> {
   ];
   for (const cat of categories) {
     try {
-      const folderRef = ref(storage, `users/${uid}/media/${cat}`);
-      const res = await listAll(folderRef);
-      await Promise.all(res.items.map((itemRef) => deleteObject(itemRef).catch(() => {})));
+      const folder = `users/${uid}/media/${cat}`;
+      const { data } = await supabase.storage.from(SUPABASE_STORAGE_BUCKET).list(folder, { limit: 500 });
+      if (data && data.length > 0) {
+        const paths = data.map((f) => `${folder}/${f.name}`);
+        await supabase.storage.from(SUPABASE_STORAGE_BUCKET).remove(paths);
+      }
     } catch {
       // Ignore if bucket/folder does not exist
     }

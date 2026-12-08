@@ -8,14 +8,8 @@ import {
   type ShareScope,
   type UserFitnessProfileContract,
 } from '../../src/shared/contracts/index.ts';
-import {
-  fetchFirestoreDocRest,
-  isSafeDocId,
-  parseFirestoreBool,
-  parseFirestoreInt,
-  parseFirestoreString,
-  parseFirestoreTimestampIso,
-} from '../config/firebaseRest.ts';
+import type { TrainerLink, UserProfile } from '../../src/types/calotrix.ts';
+import { getTableRowByKey, isSafeDocId } from '../config/supabaseStore.ts';
 import { evaluateEntitlements } from './billingService.ts';
 
 export { type AuthRequest };
@@ -23,12 +17,12 @@ export const requireAuth = baseRequireAuth;
 
 export async function checkAdminDocWithCallerToken(
   uid: string,
-  authHeader?: string
+  _authHeader?: string
 ): Promise<boolean> {
-  if (!uid || !authHeader || !isSafeDocId(uid)) return false;
+  if (!uid || !isSafeDocId(uid)) return false;
   try {
-    const doc = await fetchFirestoreDocRest('admins', uid, authHeader);
-    return doc.exists;
+    const row = await getTableRowByKey<{ uid: string }>('admins', uid);
+    return Boolean(row);
   } catch {
     return false;
   }
@@ -46,7 +40,7 @@ export async function requireAdmin(
   }
   const isAdmin = await checkAdminDocWithCallerToken(uid, req.headers.authorization);
   if (!isAdmin) {
-    res.status(403).json({ error: 'Admin access denied. Requires an admins/{uid} document.' });
+    res.status(403).json({ error: 'Admin access denied. Requires an admins/{uid} record.' });
     return;
   }
   next();
@@ -54,7 +48,7 @@ export async function requireAdmin(
 
 export async function readCallerSafetyProfile(
   uid: string,
-  authHeader?: string
+  _authHeader?: string
 ): Promise<UserFitnessProfileContract> {
   const defaults: UserFitnessProfileContract = {
     isPro: false,
@@ -70,42 +64,44 @@ export async function readCallerSafetyProfile(
     trainingPlace: '',
     injuries: '',
   };
-  if (!authHeader || !uid || !isSafeDocId(uid)) return defaults;
+  if (!uid || !isSafeDocId(uid)) return defaults;
 
   try {
-    const doc = await fetchFirestoreDocRest('users', uid, authHeader);
-    if (!doc.exists) return defaults;
-    const f = doc.fields;
+    const profile = await getTableRowByKey<UserProfile>('users', uid);
+    if (!profile) return defaults;
     const evaluated = evaluateEntitlements({
       profile: {
         uid,
-        isPro: parseFirestoreBool(f.isPro) === true,
-        proPlan: (parseFirestoreString(f.proPlan) as 'free' | 'monthly' | 'yearly') || 'free',
-        proTrialUsed: parseFirestoreBool(f.proTrialUsed) === true,
-        proTrialExpiresAt: parseFirestoreTimestampIso(f.proTrialExpiresAt) || undefined,
-        proPaymentRef: parseFirestoreString(f.proPaymentRef) || undefined,
-        proPlanSource: (parseFirestoreString(f.proPlanSource) as 'trial' | 'razorpay' | 'admin' | 'trainer_perks') || undefined,
-        activeTrainerId: parseFirestoreString(f.activeTrainerId) || undefined,
+        isPro: profile.isPro === true,
+        proPlan: profile.proPlan || 'free',
+        proTrialUsed: profile.proTrialUsed === true,
+        proTrialExpiresAt: profile.proTrialExpiresAt,
+        proPaymentRef: profile.proPaymentRef,
+        proPlanSource: profile.proPlanSource,
+        activeTrainerId: profile.activeTrainerId,
       },
+      hasActiveTrainer: Boolean(profile.activeTrainerId),
     });
     const validated = validateUserFitnessProfile({
       uid,
       isPro: evaluated.isPro,
-      sex: parseFirestoreString(f.sex) || 'other',
-      birthYear: parseFirestoreInt(f.birthYear),
-      calorieTarget: parseFirestoreInt(f.calorieTarget),
-      timezone: parseFirestoreString(f.timezone) || 'Asia/Kolkata',
-      goal: parseFirestoreString(f.goal) || undefined,
-      progressRate: parseFirestoreString(f.progressRate) || undefined,
-      activityLevel: parseFirestoreString(f.activityLevel) || undefined,
-      trainingType: parseFirestoreString(f.trainingType) || undefined,
-      trainingDaysPerWeek: parseFirestoreInt(f.trainingDaysPerWeek),
-      workoutDurationMin: parseFirestoreInt(f.workoutDurationMin),
-      weightKg: parseFirestoreInt(f.weightKg),
-      heightCm: parseFirestoreInt(f.heightCm),
-      bodyFatPct: parseFirestoreInt(f.bodyFatPct),
-      trainingPlace: parseFirestoreString(f.trainingPlace),
-      injuries: parseFirestoreString(f.injuries),
+      sex: profile.sex || 'other',
+      birthYear: typeof profile.birthYear === 'number' ? profile.birthYear : null,
+      calorieTarget: typeof profile.calorieTarget === 'number' ? profile.calorieTarget : null,
+      timezone: profile.timezone || 'Asia/Kolkata',
+      goal: profile.goal || undefined,
+      progressRate: profile.progressRate || undefined,
+      activityLevel: profile.activityLevel || undefined,
+      trainingType: profile.trainingType || undefined,
+      trainingDaysPerWeek:
+        typeof profile.trainingDaysPerWeek === 'number' ? profile.trainingDaysPerWeek : null,
+      workoutDurationMin:
+        typeof profile.workoutDurationMin === 'number' ? profile.workoutDurationMin : null,
+      weightKg: typeof profile.weightKg === 'number' ? profile.weightKg : null,
+      heightCm: typeof profile.heightCm === 'number' ? profile.heightCm : null,
+      bodyFatPct: typeof profile.bodyFatPct === 'number' ? profile.bodyFatPct : null,
+      trainingPlace: profile.trainingPlace || '',
+      injuries: profile.injuries || '',
     });
     return validated.ok ? validated.data : defaults;
   } catch {
@@ -141,30 +137,26 @@ export async function verifyTrainerClientRelationship(params: {
   requiredScope?: ShareScope;
   authHeader?: string;
 }): Promise<TrainerClientAccessCheck> {
-  const { trainerId, clientId, requiredScope, authHeader } = params;
+  const { trainerId, clientId, requiredScope } = params;
   if (!isSafeDocId(trainerId) || !isSafeDocId(clientId) || trainerId === clientId) {
     return { allowed: false, reason: 'invalid_ids' };
   }
   const linkId = `${trainerId}_${clientId}`.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
-  const doc = await fetchFirestoreDocRest('trainerLinks', linkId, authHeader).catch(() => ({
-    exists: false,
-    fields: {} as Record<string, Record<string, unknown>>,
-  }));
+  const link = await getTableRowByKey<TrainerLink>('trainer_links', linkId).catch(() => null);
 
-  if (!doc.exists) {
+  if (!link) {
     return { allowed: false, reason: 'not_linked', linkId };
   }
 
-  const status = parseFirestoreString(doc.fields.status);
-  if (status !== 'active') {
+  if (link.status !== 'active') {
     return { allowed: false, reason: 'link_inactive', linkId };
   }
 
   const sharing = {
-    shareFood: parseFirestoreBool(doc.fields.shareFood) === true,
-    shareWorkouts: parseFirestoreBool(doc.fields.shareWorkouts) === true,
-    shareWeight: parseFirestoreBool(doc.fields.shareWeight) === true,
-    sharePhotos: parseFirestoreBool(doc.fields.sharePhotos) === true,
+    shareFood: link.shareFood === true,
+    shareWorkouts: link.shareWorkouts === true,
+    shareWeight: link.shareWeight === true,
+    sharePhotos: link.sharePhotos === true,
   };
 
   if (requiredScope) {

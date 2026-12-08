@@ -1,6 +1,6 @@
 import { matchFoodInCatalog } from '../data/catalog.ts';
 import { trackEvent } from '../lib/analytics.ts';
-import { auth } from '../lib/firebase.ts';
+import { getCurrentAppUser } from '../lib/supabase.ts';
 import type {
   AiDetectedFoodItem,
   AiGeneratedDietPlan,
@@ -85,7 +85,7 @@ export async function analyzeMealPhotoWithAI(params: {
     .filter(Boolean)
     .slice(0, 20);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   if (uid && payload.usage) {
     recordAiScanLog({
       userId: uid,
@@ -118,7 +118,7 @@ export async function importPlanWithAI(params: {
 }): Promise<AiImportedPlanDraft> {
   const payload = await importPlanApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   const itemCount =
     payload.detectedType === 'workout'
       ? payload.workoutDays?.length || 0
@@ -160,7 +160,7 @@ export async function generateWeeklySummaryWithAI(params: {
 }): Promise<WeeklyAiSummaryResult> {
   const payload = await generateWeeklySummaryApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   if (uid && payload.usage) {
     recordAiScanLog({
       userId: uid,
@@ -219,7 +219,7 @@ export async function generateWorkoutPlanWithAI(params: {
 }): Promise<AiGeneratedWorkoutPlan> {
   const payload = await generateWorkoutPlanApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   const itemCount = Array.isArray(payload.days) ? payload.days.length : 0;
   if (uid && payload.usage) {
     recordAiScanLog({
@@ -260,7 +260,7 @@ export async function chatWithAssistantAI(
 ): Promise<AiAssistantChatResponseContract> {
   const payload = await chatWithAssistantApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   if (uid && payload.usage) {
     recordAiScanLog({
       userId: uid,
@@ -296,7 +296,7 @@ export async function generateDietPlanWithAI(
 ): Promise<AiGeneratedDietPlan> {
   const payload = await generateDietPlanApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   const itemCount = Array.isArray(payload.days)
     ? payload.days.reduce((sum, d) => sum + (d.meals?.length || 0), 0)
     : 0;
@@ -343,7 +343,7 @@ export async function generateTrainerClientIntelligenceWithAI(params: {
 }> {
   const payload = await generateTrainerClientIntelligenceApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   if (uid && payload.usage) {
     recordAiScanLog({
       userId: uid,
@@ -373,7 +373,7 @@ export async function runTrainerCopilotWithAI(
 ): Promise<TrainerCopilotResponseContract> {
   const payload = await runTrainerCopilotApi(params);
 
-  const uid = auth.currentUser?.uid;
+  const uid = (await getCurrentAppUser())?.uid;
   if (uid && payload.usage) {
     recordAiScanLog({
       userId: uid,

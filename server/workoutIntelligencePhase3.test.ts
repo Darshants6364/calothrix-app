@@ -5,11 +5,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 const generateContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 vi.mock('@google/genai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@google/genai')>();
@@ -40,22 +45,11 @@ import {
   validateWorkoutPlanQuality,
 } from '../src/utils/workoutIntelligence.ts';
 
-function toFirestoreProfileResponse(fields: Record<string, unknown>) {
-  const encoded: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(fields)) {
-    if (typeof v === 'string') encoded[k] = { stringValue: v };
-    else if (typeof v === 'number') {
-      encoded[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
-    } else if (typeof v === 'boolean') {
-      encoded[k] = { booleanValue: v };
-    }
-  }
-  return { fields: encoded };
-}
+import { domainToRow } from '../src/shared/supabaseMappers.ts';
 
 const nativeFetch = globalThis.fetch;
 
-function mockFirestoreFetch(options?: {
+function mockSupabaseFetch(options?: {
   profile?: Record<string, unknown>;
   workoutSessions?: Array<Record<string, unknown>>;
 }) {
@@ -77,29 +71,39 @@ function mockFirestoreFetch(options?: {
 
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
     if (url.startsWith('http://127.0.0.1:')) {
       return nativeFetch(input, init);
     }
-    if (url.includes('/documents/users/')) {
-      return new Response(JSON.stringify(toFirestoreProfileResponse(profile)), {
+    if (method === 'POST' || method === 'PATCH') {
+      return new Response(null, { status: 201 });
+    }
+    if (method === 'HEAD') {
+      return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+    }
+    if (url.includes('/rest/v1/users')) {
+      return new Response(JSON.stringify(domainToRow('users', profile)), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    if (url.includes(':runQuery')) {
-      const rows = (options?.workoutSessions || []).map((doc, idx) => ({
-        document: {
-          name: `projects/test/databases/(default)/documents/workoutSessions/ws_${idx}`,
-          fields: toFirestoreProfileResponse(doc).fields,
-        },
-      }));
+    if (url.includes('/rest/v1/workout_sessions')) {
+      const rows = (options?.workoutSessions || []).map((doc, idx) =>
+        domainToRow('workout_sessions', { id: `ws_${idx}`, ...doc })
+      );
       return new Response(JSON.stringify(rows), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
     }
-    if (url.includes('/aiRecommendations')) {
-      return new Response(JSON.stringify({ name: 'aiRecommendations/rec_1' }), {
+    if (url.includes('/rest/v1/')) {
+      if ((init?.headers as Record<string, string> | undefined)?.Accept?.includes('object+json')) {
+        return new Response(
+          JSON.stringify({ code: 'PGRST116', message: 'Not found' }),
+          { status: 406, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -146,7 +150,7 @@ describe('Phase 3 Workout Intelligence Engine', () => {
   });
 
   it('enforces Beginner bodyweight rules and blocks Advanced or gym-only lifts on generation', async () => {
-    globalThis.fetch = mockFirestoreFetch();
+    globalThis.fetch = mockSupabaseFetch();
 
     // Intentionally return Advanced / barbell / high-set exercises from mocked LLM
     generateContentMock.mockResolvedValue({
@@ -234,7 +238,7 @@ describe('Phase 3 Workout Intelligence Engine', () => {
   });
 
   it('supports Intermediate (Home Dumbbells), Advanced (Full Gym), and Custom (Mixed Equipment)', async () => {
-    globalThis.fetch = mockFirestoreFetch();
+    globalThis.fetch = mockSupabaseFetch();
 
     // 1) Intermediate + Home Dumbbells
     generateContentMock.mockResolvedValueOnce({
@@ -472,7 +476,7 @@ describe('Phase 3 Workout Intelligence Engine', () => {
   });
 
   it('parses natural-language workout requests and replaces disliked exercises deterministically', async () => {
-    globalThis.fetch = mockFirestoreFetch();
+    globalThis.fetch = mockSupabaseFetch();
 
     generateContentMock.mockResolvedValueOnce({
       text: JSON.stringify({

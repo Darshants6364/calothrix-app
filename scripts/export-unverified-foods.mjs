@@ -4,8 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { build } from 'esbuild';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { createClient } from '@supabase/supabase-js';
 
 dotenv.config();
 
@@ -39,9 +38,16 @@ function csvCell(value) {
   return str;
 }
 
-async function loadCatalogFoods() {
+async function loadCatalogAndMappers() {
   const foodsRes = await build({
     entryPoints: [path.join(ROOT_DIR, 'src/data/indianFoods.ts')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+  });
+  const mappersRes = await build({
+    entryPoints: [path.join(ROOT_DIR, 'src/shared/supabaseMappers.ts')],
     bundle: true,
     write: false,
     format: 'esm',
@@ -50,32 +56,31 @@ async function loadCatalogFoods() {
   const mod = await import(
     `data:text/javascript;base64,${Buffer.from(foodsRes.outputFiles[0].text, 'utf8').toString('base64')}`
   );
-  return mod.VERIFIED_INDIAN_FOODS_DATA || [];
+  const mappersMod = await import(
+    `data:text/javascript;base64,${Buffer.from(mappersRes.outputFiles[0].text, 'utf8').toString('base64')}`
+  );
+  return {
+    foods: mod.VERIFIED_INDIAN_FOODS_DATA || [],
+    rowToDomain: mappersMod.rowToDomain,
+  };
 }
 
-async function loadFirestoreFoods(args) {
-  const fallbackPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
-  const fallback = fs.existsSync(fallbackPath)
-    ? JSON.parse(fs.readFileSync(fallbackPath, 'utf8'))
-    : {};
-  const projectId =
-    args.project ||
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    fallback.projectId;
-  const databaseId =
-    args.database ||
-    process.env.FIREBASE_FIRESTORE_DATABASE_ID ||
-    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
-    fallback.firestoreDatabaseId ||
-    '(default)';
-  if (!projectId) return [];
+async function loadSupabaseFoods(args, rowToDomain) {
+  const supabaseUrl = (args.url || process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const serviceKey = (args.key || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseUrl || !serviceKey) return [];
 
-  const app = getApps().length ? getApp() : initializeApp({ projectId });
-  const db =
-    databaseId && databaseId !== '(default)' ? getFirestore(app, databaseId) : getFirestore(app);
-  const snap = await db.collection('foods').where('ownerId', '==', 'system').get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const supabase = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await supabase
+    .from('foods')
+    .select('*')
+    .eq('owner_id', 'system');
+  if (error) {
+    throw new Error(`Failed reading foods from Supabase: ${error.message}`);
+  }
+  return (data || []).map((row) => rowToDomain('foods', row, { timestampStyle: 'iso' }));
 }
 
 async function main() {
@@ -85,17 +90,17 @@ async function main() {
     args.out || 'exports/unverified-foods.csv'
   );
 
-  const catalogFoods = await loadCatalogFoods();
+  const { foods: catalogFoods, rowToDomain } = await loadCatalogAndMappers();
   let sourceFoods = catalogFoods;
   let sourceLabel = 'in-code catalog';
 
-  if (args['from-firestore'] === 'true') {
-    const fsFoods = await loadFirestoreFoods(args);
-    if (fsFoods.length > 0) {
+  if (args['from-supabase'] === 'true') {
+    const dbFoods = await loadSupabaseFoods(args, rowToDomain);
+    if (dbFoods.length > 0) {
       const byId = new Map(catalogFoods.map((f) => [f.id, f]));
-      fsFoods.forEach((f) => byId.set(f.id, { ...byId.get(f.id), ...f }));
+      dbFoods.forEach((f) => byId.set(f.id, { ...byId.get(f.id), ...f }));
       sourceFoods = Array.from(byId.values());
-      sourceLabel = 'Firestore + catalog merge';
+      sourceLabel = 'Supabase + catalog merge';
     }
   }
 

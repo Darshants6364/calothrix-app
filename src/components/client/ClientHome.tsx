@@ -66,36 +66,40 @@ export const ClientHome: React.FC = () => {
 
   const handleToggleSlot = async (slot: MealSlot) => {
     if (!firebaseUser) return;
-    const existing = dayLogs.find((m) => m.mealSlot === slot);
-    if (existing) {
-      await updateMealLogStatus(existing.id, existing.status === 'eaten' ? 'logged' : 'eaten');
-      return;
-    }
-    const slotMeta = mealSlotConfigs.find((s) => s.id === slot);
-    const coachMeal = todayDietDay?.meals.find((m) => m.slot === slot);
-    if (coachMeal) {
-      await createMealLog({
-        userId: firebaseUser.uid,
-        trainerId: activeLink?.trainerId || '',
-        sharedWithTrainer: Boolean(activeLink?.shareFood),
-        logDate: today,
-        mealSlot: slot,
-        slotLabel: slotMeta?.label,
-        mealTime: slotMeta?.timeLabel || coachMeal.timeLabel,
-        foodName: coachMeal.summary,
-        servingLabel: 'Coach plan',
-        quantity: 1,
-        calories: coachMeal.calories,
-        protein: coachMeal.protein,
-        carbs: coachMeal.carbs,
-        fat: coachMeal.fat,
-        source: 'coach_plan',
-        status: 'eaten',
-      });
-      showToast(`Logged ${slotMeta?.label || slot} from coach plan`, 'success');
-    } else {
-      setSelectedMealSlot(slot);
-      setCurrentView('client_food_search');
+    try {
+      const existing = dayLogs.find((m) => m.mealSlot === slot);
+      if (existing) {
+        await updateMealLogStatus(existing.id, existing.status === 'eaten' ? 'logged' : 'eaten');
+        return;
+      }
+      const slotMeta = mealSlotConfigs.find((s) => s.id === slot);
+      const coachMeal = todayDietDay?.meals.find((m) => m.slot === slot);
+      if (coachMeal) {
+        await createMealLog({
+          userId: firebaseUser.uid,
+          trainerId: activeLink?.trainerId || '',
+          sharedWithTrainer: Boolean(activeLink?.shareFood),
+          logDate: today,
+          mealSlot: slot,
+          slotLabel: slotMeta?.label,
+          mealTime: slotMeta?.timeLabel || coachMeal.timeLabel,
+          foodName: coachMeal.summary,
+          servingLabel: 'Coach plan',
+          quantity: 1,
+          calories: coachMeal.calories,
+          protein: coachMeal.protein,
+          carbs: coachMeal.carbs,
+          fat: coachMeal.fat,
+          source: 'coach_plan',
+          status: 'eaten',
+        });
+        showToast(`Logged ${slotMeta?.label || slot} from coach plan`, 'success');
+      } else {
+        setSelectedMealSlot(slot);
+        setCurrentView('client_food_search');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update meal log.', 'error');
     }
   };
 

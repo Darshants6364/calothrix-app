@@ -1,13 +1,7 @@
 import crypto from 'node:crypto';
 import type { AppLimitsConfig, UserProfile } from '../../src/types/calotrix.ts';
-import {
-  commitFirestoreWritesRest,
-  fetchFirestoreDocRest,
-  firestoreDocResourceName,
-  parseFirestoreBool,
-  parseFirestoreString,
-  parseFirestoreTimestampIso,
-} from '../config/firebaseRest.ts';
+import { isSupabaseConfigured } from '../../src/lib/supabaseAdmin.ts';
+import { getTableRowByKey, updateTableRow } from '../config/supabaseStore.ts';
 
 export type BillingPlanId = 'yearly' | 'monthly';
 
@@ -189,34 +183,30 @@ export function verifyRazorpayWebhookSignature(params: {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
-export async function readBillingStatusFromRest(uid: string, authHeader?: string) {
-  if (!uid || !authHeader) {
+export async function readBillingStatusFromRest(uid: string, _authHeader?: string) {
+  if (!uid) {
     return {
       found: false,
       entitlements: evaluateEntitlements({}),
     };
   }
-  const userDoc = await fetchFirestoreDocRest('users', uid, authHeader).catch(() => ({
-    exists: false,
-    fields: {} as Record<string, Record<string, unknown>>,
-  }));
-  if (!userDoc.exists) {
+  const user = await getTableRowByKey<UserProfile>('users', uid).catch(() => null);
+  if (!user) {
     return {
       found: false,
       entitlements: evaluateEntitlements({}),
     };
   }
 
-  const f = userDoc.fields;
   const profile: Partial<UserProfile> = {
     uid,
-    isPro: parseFirestoreBool(f.isPro) === true,
-    proPlan: (parseFirestoreString(f.proPlan) as UserProfile['proPlan']) || 'free',
-    proTrialUsed: parseFirestoreBool(f.proTrialUsed) === true,
-    proTrialExpiresAt: parseFirestoreTimestampIso(f.proTrialExpiresAt) || undefined,
-    proPaymentRef: parseFirestoreString(f.proPaymentRef) || undefined,
-    proPlanSource: (parseFirestoreString(f.proPlanSource) as UserProfile['proPlanSource']) || undefined,
-    activeTrainerId: parseFirestoreString(f.activeTrainerId) || undefined,
+    isPro: user.isPro === true,
+    proPlan: user.proPlan || 'free',
+    proTrialUsed: user.proTrialUsed === true,
+    proTrialExpiresAt: user.proTrialExpiresAt,
+    proPaymentRef: user.proPaymentRef,
+    proPlanSource: user.proPlanSource,
+    activeTrainerId: user.activeTrainerId,
   };
 
   return {
@@ -235,7 +225,7 @@ export async function startServerVerifiedTrial(params: {
   now?: Date;
 }): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const planId: BillingPlanId = params.planId === 'monthly' ? 'monthly' : 'yearly';
-  if (!params.authHeader) {
+  if (!params.uid) {
     return { statusCode: 401, body: { error: 'Authentication required.' } };
   }
 
@@ -264,36 +254,24 @@ export async function startServerVerifiedTrial(params: {
   }
 
   const now = params.now || new Date();
-  const expiresIso = new Date(now.getTime() + PRO_PLANS[planId].trialDays * 24 * 60 * 60 * 1000).toISOString();
+  const expiresIso = new Date(
+    now.getTime() + PRO_PLANS[planId].trialDays * 24 * 60 * 60 * 1000
+  ).toISOString();
 
-  const commitRes = await commitFirestoreWritesRest(
-    [
-      {
-        update: {
-          name: firestoreDocResourceName(`users/${params.uid}`),
-          fields: {
-            isPro: { booleanValue: true },
-            proPlan: { stringValue: planId },
-            proTrialUsed: { booleanValue: true },
-            proTrialExpiresAt: { timestampValue: expiresIso },
-            proPlanSource: { stringValue: 'trial' },
-          },
-        },
-        updateMask: {
-          fieldPaths: ['isPro', 'proPlan', 'proTrialUsed', 'proTrialExpiresAt', 'proPlanSource', 'updatedAt'],
-        },
-        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-      },
-    ],
-    params.authHeader
-  );
-
-  if (!commitRes.ok) {
+  try {
+    await updateTableRow('users', params.uid, {
+      isPro: true,
+      proPlan: planId,
+      proTrialUsed: true,
+      proTrialExpiresAt: expiresIso,
+      proPlanSource: 'trial',
+    });
+  } catch (err) {
     return {
-      statusCode: 403,
+      statusCode: 500,
       body: {
-        error: 'Could not activate 7-day trial under security policy.',
-        details: commitRes.errorText?.slice(0, 200),
+        error: 'Could not activate 7-day trial.',
+        details: err instanceof Error ? err.message.slice(0, 200) : '',
       },
     };
   }
@@ -448,6 +426,15 @@ export async function verifyBillingPayment(params: {
     };
   }
 
+  if (isSupabaseConfigured()) {
+    await updateTableRow('users', params.uid, {
+      isPro: true,
+      proPlan: planId,
+      proPaymentRef: paymentId,
+      proPlanSource: 'razorpay',
+    }).catch(() => {});
+  }
+
   return {
     statusCode: 200,
     body: {
@@ -520,6 +507,15 @@ export async function processRazorpayWebhookEvent(params: {
   const uid = typeof paymentEntity?.notes?.uid === 'string' ? paymentEntity.notes.uid.trim() : '';
   const planId: BillingPlanId = paymentEntity?.notes?.planId === 'monthly' ? 'monthly' : 'yearly';
   const paymentId = typeof paymentEntity?.id === 'string' ? paymentEntity.id.trim() : '';
+
+  if (isSupabaseConfigured() && uid && paymentId && eventName === 'payment.captured') {
+    await updateTableRow('users', uid, {
+      isPro: true,
+      proPlan: planId,
+      proPaymentRef: paymentId,
+      proPlanSource: 'razorpay',
+    }).catch(() => {});
+  }
 
   return {
     statusCode: 200,

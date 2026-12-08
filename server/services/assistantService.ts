@@ -36,12 +36,7 @@ import {
 } from '../../src/utils/nutritionCalculator.ts';
 import { executeStructuredAiTask } from '../ai/orchestrator.ts';
 import { AI_PROMPT_VERSIONS, buildAssistantChatPrompt } from '../ai/prompts.ts';
-import {
-  decodeFirestoreFields,
-  fetchFirestoreDocRest,
-  runFirestoreQueryRest,
-  type FirestoreFields,
-} from '../config/firebaseRest.ts';
+import { getTableRowByKey, queryTableRows } from '../config/supabaseStore.ts';
 import { matchCatalogExercise } from './workoutService.ts';
 
 function isoDateShift(baseIso: string, deltaDays: number): string {
@@ -467,39 +462,18 @@ export function buildPersonalContextFromDocs(input: RawUserContextDocs): Persona
   };
 }
 
-async function queryUserOwnedCollectionRest(
+async function queryUserOwnedCollection(
   collectionId: string,
   fieldPath: string,
   uid: string,
-  limit: number,
-  authHeader?: string
+  limit: number
 ): Promise<Array<Record<string, unknown>>> {
-  if (!authHeader) return [];
   try {
-    const rows = await runFirestoreQueryRest(
-      {
-        from: [{ collectionId }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath },
-            op: 'EQUAL',
-            value: { stringValue: uid },
-          },
-        },
-        limit,
-      },
-      authHeader
+    return await queryTableRows<Record<string, unknown>>(
+      collectionId,
+      [{ col: fieldPath, op: 'eq', val: uid }],
+      limit
     );
-    return rows
-      .filter((r) => Boolean(r.document?.fields))
-      .map((r) => {
-        const docName = r.document?.name || '';
-        const id = docName.split('/').pop() || '';
-        return {
-          id,
-          ...decodeFirestoreFields(r.document?.fields as FirestoreFields),
-        };
-      });
   } catch {
     return [];
   }
@@ -507,11 +481,11 @@ async function queryUserOwnedCollectionRest(
 
 export async function fetchAuthenticatedUserContext(
   uid: string,
-  authHeader?: string,
+  _authHeader?: string,
   localDate?: string
 ): Promise<PersonalContextSnapshot> {
   const [
-    userDoc,
+    profileDoc,
     mealLogs,
     waterLogs,
     ownDietPlans,
@@ -522,16 +496,16 @@ export async function fetchAuthenticatedUserContext(
     progressLogs,
     weeklyCheckIns,
   ] = await Promise.all([
-    authHeader ? fetchFirestoreDocRest('users', uid, authHeader).catch(() => ({ exists: false, fields: {} })) : Promise.resolve({ exists: false, fields: {} }),
-    queryUserOwnedCollectionRest('mealLogs', 'userId', uid, 250, authHeader),
-    queryUserOwnedCollectionRest('waterLogs', 'userId', uid, 30, authHeader),
-    queryUserOwnedCollectionRest('dietPlans', 'ownerId', uid, 30, authHeader),
-    queryUserOwnedCollectionRest('dietPlans', 'clientId', uid, 30, authHeader),
-    queryUserOwnedCollectionRest('workoutPlans', 'ownerId', uid, 30, authHeader),
-    queryUserOwnedCollectionRest('workoutPlans', 'clientId', uid, 30, authHeader),
-    queryUserOwnedCollectionRest('workoutSessions', 'userId', uid, 80, authHeader),
-    queryUserOwnedCollectionRest('progressLogs', 'userId', uid, 80, authHeader),
-    queryUserOwnedCollectionRest('weeklyCheckIns', 'userId', uid, 20, authHeader),
+    getTableRowByKey<Record<string, unknown>>('users', uid).catch(() => null),
+    queryUserOwnedCollection('meal_logs', 'userId', uid, 250),
+    queryUserOwnedCollection('water_logs', 'userId', uid, 30),
+    queryUserOwnedCollection('diet_plans', 'ownerId', uid, 30),
+    queryUserOwnedCollection('diet_plans', 'clientId', uid, 30),
+    queryUserOwnedCollection('workout_plans', 'ownerId', uid, 30),
+    queryUserOwnedCollection('workout_plans', 'clientId', uid, 30),
+    queryUserOwnedCollection('workout_sessions', 'userId', uid, 80),
+    queryUserOwnedCollection('progress_logs', 'userId', uid, 80),
+    queryUserOwnedCollection('weekly_check_ins', 'userId', uid, 20),
   ]);
 
   const dedupeById = (items: Array<Record<string, unknown>>) => {
@@ -544,7 +518,7 @@ export async function fetchAuthenticatedUserContext(
   };
 
   return buildPersonalContextFromDocs({
-    profileDoc: userDoc.exists ? decodeFirestoreFields(userDoc.fields) : null,
+    profileDoc,
     mealLogs,
     waterLogs,
     dietPlans: dedupeById([...ownDietPlans, ...assignedDietPlans]),

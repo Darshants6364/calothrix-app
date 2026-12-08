@@ -31,61 +31,18 @@ import {
 import { executeStructuredAiTask } from '../ai/orchestrator.ts';
 import { AI_PROMPT_VERSIONS, buildWeeklyAdaptivePrompt } from '../ai/prompts.ts';
 import {
-  commitFirestoreWritesRest,
-  decodeFirestoreFields,
-  fetchFirestoreDocRest,
-  firestoreDocResourceName,
-  type FirestoreFields,
-  runFirestoreQueryRest,
-} from '../config/firebaseRest.ts';
+  getTableRowByKey,
+  insertTableRow,
+  queryTableRows,
+  updateTableRow,
+  type TableQueryFilter,
+} from '../config/supabaseStore.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
 import { countRecentWeeklyAiScans, readAppLimitsWithCallerToken } from './aiUsageService.ts';
 import { dispatchInAppNotificationRest } from './notificationService.ts';
 
-function docNameToId(name?: string): string {
-  if (!name) return '';
-  const idx = name.lastIndexOf('/');
-  return idx >= 0 ? name.slice(idx + 1) : name;
-}
-
-function encodeFirestoreValue(val: unknown): Record<string, unknown> {
-  if (val === null || val === undefined) return { nullValue: null };
-  if (typeof val === 'boolean') return { booleanValue: val };
-  if (typeof val === 'number') {
-    if (!Number.isFinite(val)) return { integerValue: '0' };
-    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
-  }
-  if (typeof val === 'string') return { stringValue: val };
-  if (Array.isArray(val)) {
-    return {
-      arrayValue: {
-        values: val.filter((item) => item !== undefined).map((item) => encodeFirestoreValue(item)),
-      },
-    };
-  }
-  if (typeof val === 'object') {
-    return { mapValue: { fields: encodeFirestoreObject(val as Record<string, unknown>) } };
-  }
-  return { stringValue: String(val) };
-}
-
-function encodeFirestoreObject(obj: Record<string, unknown>): FirestoreFields {
-  const fields: FirestoreFields = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined) continue;
-    fields[k] = encodeFirestoreValue(v);
-  }
-  return fields;
-}
-
-function queryFieldEq(fieldPath: string, value: string | boolean) {
-  return {
-    fieldFilter: {
-      field: { fieldPath },
-      op: 'EQUAL',
-      value: typeof value === 'boolean' ? { booleanValue: value } : { stringValue: value },
-    },
-  };
+function queryFieldEq(col: string, val: string | boolean): TableQueryFilter {
+  return { col, op: 'eq', val };
 }
 
 export interface WeeklyAdaptiveRepository {
@@ -134,60 +91,33 @@ export interface WeeklyAdaptiveRepository {
   ): Promise<void>;
 }
 
-async function queryCollectionRest<T>(
-  collectionId: string,
-  filters: Array<Record<string, unknown>>,
-  limit: number,
-  authHeader: string
+async function querySupabaseSafe<T>(
+  table: string,
+  filters: TableQueryFilter[],
+  limit: number
 ): Promise<T[]> {
   try {
-    const rows = await runFirestoreQueryRest(
-      {
-        from: [{ collectionId }],
-        where:
-          filters.length === 1
-            ? filters[0]
-            : { compositeFilter: { op: 'AND', filters } },
-        limit,
-      },
-      authHeader
-    );
-    return rows
-      .filter((r) => Boolean(r.document?.fields))
-      .map((r) => ({
-        id: docNameToId(r.document?.name),
-        ...decodeFirestoreFields(r.document?.fields as FirestoreFields),
-      })) as T[];
+    return await queryTableRows<T>(table, filters, limit);
   } catch {
     return [];
   }
 }
 
-export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
+export function createSupabaseWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
   return {
-    async getUserProfile(uid, authHeader) {
-      if (!authHeader) return null;
-      const snap = await fetchFirestoreDocRest('users', uid, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
-      if (!snap.exists) return null;
-      return { uid, ...(decodeFirestoreFields(snap.fields) as Partial<UserProfile>) };
+    async getUserProfile(uid) {
+      const profile = await getTableRowByKey<Partial<UserProfile>>('users', uid).catch(() => null);
+      if (!profile) return null;
+      return { uid, ...profile };
     },
 
-    async getTrainerLink(trainerId, clientId, authHeader) {
-      if (!authHeader) return null;
+    async getTrainerLink(trainerId, clientId) {
       const linkId = `${trainerId}_${clientId}`;
-      const snap = await fetchFirestoreDocRest('trainerLinks', linkId, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
-      if (!snap.exists) return null;
-      return { id: linkId, ...(decodeFirestoreFields(snap.fields) as Omit<TrainerLink, 'id'>) };
+      const link = await getTableRowByKey<TrainerLink>('trainer_links', linkId).catch(() => null);
+      return link || null;
     },
 
-    async listMealLogs(userId, trainerId, authHeader) {
-      if (!authHeader) return [];
+    async listMealLogs(userId, trainerId) {
       const filters = trainerId
         ? [
             queryFieldEq('userId', userId),
@@ -195,11 +125,10 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
             queryFieldEq('sharedWithTrainer', true),
           ]
         : [queryFieldEq('userId', userId)];
-      return queryCollectionRest<MealLog>('mealLogs', filters, 200, authHeader);
+      return querySupabaseSafe<MealLog>('meal_logs', filters, 200);
     },
 
-    async listWorkoutSessions(userId, trainerId, authHeader) {
-      if (!authHeader) return [];
+    async listWorkoutSessions(userId, trainerId) {
       const filters = trainerId
         ? [
             queryFieldEq('userId', userId),
@@ -207,11 +136,10 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
             queryFieldEq('sharedWithTrainer', true),
           ]
         : [queryFieldEq('userId', userId)];
-      return queryCollectionRest<WorkoutSession>('workoutSessions', filters, 100, authHeader);
+      return querySupabaseSafe<WorkoutSession>('workout_sessions', filters, 100);
     },
 
-    async listProgressLogs(userId, trainerId, authHeader) {
-      if (!authHeader) return [];
+    async listProgressLogs(userId, trainerId) {
       const filters = trainerId
         ? [
             queryFieldEq('userId', userId),
@@ -219,11 +147,10 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
             queryFieldEq('sharedWithTrainer', true),
           ]
         : [queryFieldEq('userId', userId)];
-      return queryCollectionRest<ProgressLog>('progressLogs', filters, 100, authHeader);
+      return querySupabaseSafe<ProgressLog>('progress_logs', filters, 100);
     },
 
-    async listWeeklyCheckIns(userId, trainerId, authHeader) {
-      if (!authHeader) return [];
+    async listWeeklyCheckIns(userId, trainerId) {
       const filters = trainerId
         ? [
             queryFieldEq('userId', userId),
@@ -231,41 +158,31 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
             queryFieldEq('sharedWithTrainer', true),
           ]
         : [queryFieldEq('userId', userId)];
-      return queryCollectionRest<WeeklyCheckIn>('weeklyCheckIns', filters, 20, authHeader);
+      return querySupabaseSafe<WeeklyCheckIn>('weekly_check_ins', filters, 20);
     },
 
-    async listDietPlans(userId, trainerId, authHeader) {
-      if (!authHeader) return [];
+    async listDietPlans(userId, trainerId) {
       const filters = trainerId
         ? [queryFieldEq('trainerId', trainerId), queryFieldEq('clientId', userId)]
         : [queryFieldEq('ownerId', userId)];
-      return queryCollectionRest<DietPlan>('dietPlans', filters, 25, authHeader);
+      return querySupabaseSafe<DietPlan>('diet_plans', filters, 25);
     },
 
-    async listWorkoutPlans(userId, trainerId, authHeader) {
-      if (!authHeader) return [];
+    async listWorkoutPlans(userId, trainerId) {
       const filters = trainerId
         ? [queryFieldEq('trainerId', trainerId), queryFieldEq('clientId', userId)]
         : [queryFieldEq('ownerId', userId)];
-      return queryCollectionRest<WorkoutPlan>('workoutPlans', filters, 25, authHeader);
+      return querySupabaseSafe<WorkoutPlan>('workout_plans', filters, 25);
     },
 
-    async getWeeklySummary(summaryId, authHeader) {
-      if (!authHeader) return null;
-      const snap = await fetchFirestoreDocRest('weeklySummaries', summaryId, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
-      if (!snap.exists) return null;
-      return { id: summaryId, ...(decodeFirestoreFields(snap.fields) as Omit<WeeklySummaryRecord, 'id'>) };
+    async getWeeklySummary(summaryId) {
+      return getTableRowByKey<WeeklySummaryRecord>('weekly_summaries', summaryId).catch(() => null);
     },
 
-    async saveWeeklySummary(summary, authHeader) {
-      if (!authHeader) throw new Error('Authentication required to persist weekly summary.');
-      const existing = await fetchFirestoreDocRest('weeklySummaries', summary.id, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
+    async saveWeeklySummary(summary) {
+      const existing = await getTableRowByKey<WeeklySummaryRecord>('weekly_summaries', summary.id).catch(
+        () => null
+      );
       const cleanRecord: Record<string, unknown> = { ...summary };
       delete cleanRecord.id;
       delete cleanRecord.createdAt;
@@ -279,50 +196,22 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
         'previousPeriodStart',
         'previousPeriodEnd',
       ]);
-      const fieldsToWrite = existing.exists
-        ? Object.fromEntries(
-            Object.entries(cleanRecord).filter(([k]) => !IMMUTABLE_SUMMARY_FIELDS.has(k))
-          )
-        : cleanRecord;
-      const encodedFields = encodeFirestoreObject(fieldsToWrite);
 
-      const updateTransforms = existing.exists
-        ? [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]
-        : [
-            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ];
-
-      const writeOp: Record<string, unknown> = {
-        update: {
-          name: firestoreDocResourceName(`weeklySummaries/${summary.id}`),
-          fields: encodedFields,
-        },
-        updateTransforms,
-        currentDocument: { exists: existing.exists },
-      };
-      if (existing.exists) {
-        writeOp.updateMask = { fieldPaths: Object.keys(encodedFields) };
-      }
-
-      const res = await commitFirestoreWritesRest([writeOp], authHeader);
-      if (!res.ok) {
-        throw new Error(`Could not save weeklySummaries/${summary.id}: ${res.status} ${res.errorText}`);
+      if (existing) {
+        const patch = Object.fromEntries(
+          Object.entries(cleanRecord).filter(([k]) => !IMMUTABLE_SUMMARY_FIELDS.has(k))
+        );
+        await updateTableRow('weekly_summaries', summary.id, patch);
+      } else {
+        await insertTableRow('weekly_summaries', cleanRecord, summary.id);
       }
     },
 
-    async getDietPlan(planId, authHeader) {
-      if (!authHeader) return null;
-      const snap = await fetchFirestoreDocRest('dietPlans', planId, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
-      if (!snap.exists) return null;
-      return { id: planId, ...(decodeFirestoreFields(snap.fields) as Omit<DietPlan, 'id'>) };
+    async getDietPlan(planId) {
+      return getTableRowByKey<DietPlan>('diet_plans', planId).catch(() => null);
     },
 
-    async saveDietPlan(plan, existingId, authHeader) {
-      if (!authHeader) throw new Error('Authentication required to save diet plan.');
+    async saveDietPlan(plan, existingId) {
       const planId = existingId || `diet_adp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const clean: Record<string, unknown> = { ...plan };
       delete clean.id;
@@ -330,44 +219,18 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
       delete clean.updatedAt;
       if (existingId) {
         delete clean.ownerId;
-      }
-      const encodedFields = encodeFirestoreObject(clean);
-      const updateTransforms = existingId
-        ? [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]
-        : [
-            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ];
-      const writeOp: Record<string, unknown> = {
-        update: {
-          name: firestoreDocResourceName(`dietPlans/${planId}`),
-          fields: encodedFields,
-        },
-        updateTransforms,
-        currentDocument: { exists: Boolean(existingId) },
-      };
-      if (existingId) {
-        writeOp.updateMask = { fieldPaths: Object.keys(encodedFields) };
-      }
-      const res = await commitFirestoreWritesRest([writeOp], authHeader);
-      if (!res.ok) {
-        throw new Error(`Could not save dietPlans/${planId}: ${res.status} ${res.errorText}`);
+        await updateTableRow('diet_plans', planId, clean);
+      } else {
+        await insertTableRow('diet_plans', clean, planId);
       }
       return planId;
     },
 
-    async getWorkoutPlan(planId, authHeader) {
-      if (!authHeader) return null;
-      const snap = await fetchFirestoreDocRest('workoutPlans', planId, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
-      if (!snap.exists) return null;
-      return { id: planId, ...(decodeFirestoreFields(snap.fields) as Omit<WorkoutPlan, 'id'>) };
+    async getWorkoutPlan(planId) {
+      return getTableRowByKey<WorkoutPlan>('workout_plans', planId).catch(() => null);
     },
 
-    async saveWorkoutPlan(plan, existingId, authHeader) {
-      if (!authHeader) throw new Error('Authentication required to save workout plan.');
+    async saveWorkoutPlan(plan, existingId) {
       const planId = existingId || `wp_adp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const clean: Record<string, unknown> = { ...plan };
       delete clean.id;
@@ -375,88 +238,28 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
       delete clean.updatedAt;
       if (existingId) {
         delete clean.ownerId;
-      }
-      const encodedFields = encodeFirestoreObject(clean);
-      const updateTransforms = existingId
-        ? [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }]
-        : [
-            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ];
-      const writeOp: Record<string, unknown> = {
-        update: {
-          name: firestoreDocResourceName(`workoutPlans/${planId}`),
-          fields: encodedFields,
-        },
-        updateTransforms,
-        currentDocument: { exists: Boolean(existingId) },
-      };
-      if (existingId) {
-        writeOp.updateMask = { fieldPaths: Object.keys(encodedFields) };
-      }
-      const res = await commitFirestoreWritesRest([writeOp], authHeader);
-      if (!res.ok) {
-        throw new Error(`Could not save workoutPlans/${planId}: ${res.status} ${res.errorText}`);
+        await updateTableRow('workout_plans', planId, clean);
+      } else {
+        await insertTableRow('workout_plans', clean, planId);
       }
       return planId;
     },
 
-    async updateUserMacros(uid, macros, authHeader) {
-      if (!authHeader) return;
-      const res = await commitFirestoreWritesRest(
-        [
-          {
-            update: {
-              name: firestoreDocResourceName(`users/${uid}`),
-              fields: encodeFirestoreObject({
-                calorieTarget: Math.round(macros.calorieTarget),
-                proteinTarget: Math.round(macros.proteinTarget),
-                carbsTarget: Math.round(macros.carbsTarget),
-                fatTarget: Math.round(macros.fatTarget),
-                fiberTargetG: Math.round(macros.fiberTargetG),
-              }),
-            },
-            updateMask: {
-              fieldPaths: [
-                'calorieTarget',
-                'proteinTarget',
-                'carbsTarget',
-                'fatTarget',
-                'fiberTargetG',
-              ],
-            },
-            updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-            currentDocument: { exists: true },
-          },
-        ],
-        authHeader
-      );
-      if (!res.ok) {
-        throw new Error(`Could not update user macro targets: ${res.status}`);
-      }
+    async updateUserMacros(uid, macros) {
+      await updateTableRow('users', uid, {
+        calorieTarget: Math.round(macros.calorieTarget),
+        proteinTarget: Math.round(macros.proteinTarget),
+        carbsTarget: Math.round(macros.carbsTarget),
+        fatTarget: Math.round(macros.fatTarget),
+        fiberTargetG: Math.round(macros.fiberTargetG),
+      });
     },
 
-    async createPlanRevision(revision, authHeader) {
-      if (!authHeader) throw new Error('Authentication required to create plan revision.');
+    async createPlanRevision(revision) {
       const revId = `rev_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const clean: Record<string, unknown> = { ...revision };
       delete clean.createdAt;
-      const res = await commitFirestoreWritesRest(
-        [
-          {
-            update: {
-              name: firestoreDocResourceName(`planRevisions/${revId}`),
-              fields: encodeFirestoreObject(clean),
-            },
-            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-            currentDocument: { exists: false },
-          },
-        ],
-        authHeader
-      );
-      if (!res.ok) {
-        throw new Error(`Could not save planRevisions/${revId}: ${res.status}`);
-      }
+      await insertTableRow('plan_revisions', clean, revId);
       return revId;
     },
 
@@ -471,11 +274,12 @@ export function createRestWeeklyAdaptiveRepository(): WeeklyAdaptiveRepository {
     },
 
     async sendNotification(params, authHeader) {
-      if (!authHeader) return;
       await dispatchInAppNotificationRest({ authHeader, input: params }).catch(() => {});
     },
   };
 }
+
+export const createRestWeeklyAdaptiveRepository = createSupabaseWeeklyAdaptiveRepository;
 
 export interface WeeklyAdaptiveServiceDeps {
   repository?: WeeklyAdaptiveRepository;

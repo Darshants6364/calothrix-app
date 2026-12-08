@@ -1,11 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useApp } from '../../context/AppContext.tsx';
 import { calculateMacroTargets } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
 import { trackEvent } from '../../lib/analytics.ts';
-import { db } from '../../lib/firebase.ts';
+import { supabase } from '../../lib/supabase.ts';
 import { generateWeeklySummaryWithAI } from '../../services/aiService.ts';
 import {
   createBillingOrderApi,
@@ -204,14 +203,13 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
     setAiLoading(true);
     try {
       if (!profile?.isPro && typeof limits.freeAiScansPerWeek === 'number') {
-        const scansSnap = await getDocs(
-          query(collection(db, 'ai_scans'), where('userId', '==', firebaseUser.uid))
-        );
-        const weekCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        const recentCount = scansSnap.docs.filter((d) => {
-          const ts = d.data().createdAt as { toMillis?: () => number } | undefined;
-          return ts?.toMillis ? ts.toMillis() >= weekCutoffMs : true;
-        }).length;
+        const weekCutoffIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: scanRows } = await supabase
+          .from('ai_scans')
+          .select('id, created_at')
+          .eq('user_id', firebaseUser.uid)
+          .gte('created_at', weekCutoffIso);
+        const recentCount = Array.isArray(scanRows) ? scanRows.length : 0;
         if (recentCount >= limits.freeAiScansPerWeek) {
           showToast(
             `Weekly free AI limit reached (${limits.freeAiScansPerWeek}/week). Upgrade to Pro for unlimited AI insights.`,
@@ -268,18 +266,28 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
   const handleSaveMeasurements = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
-    await createProgressLog({
-      userId: firebaseUser.uid,
-      trainerId: activeLink?.trainerId || '',
-      sharedWithTrainer: Boolean(activeLink?.shareWeight),
-      logDate: todayDateIso(),
-      weightKg: latestWeight,
-      waistCm: waistInput ? Number(waistInput) : latestMeasurement?.waistCm,
-      chestCm: chestInput ? Number(chestInput) : latestMeasurement?.chestCm,
-      armsCm: armsInput ? Number(armsInput) : latestMeasurement?.armsCm,
-    });
-    setMeasureOpen(false);
-    showToast('Measurements updated', 'success');
+    const parseOptCm = (raw: string, fallback?: number) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return fallback;
+      const n = Number(trimmed);
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
+    try {
+      await createProgressLog({
+        userId: firebaseUser.uid,
+        trainerId: activeLink?.trainerId || '',
+        sharedWithTrainer: Boolean(activeLink?.shareWeight),
+        logDate: todayDateIso(),
+        weightKg: Number.isFinite(latestWeight) && latestWeight > 0 ? latestWeight : 70,
+        waistCm: parseOptCm(waistInput, latestMeasurement?.waistCm),
+        chestCm: parseOptCm(chestInput, latestMeasurement?.chestCm),
+        armsCm: parseOptCm(armsInput, latestMeasurement?.armsCm),
+      });
+      setMeasureOpen(false);
+      showToast('Measurements updated', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update measurements.', 'error');
+    }
   };
 
   return (

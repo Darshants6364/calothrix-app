@@ -1,13 +1,10 @@
-import type { NotificationCategory, NotificationPrefs } from '../../src/types/calotrix.ts';
+import type { NotificationCategory, NotificationPrefs, UserProfile } from '../../src/types/calotrix.ts';
 import { clampString, isSafeFirestoreId } from '../../src/shared/contracts/index.ts';
 import {
-  commitFirestoreWritesRest,
-  fetchFirestoreDocRest,
-  firestoreDocResourceName,
-  parseFirestoreBool,
-  parseFirestoreInt,
-  parseFirestoreTimestampIso,
-} from '../config/firebaseRest.ts';
+  getTableRowByKey,
+  insertTableRow,
+  upsertTableRow,
+} from '../config/supabaseStore.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
 
 export interface NotificationDispatchInput {
@@ -30,7 +27,7 @@ export function isCategoryAllowedByPrefs(
 }
 
 export async function dispatchInAppNotificationRest(params: {
-  authHeader: string;
+  authHeader?: string;
   input: NotificationDispatchInput;
 }): Promise<{ dispatched: boolean; notificationId?: string; reason?: string }> {
   const { authHeader, input } = params;
@@ -62,34 +59,23 @@ export async function dispatchInAppNotificationRest(params: {
     }
   }
 
-  const recipientDoc = await fetchFirestoreDocRest('users', input.userId, authHeader).catch(() => ({
-    exists: false,
-    fields: {} as Record<string, Record<string, unknown>>,
-  }));
-  const prefsMap = (recipientDoc.fields?.notificationPrefs as { mapValue?: { fields?: Record<string, Record<string, unknown>> } } | undefined)
-    ?.mapValue?.fields;
-  if (prefsMap && input.category !== 'system') {
-    const allowed = parseFirestoreBool(prefsMap[input.category]);
-    if (allowed === false) {
-      return { dispatched: false, reason: 'recipient_opted_out' };
-    }
+  const recipient = await getTableRowByKey<UserProfile>('users', input.userId).catch(() => null);
+  if (recipient?.notificationPrefs && !isCategoryAllowedByPrefs(recipient.notificationPrefs, input.category)) {
+    return { dispatched: false, reason: 'recipient_opted_out' };
   }
 
-  const rateDoc = await fetchFirestoreDocRest(
-    'notificationRateLimits',
-    input.senderId,
-    authHeader
-  ).catch(() => ({
-    exists: false,
-    fields: {} as Record<string, Record<string, unknown>>,
-  }));
+  const rateDoc = await getTableRowByKey<{
+    senderId?: string;
+    windowStart?: string;
+    count?: number;
+  }>('notification_rate_limits', input.senderId).catch(() => null);
 
   let nextCount = 1;
   let resetWindow = true;
   let existingWindowStartIso = '';
-  if (rateDoc.exists) {
-    existingWindowStartIso = parseFirestoreTimestampIso(rateDoc.fields?.windowStart);
-    const existingCount = parseFirestoreInt(rateDoc.fields?.count) || 0;
+  if (rateDoc) {
+    existingWindowStartIso = typeof rateDoc.windowStart === 'string' ? rateDoc.windowStart : '';
+    const existingCount = typeof rateDoc.count === 'number' ? rateDoc.count : 0;
     const wsMs = existingWindowStartIso ? Date.parse(existingWindowStartIso) : 0;
     if (wsMs > 0 && Date.now() - wsMs < 55_000) {
       resetWindow = false;
@@ -101,56 +87,35 @@ export async function dispatchInAppNotificationRest(params: {
   }
 
   const notificationId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const fields: Record<string, unknown> = {
-    userId: { stringValue: input.userId },
-    senderId: { stringValue: input.senderId },
-    category: { stringValue: input.category },
-    title: { stringValue: title },
-    body: { stringValue: body },
-    read: { booleanValue: false },
+  const nowIso = new Date().toISOString();
+  const notifRow: Record<string, unknown> = {
+    userId: input.userId,
+    senderId: input.senderId,
+    category: input.category,
+    title,
+    body,
+    read: false,
+    ...(input.targetView ? { targetView: clampString(input.targetView, 60) } : {}),
+    ...(input.relatedId && isSafeFirestoreId(input.relatedId) ? { relatedId: input.relatedId } : {}),
   };
-  if (input.targetView) {
-    fields.targetView = { stringValue: clampString(input.targetView, 60) };
-  }
-  if (input.relatedId && isSafeFirestoreId(input.relatedId)) {
-    fields.relatedId = { stringValue: input.relatedId };
-  }
 
-  const rateFields: Record<string, unknown> = {
-    senderId: { stringValue: input.senderId },
-    count: { integerValue: String(nextCount) },
-  };
-  const rateTransforms: Array<Record<string, unknown>> = [
-    { fieldPath: 'lastSentAt', setToServerValue: 'REQUEST_TIME' },
-  ];
-  if (resetWindow || !existingWindowStartIso) {
-    rateTransforms.push({ fieldPath: 'windowStart', setToServerValue: 'REQUEST_TIME' });
-  } else {
-    rateFields.windowStart = { timestampValue: existingWindowStartIso };
-  }
+  const windowStartToSave =
+    !resetWindow && existingWindowStartIso ? existingWindowStartIso : nowIso;
 
-  const writes: Array<Record<string, unknown>> = [
-    {
-      update: {
-        name: firestoreDocResourceName(`notifications/${notificationId}`),
-        fields,
+  try {
+    await insertTableRow('notifications', notifRow, notificationId);
+    await upsertTableRow(
+      'notification_rate_limits',
+      {
+        senderId: input.senderId,
+        windowStart: windowStartToSave,
+        count: nextCount,
       },
-      updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-      currentDocument: { exists: false },
-    },
-    {
-      update: {
-        name: firestoreDocResourceName(`notificationRateLimits/${input.senderId}`),
-        fields: rateFields,
-      },
-      updateTransforms: rateTransforms,
-      ...(rateDoc.exists ? { currentDocument: { exists: true } } : {}),
-    },
-  ];
-
-  const committed = await commitFirestoreWritesRest(writes, authHeader);
-  if (!committed.ok) {
+      input.senderId
+    );
+  } catch {
     return { dispatched: false, reason: 'commit_rejected' };
   }
+
   return { dispatched: true, notificationId };
 }

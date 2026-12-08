@@ -331,57 +331,69 @@ export const ClientNutritionView: React.FC<{
 
   const handleQuickLogRec = async (rec: SmartMealRecommendation) => {
     if (!firebaseUser) return;
-    await createMealLog({
-      userId: firebaseUser.uid,
-      trainerId: activeLink?.trainerId || '',
-      sharedWithTrainer: Boolean(activeLink?.shareFood),
-      logDate: today,
-      mealSlot: smartRecSlot,
-      matchedFoodId: rec.foodId,
-      foodName: rec.name,
-      servingLabel: rec.servingLabel,
-      quantity: 1,
-      calories: rec.calories,
-      protein: rec.protein,
-      carbs: rec.carbs,
-      fat: rec.fat,
-      fiber: rec.fiber,
-      preparationState: rec.preparationState,
-      reliabilityLabel: rec.reliabilityLabel,
-      isEstimate: rec.isEstimate,
-      source: rec.kind === 'saved_meal' ? 'saved_meal' : rec.kind === 'recipe' ? 'recipe' : 'manual',
-      status: 'logged',
-    });
-    showToast(`Logged ${rec.name} (${rec.calories} kcal)`, 'success');
+    try {
+      await createMealLog({
+        userId: firebaseUser.uid,
+        trainerId: activeLink?.trainerId || '',
+        sharedWithTrainer: Boolean(activeLink?.shareFood),
+        logDate: today,
+        mealSlot: smartRecSlot,
+        matchedFoodId: rec.foodId,
+        foodName: rec.name,
+        servingLabel: rec.servingLabel,
+        quantity: 1,
+        calories: rec.calories,
+        protein: rec.protein,
+        carbs: rec.carbs,
+        fat: rec.fat,
+        fiber: rec.fiber,
+        preparationState: rec.preparationState,
+        reliabilityLabel: rec.reliabilityLabel,
+        isEstimate: rec.isEstimate,
+        source: rec.kind === 'saved_meal' ? 'saved_meal' : rec.kind === 'recipe' ? 'recipe' : 'manual',
+        status: 'logged',
+      });
+      showToast(`Logged ${rec.name} (${rec.calories} kcal)`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not log meal.', 'error');
+    }
   };
 
   const handleDeleteLog = async (item: MealLog) => {
-    await deleteMealLog(item.id);
-    showToast(`Removed ${item.foodName}`, 'info', async () => {
-      if (!firebaseUser) return;
-      await createMealLog({
-        userId: firebaseUser.uid,
-        trainerId: item.trainerId || '',
-        sharedWithTrainer: Boolean(item.sharedWithTrainer),
-        logDate: item.logDate,
-        mealSlot: item.mealSlot,
-        slotLabel: item.slotLabel,
-        mealTime: item.mealTime,
-        foodName: item.foodName,
-        servingLabel: item.servingLabel,
-        quantity: item.quantity,
-        calories: item.calories,
-        protein: item.protein,
-        carbs: item.carbs,
-        fat: item.fat,
-        source: item.source,
-        status: item.status,
-        isEstimate: item.isEstimate,
-        matchedFoodId: item.matchedFoodId,
-        replacedPlannedFood: item.replacedPlannedFood,
-        photoUrl: item.photoUrl,
+    try {
+      await deleteMealLog(item.id);
+      showToast(`Removed ${item.foodName}`, 'info', async () => {
+        if (!firebaseUser) return;
+        try {
+          await createMealLog({
+            userId: firebaseUser.uid,
+            trainerId: item.trainerId || '',
+            sharedWithTrainer: Boolean(item.sharedWithTrainer),
+            logDate: item.logDate,
+            mealSlot: item.mealSlot,
+            slotLabel: item.slotLabel,
+            mealTime: item.mealTime,
+            foodName: item.foodName,
+            servingLabel: item.servingLabel,
+            quantity: item.quantity,
+            calories: item.calories,
+            protein: item.protein,
+            carbs: item.carbs,
+            fat: item.fat,
+            source: item.source,
+            status: item.status,
+            isEstimate: item.isEstimate,
+            matchedFoodId: item.matchedFoodId,
+            replacedPlannedFood: item.replacedPlannedFood,
+            photoUrl: item.photoUrl,
+          });
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Could not restore meal.', 'error');
+        }
       });
-    });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete meal.', 'error');
+    }
   };
 
   const handleSaveSlots = async () => {
@@ -391,7 +403,7 @@ export const ClientNutritionView: React.FC<{
       const cleaned = draftSlots.slice(0, 10).map((s) => ({
         id: toSlotSlug(s.id || s.label),
         label: s.label.trim().slice(0, 40) || 'Meal',
-        timeLabel: s.timeLabel.trim().slice(0, 24) || '12:00 pm',
+        timeLabel: s.timeLabel.trim().slice(0, 20) || '12:00 pm',
       }));
       await updateUserProfile(firebaseUser.uid, { mealSlots: cleaned });
       setSlotEditorOpen(false);
@@ -1127,25 +1139,29 @@ export const ClientNutritionView: React.FC<{
                         type="button"
                         onClick={async () => {
                           if (!firebaseUser) return;
-                          await createMealLog({
-                            userId: firebaseUser.uid,
-                            trainerId: activeLink?.trainerId || '',
-                            sharedWithTrainer: Boolean(activeLink?.shareFood),
-                            logDate: today,
-                            mealSlot: slotMeta.id,
-                            slotLabel: slotMeta.label,
-                            mealTime: plannedMeal.timeLabel || slotMeta.timeLabel,
-                            foodName: plannedMeal.summary,
-                            servingLabel: 'Coach plan',
-                            quantity: 1,
-                            calories: plannedMeal.calories,
-                            protein: plannedMeal.protein,
-                            carbs: plannedMeal.carbs,
-                            fat: plannedMeal.fat,
-                            source: 'coach_plan',
-                            status: 'eaten',
-                          });
-                          showToast(`Logged ${slotMeta.label} from plan`, 'success');
+                          try {
+                            await createMealLog({
+                              userId: firebaseUser.uid,
+                              trainerId: activeLink?.trainerId || '',
+                              sharedWithTrainer: Boolean(activeLink?.shareFood),
+                              logDate: today,
+                              mealSlot: slotMeta.id,
+                              slotLabel: slotMeta.label,
+                              mealTime: plannedMeal.timeLabel || slotMeta.timeLabel,
+                              foodName: plannedMeal.summary,
+                              servingLabel: 'Coach plan',
+                              quantity: 1,
+                              calories: plannedMeal.calories,
+                              protein: plannedMeal.protein,
+                              carbs: plannedMeal.carbs,
+                              fat: plannedMeal.fat,
+                              source: 'coach_plan',
+                              status: 'eaten',
+                            });
+                            showToast(`Logged ${slotMeta.label} from plan`, 'success');
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : 'Could not log planned meal.', 'error');
+                          }
                         }}
                         className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold shrink-0"
                       >
@@ -1179,38 +1195,42 @@ export const ClientNutritionView: React.FC<{
                                 type="button"
                                 onClick={async () => {
                                   if (!firebaseUser) return;
-                                  await createMealLog({
-                                    userId: firebaseUser.uid,
-                                    trainerId: activeLink?.trainerId || '',
-                                    sharedWithTrainer: Boolean(activeLink?.shareFood),
-                                    logDate: today,
-                                    mealSlot: slotMeta.id,
-                                    slotLabel: slotMeta.label,
-                                    mealTime: plannedMeal.timeLabel || slotMeta.timeLabel,
-                                    foodName: alt,
-                                    servingLabel: 'Coach alternative',
-                                    quantity: 1,
-                                    calories: plannedMeal.calories,
-                                    protein: plannedMeal.protein,
-                                    carbs: plannedMeal.carbs,
-                                    fat: plannedMeal.fat,
-                                    fiber:
-                                      plannedMeal.fiber ??
-                                      estimateFoodFiberG({
-                                        name: alt,
-                                        servingLabel: '1 serving',
-                                        calories: plannedMeal.calories,
-                                        protein: plannedMeal.protein,
-                                        carbs: plannedMeal.carbs,
-                                        fat: plannedMeal.fat,
-                                      }),
-                                    source: 'coach_plan',
-                                    status: 'swapped',
-                                    isEstimate: true,
-                                    reliabilityLabel: 'ai_estimate',
-                                    replacedPlannedFood: plannedMeal.summary,
-                                  });
-                                  showToast(`Swapped ${slotMeta.label} to ${alt}`, 'success');
+                                  try {
+                                    await createMealLog({
+                                      userId: firebaseUser.uid,
+                                      trainerId: activeLink?.trainerId || '',
+                                      sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                      logDate: today,
+                                      mealSlot: slotMeta.id,
+                                      slotLabel: slotMeta.label,
+                                      mealTime: plannedMeal.timeLabel || slotMeta.timeLabel,
+                                      foodName: alt,
+                                      servingLabel: 'Coach alternative',
+                                      quantity: 1,
+                                      calories: plannedMeal.calories,
+                                      protein: plannedMeal.protein,
+                                      carbs: plannedMeal.carbs,
+                                      fat: plannedMeal.fat,
+                                      fiber:
+                                        plannedMeal.fiber ??
+                                        estimateFoodFiberG({
+                                          name: alt,
+                                          servingLabel: '1 serving',
+                                          calories: plannedMeal.calories,
+                                          protein: plannedMeal.protein,
+                                          carbs: plannedMeal.carbs,
+                                          fat: plannedMeal.fat,
+                                        }),
+                                      source: 'coach_plan',
+                                      status: 'swapped',
+                                      isEstimate: true,
+                                      reliabilityLabel: 'ai_estimate',
+                                      replacedPlannedFood: plannedMeal.summary,
+                                    });
+                                    showToast(`Swapped ${slotMeta.label} to ${alt}`, 'success');
+                                  } catch (err) {
+                                    showToast(err instanceof Error ? err.message : 'Could not log swap.', 'error');
+                                  }
                                 }}
                                 className="px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm hover:border-light-primary dark:hover:border-dark-primary"
                               >
@@ -1557,80 +1577,88 @@ export const ClientFoodSearchView: React.FC<{
     }
   ) => {
     if (!firebaseUser) return;
-    const isSwap = Boolean(mealSwapContext && mealSwapContext.slot === slot);
-    const fiberVal =
-      typeof food.fiber === 'number'
-        ? food.fiber
-        : estimateFoodFiberG({
-            name: food.name,
-            servingLabel: food.servingLabel,
-            servingGrams: food.grams || 100,
-            calories: food.calories,
-            protein: food.protein,
-            carbs: food.carbs,
-            fat: food.fat,
-          });
-    await createMealLog({
-      userId: firebaseUser.uid,
-      trainerId: activeLink?.trainerId || '',
-      sharedWithTrainer: Boolean(activeLink?.shareFood),
-      logDate: selectedDate || todayDateIso(),
-      mealSlot: slot,
-      slotLabel: currentSlotMeta?.label,
-      mealTime: currentSlotMeta?.timeLabel,
-      foodName: food.name,
-      servingLabel: food.servingLabel,
-      ...(food.grams !== undefined ? { grams: food.grams } : {}),
-      quantity: 1,
-      calories: food.calories,
-      protein: food.protein,
-      carbs: food.carbs,
-      fat: food.fat,
-      fiber: fiberVal,
-      preparationState: food.preparationState || inferPreparationState(food.name),
-      reliabilityLabel:
-        food.reliabilityLabel || (food.isEstimate ? 'ai_estimate' : 'verified_catalog'),
-      source: food.source || 'manual',
-      status: isSwap ? 'swapped' : 'logged',
-      ...(food.isEstimate !== undefined ? { isEstimate: food.isEstimate } : {}),
-      ...(food.id ? { matchedFoodId: food.id } : {}),
-      ...(isSwap && mealSwapContext ? { replacedPlannedFood: mealSwapContext.plannedFood } : {}),
-    });
-    if (isSwap) setMealSwapContext(null);
-    showToast(`Added ${food.name} to ${currentSlotMeta?.label || slot}`, 'success');
-    setCurrentView('client_nutrition');
+    try {
+      const isSwap = Boolean(mealSwapContext && mealSwapContext.slot === slot);
+      const fiberVal =
+        typeof food.fiber === 'number'
+          ? food.fiber
+          : estimateFoodFiberG({
+              name: food.name,
+              servingLabel: food.servingLabel,
+              servingGrams: food.grams || 100,
+              calories: food.calories,
+              protein: food.protein,
+              carbs: food.carbs,
+              fat: food.fat,
+            });
+      await createMealLog({
+        userId: firebaseUser.uid,
+        trainerId: activeLink?.trainerId || '',
+        sharedWithTrainer: Boolean(activeLink?.shareFood),
+        logDate: selectedDate || todayDateIso(),
+        mealSlot: slot,
+        slotLabel: currentSlotMeta?.label,
+        mealTime: currentSlotMeta?.timeLabel,
+        foodName: food.name,
+        servingLabel: food.servingLabel,
+        ...(food.grams !== undefined ? { grams: food.grams } : {}),
+        quantity: 1,
+        calories: food.calories,
+        protein: food.protein,
+        carbs: food.carbs,
+        fat: food.fat,
+        fiber: fiberVal,
+        preparationState: food.preparationState || inferPreparationState(food.name),
+        reliabilityLabel:
+          food.reliabilityLabel || (food.isEstimate ? 'ai_estimate' : 'verified_catalog'),
+        source: food.source || 'manual',
+        status: isSwap ? 'swapped' : 'logged',
+        ...(food.isEstimate !== undefined ? { isEstimate: food.isEstimate } : {}),
+        ...(food.id ? { matchedFoodId: food.id } : {}),
+        ...(isSwap && mealSwapContext ? { replacedPlannedFood: mealSwapContext.plannedFood } : {}),
+      });
+      if (isSwap) setMealSwapContext(null);
+      showToast(`Added ${food.name} to ${currentSlotMeta?.label || slot}`, 'success');
+      setCurrentView('client_nutrition');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not log food.', 'error');
+    }
   };
 
   const handleLogSavedMeal = async (meal: SavedMeal) => {
     if (!firebaseUser || meal.items.length === 0) return;
-    const isSwap = Boolean(mealSwapContext && mealSwapContext.slot === slot);
-    await Promise.all(
-      meal.items.map((it) =>
-        createMealLog({
-          userId: firebaseUser.uid,
-          trainerId: activeLink?.trainerId || '',
-          sharedWithTrainer: Boolean(activeLink?.shareFood),
-          logDate: selectedDate || todayDateIso(),
-          mealSlot: slot,
-          slotLabel: currentSlotMeta?.label,
-          mealTime: currentSlotMeta?.timeLabel,
-          foodName: it.foodName,
-          servingLabel: it.servingLabel,
-          quantity: it.quantity || 1,
-          calories: it.calories,
-          protein: it.protein,
-          carbs: it.carbs,
-          fat: it.fat,
-          source: 'saved_meal',
-          status: isSwap ? 'swapped' : 'logged',
-          ...(it.foodId ? { matchedFoodId: it.foodId } : {}),
-          ...(isSwap && mealSwapContext ? { replacedPlannedFood: mealSwapContext.plannedFood } : {}),
-        })
-      )
-    );
-    if (isSwap) setMealSwapContext(null);
-    showToast(`Logged saved meal "${meal.name}" (${meal.totalCalories} kcal)`, 'success');
-    setCurrentView('client_nutrition');
+    try {
+      const isSwap = Boolean(mealSwapContext && mealSwapContext.slot === slot);
+      await Promise.all(
+        meal.items.map((it) =>
+          createMealLog({
+            userId: firebaseUser.uid,
+            trainerId: activeLink?.trainerId || '',
+            sharedWithTrainer: Boolean(activeLink?.shareFood),
+            logDate: selectedDate || todayDateIso(),
+            mealSlot: slot,
+            slotLabel: currentSlotMeta?.label,
+            mealTime: currentSlotMeta?.timeLabel,
+            foodName: it.foodName,
+            servingLabel: it.servingLabel,
+            quantity: it.quantity || 1,
+            calories: it.calories,
+            protein: it.protein,
+            carbs: it.carbs,
+            fat: it.fat,
+            source: 'saved_meal',
+            status: isSwap ? 'swapped' : 'logged',
+            ...(it.foodId ? { matchedFoodId: it.foodId } : {}),
+            ...(isSwap && mealSwapContext ? { replacedPlannedFood: mealSwapContext.plannedFood } : {}),
+          })
+        )
+      );
+      if (isSwap) setMealSwapContext(null);
+      showToast(`Logged saved meal "${meal.name}" (${meal.totalCalories} kcal)`, 'success');
+      setCurrentView('client_nutrition');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not log saved meal.', 'error');
+    }
   };
 
   const handleSaveNewPreset = async (e: React.FormEvent) => {
@@ -1670,35 +1698,39 @@ export const ClientFoodSearchView: React.FC<{
 
   const handleStarFood = async (food: FoodItem) => {
     if (!firebaseUser) return;
-    if (food.ownerId === firebaseUser.uid) {
-      await toggleFoodFavorite(food.id, !food.isFavorite);
-      showToast(food.isFavorite ? 'Removed from favorites' : 'Saved to favorites', 'info');
-      return;
+    try {
+      if (food.ownerId === firebaseUser.uid) {
+        await toggleFoodFavorite(food.id, !food.isFavorite);
+        showToast(food.isFavorite ? 'Removed from favorites' : 'Saved to favorites', 'info');
+        return;
+      }
+      const existingCustom = customFoods.find(
+        (f) => f.name.toLowerCase() === food.name.toLowerCase()
+      );
+      if (existingCustom) {
+        await toggleFoodFavorite(existingCustom.id, !existingCustom.isFavorite);
+      } else {
+        await createCustomFood({
+          ownerId: firebaseUser.uid,
+          name: food.name,
+          brand: food.brand,
+          servingLabel: food.servingLabel,
+          servingGrams: food.servingGrams,
+          calories: food.calories,
+          protein: food.protein,
+          carbs: food.carbs,
+          fat: food.fat,
+          per100g: food.per100g,
+          householdMeasures: food.householdMeasures,
+          category: food.category,
+          barcode: food.barcode,
+          isFavorite: true,
+        });
+      }
+      showToast(`Saved ${food.name} to favorites`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update favorites.', 'error');
     }
-    const existingCustom = customFoods.find(
-      (f) => f.name.toLowerCase() === food.name.toLowerCase()
-    );
-    if (existingCustom) {
-      await toggleFoodFavorite(existingCustom.id, !existingCustom.isFavorite);
-    } else {
-      await createCustomFood({
-        ownerId: firebaseUser.uid,
-        name: food.name,
-        brand: food.brand,
-        servingLabel: food.servingLabel,
-        servingGrams: food.servingGrams,
-        calories: food.calories,
-        protein: food.protein,
-        carbs: food.carbs,
-        fat: food.fat,
-        per100g: food.per100g,
-        householdMeasures: food.householdMeasures,
-        category: food.category,
-        barcode: food.barcode,
-        isFavorite: true,
-      });
-    }
-    showToast(`Saved ${food.name} to favorites`, 'success');
   };
 
   const handleCreateCustomFood = async (e: React.FormEvent) => {
@@ -2080,33 +2112,37 @@ export const ClientFoodSearchView: React.FC<{
                             type="button"
                             onClick={async () => {
                               if (!firebaseUser) return;
-                              await Promise.all(
-                                subCheck.items.map((it) =>
-                                  createMealLog({
-                                    userId: firebaseUser.uid,
-                                    trainerId: activeLink?.trainerId || '',
-                                    sharedWithTrainer: Boolean(activeLink?.shareFood),
-                                    logDate: selectedDate || todayDateIso(),
-                                    mealSlot: slot,
-                                    slotLabel: currentSlotMeta?.label,
-                                    mealTime: currentSlotMeta?.timeLabel,
-                                    matchedFoodId: it.foodId,
-                                    foodName: it.replacementName,
-                                    servingLabel: it.servingLabel,
-                                    quantity: 1,
-                                    calories: it.calories,
-                                    protein: it.protein,
-                                    carbs: it.carbs,
-                                    fat: it.fat,
-                                    fiber: it.fiber,
-                                    source: 'saved_meal',
-                                    status: 'swapped',
-                                    ...(it.wasReplaced ? { replacedPlannedFood: it.originalName } : {}),
-                                  })
-                                )
-                              );
-                              showToast(`Logged allergy-safe swap for "${m.name}"`, 'success');
-                              setCurrentView('client_nutrition');
+                              try {
+                                await Promise.all(
+                                  subCheck.items.map((it) =>
+                                    createMealLog({
+                                      userId: firebaseUser.uid,
+                                      trainerId: activeLink?.trainerId || '',
+                                      sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                      logDate: selectedDate || todayDateIso(),
+                                      mealSlot: slot,
+                                      slotLabel: currentSlotMeta?.label,
+                                      mealTime: currentSlotMeta?.timeLabel,
+                                      matchedFoodId: it.foodId,
+                                      foodName: it.replacementName,
+                                      servingLabel: it.servingLabel,
+                                      quantity: 1,
+                                      calories: it.calories,
+                                      protein: it.protein,
+                                      carbs: it.carbs,
+                                      fat: it.fat,
+                                      fiber: it.fiber,
+                                      source: 'saved_meal',
+                                      status: 'swapped',
+                                      ...(it.wasReplaced ? { replacedPlannedFood: it.originalName } : {}),
+                                    })
+                                  )
+                                );
+                                showToast(`Logged allergy-safe swap for "${m.name}"`, 'success');
+                                setCurrentView('client_nutrition');
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : 'Could not log swap.', 'error');
+                              }
                             }}
                             className="px-2.5 py-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
                           >
@@ -2115,28 +2151,32 @@ export const ClientFoodSearchView: React.FC<{
                           <button
                             type="button"
                             onClick={async () => {
-                              await updateSavedMeal(m.id, {
-                                name: m.name,
-                                defaultSlot: m.defaultSlot,
-                                items: subCheck.items.map((it) => ({
-                                  foodId: it.foodId,
-                                  foodName: it.replacementName,
-                                  servingLabel: it.servingLabel,
-                                  grams: it.grams,
-                                  quantity: 1,
-                                  calories: it.calories,
-                                  protein: it.protein,
-                                  carbs: it.carbs,
-                                  fat: it.fat,
-                                  fiber: it.fiber,
-                                })),
-                                totalCalories: subCheck.totalCalories,
-                                totalProtein: subCheck.totalProtein,
-                                totalCarbs: subCheck.totalCarbs,
-                                totalFat: subCheck.totalFat,
-                                totalFiber: subCheck.totalFiber,
-                              });
-                              showToast(`Updated "${m.name}" with safe ingredients`, 'success');
+                              try {
+                                await updateSavedMeal(m.id, {
+                                  name: m.name,
+                                  defaultSlot: m.defaultSlot,
+                                  items: subCheck.items.map((it) => ({
+                                    foodId: it.foodId,
+                                    foodName: it.replacementName,
+                                    servingLabel: it.servingLabel,
+                                    grams: it.grams,
+                                    quantity: 1,
+                                    calories: it.calories,
+                                    protein: it.protein,
+                                    carbs: it.carbs,
+                                    fat: it.fat,
+                                    fiber: it.fiber,
+                                  })),
+                                  totalCalories: subCheck.totalCalories,
+                                  totalProtein: subCheck.totalProtein,
+                                  totalCarbs: subCheck.totalCarbs,
+                                  totalFat: subCheck.totalFat,
+                                  totalFiber: subCheck.totalFiber,
+                                });
+                                showToast(`Updated "${m.name}" with safe ingredients`, 'success');
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : 'Could not update preset.', 'error');
+                              }
                             }}
                             className="px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium"
                           >
@@ -2726,28 +2766,32 @@ export const ClientAiMealPhotoView: React.FC<{
 
     const localMatch = allFoods.find((f) => f.barcode === cleanCode);
     if (localMatch && firebaseUser) {
-      await createMealLog({
-        userId: firebaseUser.uid,
-        trainerId: activeLink?.trainerId || '',
-        sharedWithTrainer: Boolean(activeLink?.shareFood),
-        logDate: selectedDate || todayDateIso(),
-        mealSlot,
-        slotLabel: activeSlotMeta?.label,
-        mealTime: activeSlotMeta?.timeLabel,
-        foodName: localMatch.name,
-        servingLabel: localMatch.servingLabel,
-        quantity: 1,
-        calories: localMatch.calories,
-        protein: localMatch.protein,
-        carbs: localMatch.carbs,
-        fat: localMatch.fat,
-        source: 'barcode',
-        status: 'logged',
-        matchedFoodId: localMatch.id,
-        isEstimate: !localMatch.verified,
-      });
-      showToast(`Scanned & logged ${localMatch.name}`, 'success');
-      setCurrentView('client_nutrition');
+      try {
+        await createMealLog({
+          userId: firebaseUser.uid,
+          trainerId: activeLink?.trainerId || '',
+          sharedWithTrainer: Boolean(activeLink?.shareFood),
+          logDate: selectedDate || todayDateIso(),
+          mealSlot,
+          slotLabel: activeSlotMeta?.label,
+          mealTime: activeSlotMeta?.timeLabel,
+          foodName: localMatch.name,
+          servingLabel: localMatch.servingLabel,
+          quantity: 1,
+          calories: localMatch.calories,
+          protein: localMatch.protein,
+          carbs: localMatch.carbs,
+          fat: localMatch.fat,
+          source: 'barcode',
+          status: 'logged',
+          matchedFoodId: localMatch.id,
+          isEstimate: !localMatch.verified,
+        });
+        showToast(`Scanned & logged ${localMatch.name}`, 'success');
+        setCurrentView('client_nutrition');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not log scanned food.', 'error');
+      }
       return;
     }
 
@@ -3675,38 +3719,42 @@ export const ClientCoachMealsView: React.FC = () => {
                           type="button"
                           onClick={async () => {
                             if (!firebaseUser) return;
-                            await createMealLog({
-                              userId: firebaseUser.uid,
-                              trainerId: activeLink?.trainerId || '',
-                              sharedWithTrainer: Boolean(activeLink?.shareFood),
-                              logDate: selectedDate || todayDateIso(),
-                              mealSlot: meal.slot,
-                              slotLabel: meal.slotLabel,
-                              mealTime: meal.timeLabel,
-                              foodName: alt,
-                              servingLabel: 'Coach alternative',
-                              quantity: 1,
-                              calories: meal.calories,
-                              protein: meal.protein,
-                              carbs: meal.carbs,
-                              fat: meal.fat,
-                              fiber:
-                                meal.fiber ??
-                                estimateFoodFiberG({
-                                  name: alt,
-                                  servingLabel: '1 serving',
-                                  calories: meal.calories,
-                                  protein: meal.protein,
-                                  carbs: meal.carbs,
-                                  fat: meal.fat,
-                                }),
-                              source: 'coach_plan',
-                              status: 'swapped',
-                              isEstimate: true,
-                              reliabilityLabel: 'ai_estimate',
-                              replacedPlannedFood: meal.summary,
-                            });
-                            showToast(`Logged alternative: ${alt}`, 'success');
+                            try {
+                              await createMealLog({
+                                userId: firebaseUser.uid,
+                                trainerId: activeLink?.trainerId || '',
+                                sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                logDate: selectedDate || todayDateIso(),
+                                mealSlot: meal.slot,
+                                slotLabel: meal.slotLabel,
+                                mealTime: meal.timeLabel,
+                                foodName: alt,
+                                servingLabel: 'Coach alternative',
+                                quantity: 1,
+                                calories: meal.calories,
+                                protein: meal.protein,
+                                carbs: meal.carbs,
+                                fat: meal.fat,
+                                fiber:
+                                  meal.fiber ??
+                                  estimateFoodFiberG({
+                                    name: alt,
+                                    servingLabel: '1 serving',
+                                    calories: meal.calories,
+                                    protein: meal.protein,
+                                    carbs: meal.carbs,
+                                    fat: meal.fat,
+                                  }),
+                                source: 'coach_plan',
+                                status: 'swapped',
+                                isEstimate: true,
+                                reliabilityLabel: 'ai_estimate',
+                                replacedPlannedFood: meal.summary,
+                              });
+                              showToast(`Logged alternative: ${alt}`, 'success');
+                            } catch (err) {
+                              showToast(err instanceof Error ? err.message : 'Could not log alternative.', 'error');
+                            }
                           }}
                           className={`px-2.5 py-1 rounded-full border text-label-sm ${
                             altSafe.compatible
@@ -3726,35 +3774,39 @@ export const ClientCoachMealsView: React.FC = () => {
                     type="button"
                     onClick={async () => {
                       if (!firebaseUser) return;
-                      await createMealLog({
-                        userId: firebaseUser.uid,
-                        trainerId: activeLink?.trainerId || '',
-                        sharedWithTrainer: Boolean(activeLink?.shareFood),
-                        logDate: selectedDate || todayDateIso(),
-                        mealSlot: meal.slot,
-                        slotLabel: meal.slotLabel,
-                        mealTime: meal.timeLabel,
-                        foodName: meal.summary,
-                        servingLabel: 'Coach meal',
-                        quantity: 1,
-                        calories: meal.calories,
-                        protein: meal.protein,
-                        carbs: meal.carbs,
-                        fat: meal.fat,
-                        fiber:
-                          meal.fiber ??
-                          estimateFoodFiberG({
-                            name: meal.summary,
-                            servingLabel: '1 serving',
-                            calories: meal.calories,
-                            protein: meal.protein,
-                            carbs: meal.carbs,
-                            fat: meal.fat,
-                          }),
-                        source: 'coach_plan',
-                        status: 'eaten',
-                      });
-                      showToast(`Logged ${meal.slotLabel || meal.slot} as eaten`, 'success');
+                      try {
+                        await createMealLog({
+                          userId: firebaseUser.uid,
+                          trainerId: activeLink?.trainerId || '',
+                          sharedWithTrainer: Boolean(activeLink?.shareFood),
+                          logDate: selectedDate || todayDateIso(),
+                          mealSlot: meal.slot,
+                          slotLabel: meal.slotLabel,
+                          mealTime: meal.timeLabel,
+                          foodName: meal.summary,
+                          servingLabel: 'Coach meal',
+                          quantity: 1,
+                          calories: meal.calories,
+                          protein: meal.protein,
+                          carbs: meal.carbs,
+                          fat: meal.fat,
+                          fiber:
+                            meal.fiber ??
+                            estimateFoodFiberG({
+                              name: meal.summary,
+                              servingLabel: '1 serving',
+                              calories: meal.calories,
+                              protein: meal.protein,
+                              carbs: meal.carbs,
+                              fat: meal.fat,
+                            }),
+                          source: 'coach_plan',
+                          status: 'eaten',
+                        });
+                        showToast(`Logged ${meal.slotLabel || meal.slot} as eaten`, 'success');
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'Could not log meal.', 'error');
+                      }
                     }}
                     className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
                   >
@@ -3819,32 +3871,36 @@ export const ClientCoachMealsView: React.FC = () => {
                               type="button"
                               onClick={async () => {
                                 if (!firebaseUser) return;
-                                await createMealLog({
-                                  userId: firebaseUser.uid,
-                                  trainerId: activeLink?.trainerId || '',
-                                  sharedWithTrainer: Boolean(activeLink?.shareFood),
-                                  logDate: selectedDate || todayDateIso(),
-                                  mealSlot: meal.slot,
-                                  slotLabel: meal.slotLabel,
-                                  mealTime: meal.timeLabel,
-                                  foodName: sub.name,
-                                  servingLabel: sub.servingLabel,
-                                  quantity: 1,
-                                  calories: sub.calories,
-                                  protein: sub.protein,
-                                  carbs: sub.carbs,
-                                  fat: sub.fat,
-                                  fiber: sub.fiber,
-                                  preparationState: sub.preparationState,
-                                  reliabilityLabel: sub.reliabilityLabel,
-                                  isEstimate: sub.isEstimate,
-                                  matchedFoodId: sub.foodId,
-                                  source: 'coach_plan',
-                                  status: 'swapped',
-                                  replacedPlannedFood: meal.summary,
-                                });
-                                setAteOtherIdx(null);
-                                showToast(`Swapped to ${sub.name} (${sub.calories} kcal)`, 'success');
+                                try {
+                                  await createMealLog({
+                                    userId: firebaseUser.uid,
+                                    trainerId: activeLink?.trainerId || '',
+                                    sharedWithTrainer: Boolean(activeLink?.shareFood),
+                                    logDate: selectedDate || todayDateIso(),
+                                    mealSlot: meal.slot,
+                                    slotLabel: meal.slotLabel,
+                                    mealTime: meal.timeLabel,
+                                    foodName: sub.name,
+                                    servingLabel: sub.servingLabel,
+                                    quantity: 1,
+                                    calories: sub.calories,
+                                    protein: sub.protein,
+                                    carbs: sub.carbs,
+                                    fat: sub.fat,
+                                    fiber: sub.fiber,
+                                    preparationState: sub.preparationState,
+                                    reliabilityLabel: sub.reliabilityLabel,
+                                    isEstimate: sub.isEstimate,
+                                    matchedFoodId: sub.foodId,
+                                    source: 'coach_plan',
+                                    status: 'swapped',
+                                    replacedPlannedFood: meal.summary,
+                                  });
+                                  setAteOtherIdx(null);
+                                  showToast(`Swapped to ${sub.name} (${sub.calories} kcal)`, 'success');
+                                } catch (err) {
+                                  showToast(err instanceof Error ? err.message : 'Could not log swap.', 'error');
+                                }
                               }}
                               className="px-2.5 py-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
                             >
@@ -3875,29 +3931,33 @@ export const ClientCoachMealsView: React.FC = () => {
                         type="button"
                         onClick={async () => {
                           if (!firebaseUser || !otherFoodName.trim()) return;
-                          await createMealLog({
-                            userId: firebaseUser.uid,
-                            trainerId: activeLink?.trainerId || '',
-                            sharedWithTrainer: Boolean(activeLink?.shareFood),
-                            logDate: selectedDate || todayDateIso(),
-                            mealSlot: meal.slot,
-                            slotLabel: meal.slotLabel,
-                            mealTime: meal.timeLabel,
-                            foodName: otherFoodName.trim(),
-                            servingLabel: '1 serving',
-                            quantity: 1,
-                            calories: Number(otherCalories) || meal.calories,
-                            protein: meal.protein,
-                            carbs: meal.carbs,
-                            fat: meal.fat,
-                            source: 'manual',
-                            status: 'swapped',
-                            isEstimate: true,
-                            reliabilityLabel: 'ai_estimate',
-                            replacedPlannedFood: meal.summary,
-                          });
-                          setAteOtherIdx(null);
-                          showToast(`Logged swap for ${meal.slotLabel || meal.slot}`, 'success');
+                          try {
+                            await createMealLog({
+                              userId: firebaseUser.uid,
+                              trainerId: activeLink?.trainerId || '',
+                              sharedWithTrainer: Boolean(activeLink?.shareFood),
+                              logDate: selectedDate || todayDateIso(),
+                              mealSlot: meal.slot,
+                              slotLabel: meal.slotLabel,
+                              mealTime: meal.timeLabel,
+                              foodName: otherFoodName.trim(),
+                              servingLabel: '1 serving',
+                              quantity: 1,
+                              calories: Number(otherCalories) || meal.calories,
+                              protein: meal.protein,
+                              carbs: meal.carbs,
+                              fat: meal.fat,
+                              source: 'manual',
+                              status: 'swapped',
+                              isEstimate: true,
+                              reliabilityLabel: 'ai_estimate',
+                              replacedPlannedFood: meal.summary,
+                            });
+                            setAteOtherIdx(null);
+                            showToast(`Logged swap for ${meal.slotLabel || meal.slot}`, 'success');
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : 'Could not save swap.', 'error');
+                          }
                         }}
                         className="flex-1 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
                       >
@@ -4076,25 +4136,29 @@ export const ClientRecipeDetailView: React.FC = () => {
           type="button"
           onClick={async () => {
             if (!firebaseUser) return;
-            await createMealLog({
-              userId: firebaseUser.uid,
-              trainerId: activeLink?.trainerId || '',
-              sharedWithTrainer: Boolean(activeLink?.shareFood),
-              logDate: selectedDate || todayDateIso(),
-              mealSlot: 'lunch',
-              foodName: recipe.title,
-              servingLabel: `${servings} serving(s)`,
-              quantity: servings,
-              calories: Math.round(recipe.calories * ratio),
-              protein: Math.round(recipe.protein * ratio),
-              carbs: Math.round(recipe.carbs * ratio),
-              fat: Math.round(recipe.fat * ratio),
-              source: 'recipe',
-              status: 'logged',
-              photoUrl: recipe.photoUrl,
-            });
-            showToast(`Added ${recipe.title} to your meals`, 'success');
-            setCurrentView('client_nutrition');
+            try {
+              await createMealLog({
+                userId: firebaseUser.uid,
+                trainerId: activeLink?.trainerId || '',
+                sharedWithTrainer: Boolean(activeLink?.shareFood),
+                logDate: selectedDate || todayDateIso(),
+                mealSlot: 'lunch',
+                foodName: recipe.title,
+                servingLabel: `${servings} serving(s)`,
+                quantity: servings,
+                calories: Math.round(recipe.calories * ratio),
+                protein: Math.round(recipe.protein * ratio),
+                carbs: Math.round(recipe.carbs * ratio),
+                fat: Math.round(recipe.fat * ratio),
+                source: 'recipe',
+                status: 'logged',
+                photoUrl: recipe.photoUrl,
+              });
+              showToast(`Added ${recipe.title} to your meals`, 'success');
+              setCurrentView('client_nutrition');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : 'Could not log recipe.', 'error');
+            }
           }}
           className="mt-auto w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
         >

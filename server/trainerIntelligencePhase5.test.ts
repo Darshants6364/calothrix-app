@@ -5,11 +5,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 const generateContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 vi.mock('@google/genai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@google/genai')>();
@@ -45,24 +50,7 @@ import {
   sanitizeSharedClientScope,
 } from '../src/utils/trainerIntelligence.ts';
 
-function toFirestoreFields(obj: Record<string, unknown>) {
-  const fields: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string') fields[k] = { stringValue: v };
-    else if (typeof v === 'number') {
-      fields[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
-    } else if (typeof v === 'boolean') {
-      fields[k] = { booleanValue: v };
-    } else if (Array.isArray(v)) {
-      fields[k] = {
-        arrayValue: {
-          values: v.map((item) => ({ stringValue: String(item) })),
-        },
-      };
-    }
-  }
-  return { fields };
-}
+import { domainToRow } from '../src/shared/supabaseMappers.ts';
 
 function makeLink(overrides: Partial<TrainerLink> = {}): TrainerLink {
   const clientId = overrides.clientId || 'client_1';
@@ -667,12 +655,9 @@ describe('Phase 5: Server Trainer Intelligence Service Privacy, Auth & HTTP Rout
           },
         }),
         fetchDoc: async () => ({
-          exists: true,
-          fields: toFirestoreFields({
-            clientName: 'Meera Nair',
-            clientGoal: 'Build muscle',
-            dismissedAlerts: [],
-          }).fields as Record<string, Record<string, unknown>>,
+          clientName: 'Meera Nair',
+          clientGoal: 'Build muscle',
+          dismissedAlerts: [],
         }),
         queryDocs: async <T>(q: { collectionId: string }): Promise<T[]> => {
           queriedCollections.push(q.collectionId);
@@ -803,13 +788,21 @@ describe('Phase 5: Server Trainer Intelligence Service Privacy, Auth & HTTP Rout
       verifyIdTokenMock.mockResolvedValue({ uid: 'trainer_1' });
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
         if (url.startsWith('http://127.0.0.1:')) {
           return nativeFetch(input, init);
         }
-        if (url.includes('/documents/trainerLinks/trainer_1_client_1')) {
+        if (method === 'POST' || method === 'PATCH') {
+          return new Response(null, { status: 201 });
+        }
+        if (method === 'HEAD') {
+          return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+        }
+        if (url.includes('/rest/v1/trainer_links') && url.includes('id=eq.trainer_1_client_1')) {
           return new Response(
             JSON.stringify(
-              toFirestoreFields({
+              domainToRow('trainer_links', {
+                id: 'trainer_1_client_1',
                 trainerId: 'trainer_1',
                 trainerName: 'Coach Vikram',
                 clientId: 'client_1',
@@ -825,14 +818,14 @@ describe('Phase 5: Server Trainer Intelligence Service Privacy, Auth & HTTP Rout
             { status: 200, headers: { 'Content-Type': 'application/json' } }
           );
         }
-        if (url.includes(':runQuery')) {
+        if (url.includes('/rest/v1/')) {
+          if ((init?.headers as Record<string, string> | undefined)?.Accept?.includes('object+json')) {
+            return new Response(
+              JSON.stringify({ code: 'PGRST116', message: 'Not found' }),
+              { status: 406, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
           return new Response(JSON.stringify([]), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        if (url.includes('/aiRecommendations')) {
-          return new Response(JSON.stringify({ name: 'aiRecommendations/rec_t5' }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });

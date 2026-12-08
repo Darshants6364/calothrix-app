@@ -1,9 +1,13 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import {
+  verifySupabaseAccessToken,
+  type AuthenticatedUser,
+} from '../lib/supabaseAdmin.ts';
+
+export type { AuthenticatedUser };
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: AuthenticatedUser;
 }
 
 export const requireAuth = async (
@@ -17,9 +21,9 @@ export const requireAuth = async (
     return;
   }
 
-  const token = authHeader.split('Bearer ')[1];
+  const token = authHeader.slice('Bearer '.length).trim();
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
+    const decoded = await verifySupabaseAccessToken(token);
     req.user = decoded;
     next();
   } catch (error) {
@@ -35,9 +39,9 @@ export const optionalAuth = async (
 ): Promise<void> => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split('Bearer ')[1];
+    const token = authHeader.slice('Bearer '.length).trim();
     try {
-      req.user = await adminAuth.verifyIdToken(token);
+      req.user = await verifySupabaseAccessToken(token);
     } catch {
       // Ignore invalid optional token and treat caller as anonymous
     }

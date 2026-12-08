@@ -46,12 +46,7 @@ import {
   buildMealPhotoPrompt,
   buildPlanImportPrompt,
 } from '../ai/prompts.ts';
-import {
-  decodeFirestoreFields,
-  fetchFirestoreDocRest,
-  runFirestoreQueryRest,
-  type FirestoreFields,
-} from '../config/firebaseRest.ts';
+import { getTableRowByKey, queryTableRows } from '../config/supabaseStore.ts';
 import { checkUserRateLimit } from './aiUsageService.ts';
 
 const VALID_MEAL_SLOTS: MealSlot[] = [
@@ -415,37 +410,17 @@ export async function generateAiDietPlan(params: {
   }
   const input = reqVal.data;
 
-  // Fetch caller's own Firestore profile & recent food logs in parallel (authorized REST only)
-  const [userDoc, mealLogRows] = await Promise.all([
-    params.authHeader ? fetchFirestoreDocRest('users', params.uid, params.authHeader) : Promise.resolve(null),
-    params.authHeader
-      ? runFirestoreQueryRest(
-          {
-            from: [{ collectionId: 'mealLogs' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'userId' },
-                op: 'EQUAL',
-                value: { stringValue: params.uid },
-              },
-            },
-            limit: 40,
-          },
-          params.authHeader
-        ).catch(() => [])
-      : Promise.resolve([]),
+  // Fetch caller's own profile & recent food logs in parallel
+  const [userDoc, recentLogs] = await Promise.all([
+    getTableRowByKey<UserProfile>('users', params.uid).catch(() => null),
+    queryTableRows<MealLog>(
+      'meal_logs',
+      [{ col: 'user_id', op: 'eq', val: params.uid }],
+      40
+    ).catch(() => [] as MealLog[]),
   ]);
 
-  const userProfileRec: Partial<UserProfile> = userDoc?.fields
-    ? (decodeFirestoreFields(userDoc.fields as FirestoreFields) as Partial<UserProfile>)
-    : {};
-
-  const recentLogs: MealLog[] = mealLogRows
-    .filter((r) => Boolean(r.document?.fields))
-    .map((r) => ({
-      id: (r.document?.name || '').split('/').pop() || '',
-      ...(decodeFirestoreFields(r.document?.fields as FirestoreFields) as Omit<MealLog, 'id'>),
-    }));
+  const userProfileRec: Partial<UserProfile> = userDoc || {};
 
   let computedContext: {
     goal: string;

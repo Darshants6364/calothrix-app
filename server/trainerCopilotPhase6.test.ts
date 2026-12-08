@@ -5,11 +5,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 const generateContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 vi.mock('@google/genai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@google/genai')>();
@@ -25,7 +30,7 @@ vi.mock('@google/genai', async (importOriginal) => {
 
 import { createApiApp } from '../server/app.ts';
 import { resetRateLimitsForTests } from '../server/services/aiUsageService.ts';
-import type { FirestoreFields } from '../server/config/firebaseRest.ts';
+import type { TableQueryFilter } from '../server/config/supabaseStore.ts';
 import {
   generateBulkTrainerPlans,
   runTrainerCopilotTask,
@@ -58,25 +63,6 @@ import {
   upsertTrainerCopilotDraft,
   type CopilotStorageAdapter,
 } from '../src/utils/trainerCopilotStorage.ts';
-
-function toFirestoreFields(obj: Record<string, unknown>) {
-  const fields: FirestoreFields = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string') fields[k] = { stringValue: v };
-    else if (typeof v === 'number') {
-      fields[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
-    } else if (typeof v === 'boolean') {
-      fields[k] = { booleanValue: v };
-    } else if (Array.isArray(v)) {
-      fields[k] = {
-        arrayValue: {
-          values: v.map((item) => ({ stringValue: String(item) })),
-        },
-      };
-    }
-  }
-  return { fields };
-}
 
 function makeMemoryStorage(): CopilotStorageAdapter {
   const map = new Map<string, string>();
@@ -299,10 +285,16 @@ describe('Phase 6 — Trainer AI Copilot', () => {
       if (urlStr.startsWith(baseUrl)) {
         return httpFetch(urlStr, init);
       }
-      if (urlStr.includes('/documents/trainerLinks/')) {
-        return new Response(JSON.stringify({ error: { status: 'NOT_FOUND' } }), { status: 404 });
+      if (urlStr.includes('/rest/v1/trainer_links')) {
+        return new Response(
+          JSON.stringify({ code: 'PGRST116', message: 'Not found' }),
+          { status: 406, headers: { 'Content-Type': 'application/json' } }
+        );
       }
-      return new Response(JSON.stringify([]), { status: 200 });
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     });
 
     const forbiddenRes = await httpFetch(`${baseUrl}/api/ai/trainer-copilot`, {
@@ -366,12 +358,12 @@ describe('Phase 6 — Trainer AI Copilot', () => {
       fetchDoc: async (col: string, id: string) => {
         queriedCollections.push(col);
         if (col === 'trainerLinks' && id === linkPrivate.id) {
-          return { exists: true, fields: toFirestoreFields(linkPrivate as unknown as Record<string, unknown>).fields };
+          return linkPrivate as unknown as Record<string, unknown>;
         }
         if (col === 'trainerLinks' && id === 'trainer_1_client_open') {
-          return { exists: true, fields: toFirestoreFields(linkOpen as unknown as Record<string, unknown>).fields };
+          return linkOpen as unknown as Record<string, unknown>;
         }
-        return { exists: false, fields: {} as Record<string, Record<string, unknown>> };
+        return null;
       },
       queryDocs: async <T,>(params: { collectionId: string }) => {
         queriedCollections.push(params.collectionId);
@@ -816,16 +808,16 @@ describe('Phase 6 — Trainer AI Copilot', () => {
       },
       fetchDoc: async (_col: string, id: string) => {
         if (id === 'trainer_1_client_veg') {
-          return { exists: true, fields: toFirestoreFields(linkFatLossVeg as unknown as Record<string, unknown>).fields };
+          return linkFatLossVeg as unknown as Record<string, unknown>;
         }
         if (id === 'trainer_1_client_muscle') {
-          return { exists: true, fields: toFirestoreFields(linkBulkMuscle as unknown as Record<string, unknown>).fields };
+          return linkBulkMuscle as unknown as Record<string, unknown>;
         }
-        return { exists: false, fields: {} as Record<string, Record<string, unknown>> };
+        return null;
       },
       queryDocs: async <T,>(params: {
         collectionId: string;
-        filters: Array<{ fieldFilter?: { value?: { stringValue?: string } } }>;
+        filters: TableQueryFilter[];
       }) => {
         const serialized = JSON.stringify(params.filters);
         const isVeg = serialized.includes('client_veg');

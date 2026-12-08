@@ -1,22 +1,6 @@
-import {
-  arrayUnion,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  Unsubscribe,
-} from 'firebase/firestore';
 import { trackEvent } from '../lib/analytics.ts';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
+import { emitTableChange, handleDatabaseError, OperationType, subscribeTableChange, supabase } from '../lib/supabase.ts';
+import { domainToRow, rowToDomain, serverNowMarker, toAppTimestamp } from '../shared/supabaseMappers.ts';
 import { ApiClientError, acceptInviteApi, validateInviteApi } from './api/index.ts';
 import {
   AiAssistantDraft,
@@ -60,6 +44,8 @@ import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
 import { CALCULATION_VERSION } from '../utils/nutritionCalculator.ts';
 import { deleteUserStorageMedia, syncStorageCheckInSharing } from './storageService.ts';
 
+export type Unsubscribe = () => void;
+
 const clamp = (val: string | undefined, max: number): string =>
   (val || '').trim().slice(0, max);
 
@@ -67,20 +53,101 @@ export function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
 }
 
+function generateId(prefix = ''): string {
+  const core =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return prefix ? `${prefix}_${core}` : core;
+}
+
+function stripUndefined<T>(obj: T): T {
+  if (Array.isArray(obj)) {
+    return obj.map((item) => stripUndefined(item)).filter((item) => item !== undefined) as unknown as T;
+  }
+  if (obj && typeof obj === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return obj;
+}
+
+function sanitizeMealSlot(raw: string | undefined): string {
+  const cleaned = (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_\-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  return cleaned || 'meal';
+}
+
+const VALID_MEAL_SOURCES = new Set<string>([
+  'manual',
+  'ai_photo',
+  'coach_plan',
+  'recipe',
+  'saved_meal',
+  'barcode',
+]);
+
+function normalizeMealSource(raw: string | undefined): 'manual' | 'ai_photo' | 'coach_plan' | 'recipe' | 'saved_meal' | 'barcode' {
+  if (raw === 'food_search') return 'manual';
+  if (raw && VALID_MEAL_SOURCES.has(raw)) {
+    return raw as 'manual' | 'ai_photo' | 'coach_plan' | 'recipe' | 'saved_meal' | 'barcode';
+  }
+  return 'manual';
+}
+
+const VALID_MEAL_STATUSES = new Set<string>(['logged', 'planned', 'eaten', 'swapped']);
+
+function normalizeMealStatus(raw: string | undefined): 'logged' | 'planned' | 'eaten' | 'swapped' {
+  if (raw === 'skipped') return 'logged';
+  if (raw && VALID_MEAL_STATUSES.has(raw)) {
+    return raw as 'logged' | 'planned' | 'eaten' | 'swapped';
+  }
+  return 'logged';
+}
+
+function safeFiniteInt(val: unknown, fallback = 0, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function safeFiniteNumber(val: unknown, fallback = 0, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function safeIsoDate(raw: string | undefined, timezone = DEFAULT_TIMEZONE): string {
+  if (raw && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  return todayDateIso(timezone);
+}
+
 // --- User Profile & Private PII ---
 export async function fetchUserDocuments(
   uid: string
 ): Promise<{ profile: UserProfile | null; privateInfo: UserPrivateInfo | null }> {
-  const userRef = doc(db, 'users', uid);
-  const piiRef = doc(db, 'users', uid, 'private', 'pii');
   try {
-    const [snap, piiSnap] = await Promise.all([getDoc(userRef), getDoc(piiRef)]);
+    const [{ data: userRow, error: userErr }, { data: piiRow, error: piiErr }] = await Promise.all([
+      supabase.from('users').select('*').eq('uid', uid).maybeSingle(),
+      supabase.from('user_private_info').select('*').eq('uid', uid).maybeSingle(),
+    ]);
+    if (userErr) handleDatabaseError(userErr, OperationType.GET, `users/${uid}`);
+    if (piiErr) handleDatabaseError(piiErr, OperationType.GET, `user_private_info/${uid}`);
     return {
-      profile: snap.exists() ? (snap.data() as UserProfile) : null,
-      privateInfo: piiSnap.exists() ? (piiSnap.data() as UserPrivateInfo) : null,
+      profile: userRow ? rowToDomain<UserProfile>('users', userRow) : null,
+      privateInfo: piiRow ? rowToDomain<UserPrivateInfo>('user_private_info', piiRow) : null,
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+    handleDatabaseError(error, OperationType.GET, `users/${uid}`);
   }
 }
 
@@ -91,28 +158,30 @@ export async function createUserDocumentsWithConsent(params: {
   photoUrl?: string;
   version?: string;
 }): Promise<{ profile: UserProfile; privateInfo: UserPrivateInfo }> {
-  const userRef = doc(db, 'users', params.uid);
-  const piiRef = doc(db, 'users', params.uid, 'private', 'pii');
   const consentVersion = clamp(params.version || DPDP_CONSENT_VERSION, 32);
 
   try {
-    const [snap, piiSnap] = await Promise.all([getDoc(userRef), getDoc(piiRef)]);
+    const [{ data: existingUser }, { data: existingPii }] = await Promise.all([
+      supabase.from('users').select('*').eq('uid', params.uid).maybeSingle(),
+      supabase.from('user_private_info').select('*').eq('uid', params.uid).maybeSingle(),
+    ]);
+
     let profile: UserProfile;
-    if (!snap.exists()) {
+    if (!existingUser) {
       const baseCode = clamp(
         params.displayName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'COACH',
         12
       );
       const code = `${baseCode}-${params.uid.slice(0, 4).toUpperCase()}`;
-      const newProfile = {
+      const newProfileDomain: UserProfile = {
         uid: params.uid,
-        displayName: clamp(params.displayName || 'Calotrix User', BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
+        displayName: clamp(params.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Calotrix User',
         photoUrl: clamp(params.photoUrl, 2000),
-        role: 'client' as const,
-        activeMode: 'client' as const,
+        role: 'client',
+        activeMode: 'client',
         referralCode: code,
-        appearance: 'dark' as const,
-        units: 'metric' as const,
+        appearance: 'dark',
+        units: 'metric',
         onboardingCompleted: false,
         calorieTarget: 2200,
         proteinTarget: 140,
@@ -120,52 +189,81 @@ export async function createUserDocumentsWithConsent(params: {
         fatTarget: 70,
         streakDays: 0,
         isPro: false,
-        proPlan: 'free' as const,
+        proPlan: 'free',
         coachAlerts: true,
         activeTrainerId: '',
         notificationPrefs: DEFAULT_NOTIFICATION_PREFS,
         timezone: DEFAULT_TIMEZONE,
-        dpdpConsentAt: serverTimestamp(),
+        dpdpConsentAt: new Date().toISOString(),
         dpdpConsentVersion: consentVersion,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       };
-      await setDoc(userRef, newProfile);
-      profile = { ...newProfile, dpdpConsentAt: new Date() };
+      const row = domainToRow('users', {
+        ...newProfileDomain,
+        dpdpConsentAt: serverNowMarker(),
+        createdAt: serverNowMarker(),
+        updatedAt: serverNowMarker(),
+      });
+      const { data: inserted, error } = await supabase
+        .from('users')
+        .upsert(row, { onConflict: 'uid' })
+        .select('*')
+        .single();
+      if (error) throw error;
+      emitTableChange('users');
+      profile = rowToDomain<UserProfile>('users', inserted);
     } else {
-      const existing = snap.data() as UserProfile;
+      const existing = rowToDomain<UserProfile>('users', existingUser);
       if (!existing.dpdpConsentAt) {
-        await updateDoc(userRef, {
-          dpdpConsentAt: serverTimestamp(),
-          dpdpConsentVersion: consentVersion,
-          updatedAt: serverTimestamp(),
-        });
+        const { data: updated, error } = await supabase
+          .from('users')
+          .update(
+            domainToRow('users', {
+              dpdpConsentAt: serverNowMarker(),
+              dpdpConsentVersion: consentVersion,
+              updatedAt: serverNowMarker(),
+            })
+          )
+          .eq('uid', params.uid)
+          .select('*')
+          .single();
+        if (error) throw error;
+        emitTableChange('users');
+        profile = rowToDomain<UserProfile>('users', updated);
+      } else {
+        profile = {
+          ...existing,
+          dpdpConsentVersion: existing.dpdpConsentVersion || consentVersion,
+        };
       }
-      profile = {
-        ...existing,
-        dpdpConsentAt: existing.dpdpConsentAt || new Date(),
-        dpdpConsentVersion: existing.dpdpConsentVersion || consentVersion,
-      };
     }
 
     let privateInfo: UserPrivateInfo;
-    if (!piiSnap.exists()) {
-      const newPii = {
+    if (!existingPii) {
+      const clampedEmail = clamp(params.email, 200);
+      const newPii: UserPrivateInfo = {
         uid: params.uid,
-        email: clamp(params.email || 'user@calotrix.app', 200),
+        email: clampedEmail.length >= 3 ? clampedEmail : 'user@calotrix.app',
         payoutUpi: '',
         phone: '',
-        updatedAt: serverTimestamp(),
       };
-      await setDoc(piiRef, newPii);
-      privateInfo = newPii;
+      const { data: insertedPii, error: piiErr } = await supabase
+        .from('user_private_info')
+        .upsert(
+          domainToRow('user_private_info', { ...newPii, updatedAt: serverNowMarker() }),
+          { onConflict: 'uid' }
+        )
+        .select('*')
+        .single();
+      if (piiErr) throw piiErr;
+      emitTableChange('user_private_info');
+      privateInfo = rowToDomain<UserPrivateInfo>('user_private_info', insertedPii);
     } else {
-      privateInfo = piiSnap.data() as UserPrivateInfo;
+      privateInfo = rowToDomain<UserPrivateInfo>('user_private_info', existingPii);
     }
 
     return { profile, privateInfo };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
+    handleDatabaseError(error, OperationType.WRITE, `users/${params.uid}`);
   }
 }
 
@@ -175,7 +273,7 @@ export async function updateUserProfile(
 ): Promise<void> {
   const path = `users/${uid}`;
   try {
-    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    const clean: Record<string, unknown> = { updatedAt: serverNowMarker() };
     const allowed = [
       'displayName', 'photoUrl', 'role', 'activeMode', 'referralCode', 'referralTrainerId',
       'trainerBio', 'appearance', 'units', 'onboardingCompleted', 'onboardingSource', 'goal',
@@ -193,7 +291,56 @@ export async function updateUserProfile(
     for (const key of allowed) {
       if (key in updates && (updates as Record<string, unknown>)[key] !== undefined) {
         const val = (updates as Record<string, unknown>)[key];
-        if (key === 'referralTrainerId' && val === uid) {
+        if (key === 'referralTrainerId' && val === uid) continue;
+        if (key === 'displayName') {
+          const cleanName = clamp(String(val), BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
+          if (cleanName) clean[key] = cleanName;
+          continue;
+        }
+        if (key === 'role') {
+          clean[key] = val === 'trainer' || val === 'both' ? 'trainer' : 'client';
+          continue;
+        }
+        if (key === 'activeMode') {
+          clean[key] = val === 'trainer' ? 'trainer' : 'client';
+          continue;
+        }
+        if (key === 'birthYear') {
+          if (val === null) {
+            clean[key] = null;
+          } else {
+            const yr = Math.round(Number(val));
+            if (Number.isFinite(yr) && yr >= 1920 && yr <= 2020) clean[key] = yr;
+          }
+          continue;
+        }
+        if (
+          key === 'weightKg' ||
+          key === 'targetWeightKg' ||
+          key === 'heightCm' ||
+          key === 'bmr' ||
+          key === 'tdee' ||
+          key === 'calorieTarget' ||
+          key === 'proteinTarget' ||
+          key === 'carbsTarget' ||
+          key === 'fatTarget' ||
+          key === 'fiberTargetG' ||
+          key === 'trainingDaysPerWeek' ||
+          key === 'streakDays'
+        ) {
+          const n = Number(val);
+          if (Number.isFinite(n)) clean[key] = n;
+          continue;
+        }
+        if (key === 'mealSlots' && Array.isArray(val)) {
+          clean[key] = val.slice(0, 10).map((s) => {
+            const slot = s as { id?: string; label?: string; timeLabel?: string };
+            return {
+              id: sanitizeMealSlot(slot?.id || slot?.label),
+              label: clamp(slot?.label, 40) || 'Meal',
+              timeLabel: clamp(slot?.timeLabel, 20) || '12:00 pm',
+            };
+          });
           continue;
         }
         if (key === 'preferredWorkoutDays' && Array.isArray(val)) {
@@ -248,15 +395,20 @@ export async function updateUserProfile(
           continue;
         }
         if (key === 'trainerAcceptedAt' && val === 'SERVER_TIMESTAMP') {
-          clean[key] = serverTimestamp();
+          clean[key] = serverNowMarker();
           continue;
         }
         clean[key] = val;
       }
     }
-    await updateDoc(doc(db, 'users', uid), clean);
+    const { error } = await supabase
+      .from('users')
+      .update(domainToRow('users', clean))
+      .eq('uid', uid);
+    if (error) throw error;
+    emitTableChange('users');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleDatabaseError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -267,8 +419,8 @@ export async function acceptDpdpConsent(params: {
   photoUrl?: string;
   version?: string;
 }): Promise<{ profile: UserProfile; privateInfo: UserPrivateInfo; wasCreated: boolean }> {
-  const userSnap = await getDoc(doc(db, 'users', params.uid));
-  const wasCreated = !userSnap.exists();
+  const { data: userSnap } = await supabase.from('users').select('uid').eq('uid', params.uid).maybeSingle();
+  const wasCreated = !userSnap;
   const res = await createUserDocumentsWithConsent(params);
   return { ...res, wasCreated };
 }
@@ -277,15 +429,24 @@ export async function updatePrivateInfo(
   uid: string,
   updates: Partial<Pick<UserPrivateInfo, 'email' | 'payoutUpi' | 'phone'>>
 ): Promise<void> {
-  const path = `users/${uid}/private/pii`;
+  const path = `user_private_info/${uid}`;
   try {
-    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
-    if (updates.email !== undefined) clean.email = clamp(updates.email, 200);
+    const clean: Record<string, unknown> = { updatedAt: serverNowMarker() };
+    if (updates.email !== undefined) {
+      const cleanEmail = clamp(updates.email, 200);
+      if (cleanEmail.length >= 3) clean.email = cleanEmail;
+    }
     if (updates.payoutUpi !== undefined) clean.payoutUpi = clamp(updates.payoutUpi, 100);
     if (updates.phone !== undefined) clean.phone = clamp(updates.phone, 30);
-    await updateDoc(doc(db, 'users', uid, 'private', 'pii'), clean);
+    const { error } = await supabase
+      .from('user_private_info')
+      .upsert(domainToRow('user_private_info', clean, { idField: 'uid', idValue: uid }), {
+        onConflict: 'uid',
+      });
+    if (error) throw error;
+    emitTableChange('user_private_info');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleDatabaseError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -295,26 +456,40 @@ export async function publishTrainerCode(entry: TrainerCodeEntry): Promise<void>
   if (code.length < 3) {
     throw new Error('Referral code must be at least 3 characters (letters, numbers, hyphen).');
   }
-  const path = `trainerCodes/${code}`;
+  const path = `trainer_codes/${code}`;
   try {
-    const ref = doc(db, 'trainerCodes', code);
-    const snap = await getDoc(ref);
-    if (snap.exists() && snap.data().trainerUid === entry.trainerUid) {
-      await updateDoc(ref, {
-        trainerName: clamp(entry.trainerName, 100),
-        trainerPhotoUrl: clamp(entry.trainerPhotoUrl, 2000),
-        specialty: clamp(entry.specialty, 120),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (!snap.exists()) {
-      await setDoc(ref, {
-        code,
-        trainerUid: entry.trainerUid,
-        trainerName: clamp(entry.trainerName, 100),
-        trainerPhotoUrl: clamp(entry.trainerPhotoUrl, 2000),
-        specialty: clamp(entry.specialty || 'Fat loss & strength coach', 120),
-        updatedAt: serverTimestamp(),
-      });
+    const { data: existing, error: getErr } = await supabase
+      .from('trainer_codes')
+      .select('*')
+      .eq('code', code)
+      .maybeSingle();
+    if (getErr) throw getErr;
+
+    if (existing && existing.trainer_uid === entry.trainerUid) {
+      const { error } = await supabase
+        .from('trainer_codes')
+        .update(
+          domainToRow('trainer_codes', {
+            trainerName: clamp(entry.trainerName, 100) || 'Coach',
+            trainerPhotoUrl: clamp(entry.trainerPhotoUrl, 2000),
+            specialty: clamp(entry.specialty, 120),
+            updatedAt: serverNowMarker(),
+          })
+        )
+        .eq('code', code);
+      if (error) throw error;
+    } else if (!existing) {
+      const { error } = await supabase.from('trainer_codes').insert(
+        domainToRow('trainer_codes', {
+          code,
+          trainerUid: entry.trainerUid,
+          trainerName: clamp(entry.trainerName, 100) || 'Coach',
+          trainerPhotoUrl: clamp(entry.trainerPhotoUrl, 2000),
+          specialty: clamp(entry.specialty || 'Fat loss & strength coach', 120),
+          updatedAt: serverNowMarker(),
+        })
+      );
+      if (error) throw error;
     } else {
       throw new Error('This referral code is already registered to another trainer.');
     }
@@ -322,7 +497,7 @@ export async function publishTrainerCode(entry: TrainerCodeEntry): Promise<void>
     if (error instanceof Error && error.message.includes('already registered')) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleDatabaseError(error, OperationType.WRITE, path);
   }
 }
 
@@ -332,8 +507,12 @@ export async function lookupTrainerByCode(code: string): Promise<TrainerCodeEntr
     return null;
   }
   try {
-    const snap = await getDoc(doc(db, 'trainerCodes', normalized));
-    return snap.exists() ? (snap.data() as TrainerCodeEntry) : null;
+    const { data } = await supabase
+      .from('trainer_codes')
+      .select('*')
+      .eq('code', normalized)
+      .maybeSingle();
+    return data ? rowToDomain<TrainerCodeEntry>('trainer_codes', data) : null;
   } catch {
     return null;
   }
@@ -361,7 +540,6 @@ export function parseInvitationInput(rawInput: string): {
       inviteId = (url.searchParams.get('invite') || '').trim();
       code = (url.searchParams.get('coach') || '').trim().toUpperCase();
     } catch {
-      // Fall back to regex extraction
       const invMatch = trimmed.match(/invite=([a-zA-Z0-9_\-]+)/);
       const coachMatch = trimmed.match(/coach=([a-zA-Z0-9_\-]+)/i);
       if (invMatch) inviteId = invMatch[1].trim();
@@ -371,11 +549,7 @@ export function parseInvitationInput(rawInput: string): {
     code = trimmed.toUpperCase();
   }
 
-  return {
-    inviteId,
-    code,
-    rawToken: trimmed,
-  };
+  return { inviteId, code, rawToken: trimmed };
 }
 
 export async function validateInvitation(params: {
@@ -409,65 +583,6 @@ export async function validateInvitation(params: {
       typeof (err.payload as { valid?: unknown }).valid === 'boolean'
     ) {
       return err.payload as InviteValidationResult;
-    }
-    // Fallback to direct exact-ID Firestore lookup if API unavailable
-  }
-
-  // Fallback exact-ID lookup on non-PII invitePreviews or trainerCodes
-  const candidatePreviewIds = Array.from(
-    new Set([inviteId, rawToken, code].filter((v) => v && /^[a-zA-Z0-9_\-]{3,128}$/.test(v)))
-  );
-  for (const pid of candidatePreviewIds) {
-    try {
-      const snap = await getDoc(doc(db, 'invitePreviews', pid));
-      if (snap.exists()) {
-        const preview = snap.data() as Record<string, unknown>;
-        const status = String(preview.status || 'pending');
-        const expiresAt = typeof preview.expiresAt === 'string' ? preview.expiresAt : undefined;
-        const trainerUid = String(preview.trainerUid || '');
-        const base: InviteValidationResult = {
-          valid: false,
-          type: 'personal_invite',
-          inviteId: String(preview.inviteId || pid),
-          referralCode: String(preview.referralCode || code),
-          trainerUid,
-          trainerName: String(preview.trainerName || 'Trainer'),
-          trainerPhotoUrl: typeof preview.trainerPhotoUrl === 'string' ? preview.trainerPhotoUrl : undefined,
-          specialty: typeof preview.specialty === 'string' ? preview.specialty : undefined,
-          expiresAt,
-        };
-        if (params.currentUid && trainerUid === params.currentUid) {
-          return {
-            ...base,
-            errorCode: 'self_referral',
-            errorMessage: 'You cannot accept your own trainer invitation code.',
-          };
-        }
-        if (status === 'accepted') {
-          return {
-            ...base,
-            errorCode: 'already_accepted',
-            errorMessage: 'This invitation has already been accepted. Sign in with your account to continue.',
-          };
-        }
-        if (status === 'cancelled') {
-          return {
-            ...base,
-            errorCode: 'cancelled',
-            errorMessage: 'This invitation was cancelled by the trainer.',
-          };
-        }
-        if (status === 'expired' || (expiresAt && expiresAt < todayDateIso())) {
-          return {
-            ...base,
-            errorCode: 'expired',
-            errorMessage: 'This invitation has expired. Ask your trainer for a new invitation.',
-          };
-        }
-        return { ...base, valid: true };
-      }
-    } catch {
-      // continue
     }
   }
 
@@ -558,6 +673,8 @@ export async function acceptInvitation(params: {
           targetView: 'trainer_clients',
           relatedId: params.clientUid,
         }).catch(() => {});
+        emitTableChange('trainer_links');
+        emitTableChange('users');
         return body.trainerLink;
       }
     } catch (err) {
@@ -575,7 +692,6 @@ export async function acceptInvitation(params: {
       ) {
         throw err;
       }
-      // Fall through to client SDK fallback if server REST commit encountered a transient issue
     }
   }
 
@@ -616,15 +732,11 @@ export async function connectClientToTrainerCode(params: {
     throw new Error('Enter a valid trainer code (letters, numbers, or hyphens).');
   }
 
-  const codeRef = doc(db, 'trainerCodes', normalized);
   let codeData: TrainerCodeEntry | null = null;
   try {
-    const snap = await getDoc(codeRef);
-    if (snap.exists()) {
-      codeData = snap.data() as TrainerCodeEntry;
-    }
+    codeData = await lookupTrainerByCode(normalized);
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `trainerCodes/${normalized}`);
+    handleDatabaseError(error, OperationType.GET, `trainer_codes/${normalized}`);
   }
 
   if (!codeData) {
@@ -638,28 +750,26 @@ export async function connectClientToTrainerCode(params: {
   const shareFood = params.sharing?.shareFood ?? true;
   const shareWorkouts = params.sharing?.shareWorkouts ?? true;
   const shareWeight = params.sharing?.shareWeight ?? true;
-  const sharePhotos = params.sharing?.sharePhotos ?? false; // Photos OFF by default
+  const sharePhotos = params.sharing?.sharePhotos ?? false;
 
   const linkId = sanitizeId(`${codeData.trainerUid}_${params.clientUid}`);
-  const linkPath = `trainerLinks/${linkId}`;
+  const linkPath = `trainer_links/${linkId}`;
   try {
-    // Allow switching trainers cleanly without deleting any client history
-    const prevLinksSnap = await getDocs(
-      query(collection(db, 'trainerLinks'), where('clientId', '==', params.clientUid))
-    );
-    for (const prevDoc of prevLinksSnap.docs) {
-      const prevData = prevDoc.data() as TrainerLink;
-      if (prevDoc.id !== linkId && prevData.status === 'active') {
-        await updateDoc(prevDoc.ref, {
-          status: 'disconnected',
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
+    const { data: prevLinks } = await supabase
+      .from('trainer_links')
+      .select('id, status')
+      .eq('client_id', params.clientUid);
+    for (const prev of prevLinks || []) {
+      if (prev.id !== linkId && prev.status === 'active') {
+        await supabase
+          .from('trainer_links')
+          .update({ status: 'disconnected', updated_at: new Date().toISOString() })
+          .eq('id', prev.id);
       }
     }
 
-    const linkRef = doc(db, 'trainerLinks', linkId);
-    const existing = await getDoc(linkRef);
     const payload = {
+      id: linkId,
       trainerId: codeData.trainerUid,
       clientId: params.clientUid,
       clientName: clamp(params.clientName, 100),
@@ -672,28 +782,22 @@ export async function connectClientToTrainerCode(params: {
       sharePhotos,
       attentionStatus: 'none' as const,
       attentionReason: '',
-      updatedAt: serverTimestamp(),
     };
 
-    if (existing.exists()) {
-      await updateDoc(linkRef, {
-        status: 'active',
-        shareFood,
-        shareWorkouts,
-        shareWeight,
-        sharePhotos,
-        clientName: payload.clientName,
-        clientGoal: payload.clientGoal,
-        updatedAt: serverTimestamp(),
+    const { error: upsertErr } = await supabase
+      .from('trainer_links')
+      .upsert(domainToRow('trainer_links', { ...payload, updatedAt: serverNowMarker() }), {
+        onConflict: 'id',
       });
-    } else {
-      await setDoc(linkRef, { ...payload, createdAt: serverTimestamp() });
-    }
+    if (upsertErr) throw upsertErr;
+    emitTableChange('trainer_links');
 
-    const clientUserSnap = await getDoc(doc(db, 'users', params.clientUid));
-    const existingReferralTrainerId = clientUserSnap.exists()
-      ? String(clientUserSnap.data().referralTrainerId || '')
-      : '';
+    const { data: clientUser } = await supabase
+      .from('users')
+      .select('referral_trainer_id')
+      .eq('uid', params.clientUid)
+      .maybeSingle();
+    const existingReferralTrainerId = clientUser ? String(clientUser.referral_trainer_id || '') : '';
     await updateUserProfile(params.clientUid, {
       activeTrainerId: codeData.trainerUid,
       ...(existingReferralTrainerId ? {} : { referralTrainerId: codeData.trainerUid }),
@@ -703,7 +807,6 @@ export async function connectClientToTrainerCode(params: {
       await acceptPendingInvite(params.inviteId, params.clientUid).catch(() => {});
     }
 
-    // Re-point existing client logs to new trainer with chosen sharing toggles (history preserved!)
     await syncClientSharingFlags(
       params.clientUid,
       { shareFood, shareWorkouts, shareWeight, sharePhotos },
@@ -731,9 +834,9 @@ export async function connectClientToTrainerCode(params: {
       relatedId: params.clientUid,
     }).catch(() => {});
 
-    return { id: linkId, ...payload };
+    return payload;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, linkPath);
+    handleDatabaseError(error, OperationType.WRITE, linkPath);
   }
 }
 
@@ -742,12 +845,15 @@ export async function updateTrainerLinkSharing(params: {
   clientId: string;
   updates: Partial<Pick<TrainerLink, 'shareFood' | 'shareWorkouts' | 'shareWeight' | 'sharePhotos' | 'status'>>;
 }): Promise<void> {
-  const path = `trainerLinks/${params.linkId}`;
+  const path = `trainer_links/${params.linkId}`;
   try {
-    await updateDoc(doc(db, 'trainerLinks', params.linkId), {
-      ...params.updates,
-      updatedAt: serverTimestamp(),
-    });
+    const { error } = await supabase
+      .from('trainer_links')
+      .update(domainToRow('trainer_links', { ...params.updates, updatedAt: serverNowMarker() }))
+      .eq('id', params.linkId);
+    if (error) throw error;
+    emitTableChange('trainer_links');
+
     if (params.updates.status === 'disconnected') {
       await updateUserProfile(params.clientId, { activeTrainerId: '' });
       await syncClientSharingFlags(params.clientId, {
@@ -758,7 +864,7 @@ export async function updateTrainerLinkSharing(params: {
       }).catch(() => {});
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleDatabaseError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -768,52 +874,68 @@ export async function updateTrainerLinkAttention(
   attentionReason = ''
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'trainerLinks', linkId), {
-      attentionStatus,
-      attentionReason: clamp(attentionReason, 200),
-      updatedAt: serverTimestamp(),
-    });
+    const { error } = await supabase
+      .from('trainer_links')
+      .update(
+        domainToRow('trainer_links', {
+          attentionStatus,
+          attentionReason: clamp(attentionReason, 200),
+          updatedAt: serverNowMarker(),
+        })
+      )
+      .eq('id', linkId);
+    if (error) throw error;
+    emitTableChange('trainer_links');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `trainerLinks/${linkId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `trainer_links/${linkId}`);
   }
 }
 
 export async function dismissTrainerAlert(linkId: string, alertId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'trainerLinks', linkId), {
-      dismissedAlerts: arrayUnion(alertId),
-      updatedAt: serverTimestamp(),
-    });
+    const { data, error: getErr } = await supabase
+      .from('trainer_links')
+      .select('dismissed_alerts')
+      .eq('id', linkId)
+      .maybeSingle();
+    if (getErr) throw getErr;
+    const current = Array.isArray(data?.dismissed_alerts) ? (data.dismissed_alerts as string[]) : [];
+    const next = Array.from(new Set([...current, alertId]));
+    const { error } = await supabase
+      .from('trainer_links')
+      .update({ dismissed_alerts: next, updated_at: new Date().toISOString() })
+      .eq('id', linkId);
+    if (error) throw error;
+    emitTableChange('trainer_links');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `trainerLinks/${linkId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `trainer_links/${linkId}`);
   }
 }
 
-// --- Daily Adherence (precomputed client-side rollup; no scheduled job required) ---
+// --- Daily Adherence ---
 export async function syncDailyAdherence(userId: string, explicitDate?: string): Promise<void> {
   if (!userId) return;
   try {
-    const userSnap = await getDoc(doc(db, 'users', userId));
-    const userData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+    const { data: userRow } = await supabase.from('users').select('*').eq('uid', userId).maybeSingle();
+    const userData = userRow ? rowToDomain<UserProfile>('users', userRow) : null;
     const date = explicitDate || todayDateIso(userData?.timezone || DEFAULT_TIMEZONE);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
 
-    const [linksSnap, mealsSnap, workoutsSnap, progressSnap] = await Promise.all([
-      getDocs(query(collection(db, 'trainerLinks'), where('clientId', '==', userId))),
-      getDocs(query(collection(db, 'mealLogs'), where('userId', '==', userId), where('logDate', '==', date))),
-      getDocs(query(collection(db, 'workoutSessions'), where('userId', '==', userId), where('sessionDate', '==', date))),
-      getDocs(query(collection(db, 'progressLogs'), where('userId', '==', userId), where('logDate', '==', date))),
-    ]);
-    const activeLink = linksSnap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))
+    const [{ data: linkRows }, { data: mealRows }, { data: workoutRows }, { data: progressRows }] =
+      await Promise.all([
+        supabase.from('trainer_links').select('*').eq('client_id', userId),
+        supabase.from('meal_logs').select('*').eq('user_id', userId).eq('log_date', date),
+        supabase.from('workout_sessions').select('*').eq('user_id', userId).eq('session_date', date),
+        supabase.from('progress_logs').select('*').eq('user_id', userId).eq('log_date', date),
+      ]);
+
+    const activeLink = (linkRows || [])
+      .map((r) => rowToDomain<TrainerLink>('trainer_links', r))
       .find((l) => l.status === 'active');
 
-    const mealLogs = mealsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) }));
-    const workoutSessions = workoutsSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<WorkoutSession, 'id'>),
-    }));
-    const progressLogs = progressSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProgressLog, 'id'>) }));
+    const mealLogs = (mealRows || []).map((r) => rowToDomain<MealLog>('meal_logs', r));
+    const workoutSessions = (workoutRows || []).map((r) => rowToDomain<WorkoutSession>('workout_sessions', r));
+    const progressLogs = (progressRows || []).map((r) => rowToDomain<ProgressLog>('progress_logs', r));
 
     const sharedWithTrainer = Boolean(
       activeLink && (activeLink.shareFood || activeLink.shareWorkouts || activeLink.shareWeight)
@@ -832,11 +954,21 @@ export async function syncDailyAdherence(userId: string, explicitDate?: string):
     });
 
     const docId = dailyAdherenceDocId(userId, date);
-    await setDoc(doc(db, 'dailyAdherence', docId), {
-      ...computed,
-      lastActive: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await supabase
+      .from('daily_adherence')
+      .upsert(
+        domainToRow(
+          'daily_adherence',
+          {
+            ...computed,
+            lastActive: serverNowMarker(),
+            updatedAt: serverNowMarker(),
+          },
+          { idField: 'id', idValue: docId }
+        ),
+        { onConflict: 'id' }
+      );
+    emitTableChange('daily_adherence');
   } catch {
     // Adherence sync should never block primary logging UX
   }
@@ -846,46 +978,73 @@ export async function syncDailyAdherence(userId: string, explicitDate?: string):
 export async function createMealLog(
   input: Omit<MealLog, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
-  const col = collection(db, 'mealLogs');
-  const newRef = doc(col);
+  const id = generateId('meal');
   try {
+    const logDate = safeIsoDate(input.logDate);
+    const mealSlot = sanitizeMealSlot(input.mealSlot);
+    const source = normalizeMealSource(input.source);
+    const status = normalizeMealStatus(input.status);
+    const calories = safeFiniteInt(input.calories, 0, 0, 20000);
+    const protein = safeFiniteInt(input.protein, 0, 0, 2000);
+    const carbs = safeFiniteInt(input.carbs, 0, 0, 3000);
+    const fat = safeFiniteInt(input.fat, 0, 0, 1500);
+    const quantity = safeFiniteNumber(input.quantity ?? 1, 1, 0.1, 100);
+
     const payload: Record<string, unknown> = {
+      id,
       userId: input.userId,
-      trainerId: input.trainerId || '',
+      trainerId: clamp(input.trainerId, 128),
       sharedWithTrainer: Boolean(input.sharedWithTrainer),
-      logDate: input.logDate,
-      mealSlot: input.mealSlot,
-      foodName: clamp(input.foodName, BLUEPRINT_LIMITS.MEAL_FOOD_NAME_MAX),
-      servingLabel: clamp(input.servingLabel || '1 serving', 80),
-      quantity: Number(input.quantity ?? 1),
-      calories: Math.max(0, Math.round(Number(input.calories) || 0)),
-      protein: Math.max(0, Math.round(Number(input.protein) || 0)),
-      carbs: Math.max(0, Math.round(Number(input.carbs) || 0)),
-      fat: Math.max(0, Math.round(Number(input.fat) || 0)),
-      source: input.source,
-      status: input.status,
+      logDate,
+      mealSlot,
+      foodName: clamp(input.foodName, BLUEPRINT_LIMITS.MEAL_FOOD_NAME_MAX) || 'Meal item',
+      servingLabel: clamp(input.servingLabel || '1 serving', 80) || '1 serving',
+      quantity,
+      calories,
+      protein,
+      carbs,
+      fat,
+      source,
+      status,
       photoUrl: clamp(input.photoUrl, 2000),
       coachNote: clamp(input.coachNote, 500),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
+      updatedAt: serverNowMarker(),
     };
     if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
       payload.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
     }
-    if (input.preparationState) payload.preparationState = input.preparationState;
-    if (input.reliabilityLabel) payload.reliabilityLabel = input.reliabilityLabel;
-    if (input.slotLabel) payload.slotLabel = clamp(input.slotLabel, 60);
-    if (input.mealTime) payload.mealTime = clamp(input.mealTime, 30);
+    if (
+      input.preparationState === 'raw' ||
+      input.preparationState === 'cooked' ||
+      input.preparationState === 'dry' ||
+      input.preparationState === 'ready'
+    ) {
+      payload.preparationState = input.preparationState;
+    }
+    if (
+      input.reliabilityLabel === 'verified_catalog' ||
+      input.reliabilityLabel === 'deterministic_estimate' ||
+      input.reliabilityLabel === 'ai_estimate'
+    ) {
+      payload.reliabilityLabel = input.reliabilityLabel;
+    }
+    if (input.slotLabel && clamp(input.slotLabel, 50)) payload.slotLabel = clamp(input.slotLabel, 50);
+    if (input.mealTime && clamp(input.mealTime, 20)) payload.mealTime = clamp(input.mealTime, 20);
     if (input.isEstimate !== undefined) payload.isEstimate = Boolean(input.isEstimate);
-    if (input.matchedFoodId) payload.matchedFoodId = clamp(input.matchedFoodId, 128);
-    if (input.replacedPlannedFood) payload.replacedPlannedFood = clamp(input.replacedPlannedFood, 150);
+    if (input.matchedFoodId && clamp(input.matchedFoodId, 128)) payload.matchedFoodId = clamp(input.matchedFoodId, 128);
+    if (input.replacedPlannedFood && clamp(input.replacedPlannedFood, 150)) {
+      payload.replacedPlannedFood = clamp(input.replacedPlannedFood, 150);
+    }
 
-    await setDoc(newRef, payload);
-    syncDailyAdherence(input.userId, input.logDate).catch(() => {});
-    trackEvent('meal_logged', { source: input.source, calories: Math.round(Number(input.calories) || 0) });
-    return newRef.id;
+    const { error } = await supabase.from('meal_logs').insert(domainToRow('meal_logs', payload));
+    if (error) throw error;
+    emitTableChange('meal_logs');
+    syncDailyAdherence(input.userId, logDate).catch(() => {});
+    trackEvent('meal_logged', { source, calories });
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `mealLogs/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `meal_logs/${id}`);
   }
 }
 
@@ -913,46 +1072,84 @@ export async function updateMealLogStatus(
   >
 ): Promise<void> {
   try {
-    const clean: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
-    if (foodOverride?.foodName !== undefined) clean.foodName = clamp(foodOverride.foodName, 150);
+    const clean: Record<string, unknown> = {
+      status: normalizeMealStatus(status),
+      updatedAt: serverNowMarker(),
+    };
+    if (foodOverride?.foodName !== undefined) {
+      const cleanFood = clamp(foodOverride.foodName, 150);
+      if (cleanFood) clean.foodName = cleanFood;
+    }
     if (foodOverride?.servingLabel !== undefined) clean.servingLabel = clamp(foodOverride.servingLabel, 80);
-    if (foodOverride?.calories !== undefined) clean.calories = Math.max(0, Math.round(foodOverride.calories));
-    if (foodOverride?.protein !== undefined) clean.protein = Math.max(0, Math.round(foodOverride.protein));
-    if (foodOverride?.carbs !== undefined) clean.carbs = Math.max(0, Math.round(foodOverride.carbs));
-    if (foodOverride?.fat !== undefined) clean.fat = Math.max(0, Math.round(foodOverride.fat));
-    if (foodOverride?.fiber !== undefined) clean.fiber = Number(Math.max(0, foodOverride.fiber).toFixed(1));
-    if (foodOverride?.preparationState !== undefined) clean.preparationState = foodOverride.preparationState;
-    if (foodOverride?.reliabilityLabel !== undefined) clean.reliabilityLabel = foodOverride.reliabilityLabel;
+    if (foodOverride?.calories !== undefined && Number.isFinite(Number(foodOverride.calories))) {
+      clean.calories = Math.max(0, Math.round(Number(foodOverride.calories)));
+    }
+    if (foodOverride?.protein !== undefined && Number.isFinite(Number(foodOverride.protein))) {
+      clean.protein = Math.max(0, Math.round(Number(foodOverride.protein)));
+    }
+    if (foodOverride?.carbs !== undefined && Number.isFinite(Number(foodOverride.carbs))) {
+      clean.carbs = Math.max(0, Math.round(Number(foodOverride.carbs)));
+    }
+    if (foodOverride?.fat !== undefined && Number.isFinite(Number(foodOverride.fat))) {
+      clean.fat = Math.max(0, Math.round(Number(foodOverride.fat)));
+    }
+    if (foodOverride?.fiber !== undefined && Number.isFinite(Number(foodOverride.fiber))) {
+      clean.fiber = Number(Math.max(0, Number(foodOverride.fiber)).toFixed(1));
+    }
+    if (
+      foodOverride?.preparationState === 'raw' ||
+      foodOverride?.preparationState === 'cooked' ||
+      foodOverride?.preparationState === 'dry' ||
+      foodOverride?.preparationState === 'ready'
+    ) {
+      clean.preparationState = foodOverride.preparationState;
+    }
+    if (
+      foodOverride?.reliabilityLabel === 'verified_catalog' ||
+      foodOverride?.reliabilityLabel === 'deterministic_estimate' ||
+      foodOverride?.reliabilityLabel === 'ai_estimate'
+    ) {
+      clean.reliabilityLabel = foodOverride.reliabilityLabel;
+    }
     if (foodOverride?.isEstimate !== undefined) clean.isEstimate = Boolean(foodOverride.isEstimate);
     if (foodOverride?.matchedFoodId !== undefined) clean.matchedFoodId = clamp(foodOverride.matchedFoodId, 128);
     if (foodOverride?.replacedPlannedFood !== undefined) {
       clean.replacedPlannedFood = clamp(foodOverride.replacedPlannedFood, 150);
     }
-    if (foodOverride?.slotLabel !== undefined) clean.slotLabel = clamp(foodOverride.slotLabel, 60);
-    if (foodOverride?.mealTime !== undefined) clean.mealTime = clamp(foodOverride.mealTime, 30);
-    const ref = doc(db, 'mealLogs', logId);
-    await updateDoc(ref, clean);
-    const snap = await getDoc(ref).catch(() => null);
-    if (snap?.exists()) {
-      const d = snap.data() as MealLog;
-      syncDailyAdherence(d.userId, d.logDate).catch(() => {});
+    if (foodOverride?.slotLabel !== undefined) clean.slotLabel = clamp(foodOverride.slotLabel, 50);
+    if (foodOverride?.mealTime !== undefined) clean.mealTime = clamp(foodOverride.mealTime, 20);
+
+    const { data, error } = await supabase
+      .from('meal_logs')
+      .update(domainToRow('meal_logs', clean))
+      .eq('id', logId)
+      .select('user_id, log_date')
+      .maybeSingle();
+    if (error) throw error;
+    emitTableChange('meal_logs');
+    if (data?.user_id && data?.log_date) {
+      syncDailyAdherence(data.user_id, data.log_date).catch(() => {});
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `mealLogs/${logId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `meal_logs/${logId}`);
   }
 }
 
 export async function deleteMealLog(logId: string): Promise<void> {
   try {
-    const ref = doc(db, 'mealLogs', logId);
-    const snap = await getDoc(ref).catch(() => null);
-    const existingData = snap?.exists() ? (snap.data() as MealLog) : null;
-    await deleteDoc(ref);
-    if (existingData) {
-      syncDailyAdherence(existingData.userId, existingData.logDate).catch(() => {});
+    const { data } = await supabase
+      .from('meal_logs')
+      .select('user_id, log_date')
+      .eq('id', logId)
+      .maybeSingle();
+    const { error } = await supabase.from('meal_logs').delete().eq('id', logId);
+    if (error) throw error;
+    emitTableChange('meal_logs');
+    if (data?.user_id && data?.log_date) {
+      syncDailyAdherence(data.user_id, data.log_date).catch(() => {});
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `mealLogs/${logId}`);
+    handleDatabaseError(error, OperationType.DELETE, `meal_logs/${logId}`);
   }
 }
 
@@ -960,39 +1157,50 @@ export async function deleteMealLog(logId: string): Promise<void> {
 export async function createSavedMeal(
   input: Omit<SavedMeal, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
-  const newRef = doc(collection(db, 'savedMeals'));
+  const id = generateId('sm');
   try {
-    const items = input.items.slice(0, 25).map((it) => ({
-      ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
-      foodName: clamp(it.foodName, 150),
-      servingLabel: clamp(it.servingLabel || '1 serving', 80),
-      ...(it.grams !== undefined ? { grams: Math.max(1, Math.round(it.grams)) } : {}),
-      quantity: Math.max(0.25, Number(it.quantity) || 1),
-      calories: Math.max(0, Math.round(Number(it.calories) || 0)),
-      protein: Math.max(0, Math.round(Number(it.protein) || 0)),
-      carbs: Math.max(0, Math.round(Number(it.carbs) || 0)),
-      fat: Math.max(0, Math.round(Number(it.fat) || 0)),
-      ...(it.fiber !== undefined ? { fiber: Number(Math.max(0, Number(it.fiber) || 0).toFixed(1)) } : {}),
-      ...(it.preparationState ? { preparationState: it.preparationState } : {}),
-    }));
-    await setDoc(newRef, {
-      userId: input.userId,
-      name: clamp(input.name, 120),
-      defaultSlot: input.defaultSlot || 'lunch',
-      items,
-      totalCalories: Math.max(0, Math.round(Number(input.totalCalories) || 0)),
-      totalProtein: Math.max(0, Math.round(Number(input.totalProtein) || 0)),
-      totalCarbs: Math.max(0, Math.round(Number(input.totalCarbs) || 0)),
-      totalFat: Math.max(0, Math.round(Number(input.totalFat) || 0)),
-      ...(input.totalFiber !== undefined
-        ? { totalFiber: Number(Math.max(0, Number(input.totalFiber) || 0).toFixed(1)) }
-        : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return newRef.id;
+    const items = input.items.slice(0, 25).map((it) =>
+      stripUndefined({
+        ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
+        foodName: clamp(it.foodName, 150) || 'Meal item',
+        servingLabel: clamp(it.servingLabel || '1 serving', 80) || '1 serving',
+        ...(it.grams !== undefined && Number.isFinite(Number(it.grams))
+          ? { grams: Math.max(1, Math.round(Number(it.grams))) }
+          : {}),
+        quantity: safeFiniteNumber(it.quantity ?? 1, 1, 0.25, 100),
+        calories: safeFiniteInt(it.calories, 0, 0, 20000),
+        protein: safeFiniteInt(it.protein, 0, 0, 2000),
+        carbs: safeFiniteInt(it.carbs, 0, 0, 3000),
+        fat: safeFiniteInt(it.fat, 0, 0, 1500),
+        ...(it.fiber !== undefined && Number.isFinite(Number(it.fiber))
+          ? { fiber: Number(Math.max(0, Number(it.fiber)).toFixed(1)) }
+          : {}),
+        ...(it.preparationState ? { preparationState: it.preparationState } : {}),
+      })
+    );
+    const { error } = await supabase.from('saved_meals').insert(
+      domainToRow('saved_meals', {
+        id,
+        userId: input.userId,
+        name: clamp(input.name, 120) || 'Saved Meal',
+        defaultSlot: sanitizeMealSlot(input.defaultSlot || 'lunch'),
+        items,
+        totalCalories: safeFiniteInt(input.totalCalories, 0, 0, 20000),
+        totalProtein: safeFiniteInt(input.totalProtein, 0, 0, 2000),
+        totalCarbs: safeFiniteInt(input.totalCarbs, 0, 0, 3000),
+        totalFat: safeFiniteInt(input.totalFat, 0, 0, 1500),
+        ...(input.totalFiber !== undefined && Number.isFinite(Number(input.totalFiber))
+          ? { totalFiber: Number(Math.max(0, Number(input.totalFiber)).toFixed(1)) }
+          : {}),
+        createdAt: serverNowMarker(),
+        updatedAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
+    emitTableChange('saved_meals');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `savedMeals/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `saved_meals/${id}`);
   }
 }
 
@@ -1004,42 +1212,57 @@ export async function updateSavedMeal(
   >
 ): Promise<void> {
   try {
-    const items = updates.items.slice(0, 25).map((it) => ({
-      ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
-      foodName: clamp(it.foodName, 150),
-      servingLabel: clamp(it.servingLabel || '1 serving', 80),
-      ...(it.grams !== undefined ? { grams: Math.max(1, Math.round(it.grams)) } : {}),
-      quantity: Math.max(0.25, Number(it.quantity) || 1),
-      calories: Math.max(0, Math.round(Number(it.calories) || 0)),
-      protein: Math.max(0, Math.round(Number(it.protein) || 0)),
-      carbs: Math.max(0, Math.round(Number(it.carbs) || 0)),
-      fat: Math.max(0, Math.round(Number(it.fat) || 0)),
-      ...(it.fiber !== undefined ? { fiber: Number(Math.max(0, Number(it.fiber) || 0).toFixed(1)) } : {}),
-      ...(it.preparationState ? { preparationState: it.preparationState } : {}),
-    }));
-    await updateDoc(doc(db, 'savedMeals', mealId), {
-      name: clamp(updates.name, 120),
-      defaultSlot: updates.defaultSlot || 'lunch',
-      items,
-      totalCalories: Math.max(0, Math.round(Number(updates.totalCalories) || 0)),
-      totalProtein: Math.max(0, Math.round(Number(updates.totalProtein) || 0)),
-      totalCarbs: Math.max(0, Math.round(Number(updates.totalCarbs) || 0)),
-      totalFat: Math.max(0, Math.round(Number(updates.totalFat) || 0)),
-      ...(updates.totalFiber !== undefined
-        ? { totalFiber: Number(Math.max(0, Number(updates.totalFiber) || 0).toFixed(1)) }
-        : {}),
-      updatedAt: serverTimestamp(),
-    });
+    const items = updates.items.slice(0, 25).map((it) =>
+      stripUndefined({
+        ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
+        foodName: clamp(it.foodName, 150) || 'Meal item',
+        servingLabel: clamp(it.servingLabel || '1 serving', 80) || '1 serving',
+        ...(it.grams !== undefined && Number.isFinite(Number(it.grams))
+          ? { grams: Math.max(1, Math.round(Number(it.grams))) }
+          : {}),
+        quantity: safeFiniteNumber(it.quantity ?? 1, 1, 0.25, 100),
+        calories: safeFiniteInt(it.calories, 0, 0, 20000),
+        protein: safeFiniteInt(it.protein, 0, 0, 2000),
+        carbs: safeFiniteInt(it.carbs, 0, 0, 3000),
+        fat: safeFiniteInt(it.fat, 0, 0, 1500),
+        ...(it.fiber !== undefined && Number.isFinite(Number(it.fiber))
+          ? { fiber: Number(Math.max(0, Number(it.fiber)).toFixed(1)) }
+          : {}),
+        ...(it.preparationState ? { preparationState: it.preparationState } : {}),
+      })
+    );
+    const { error } = await supabase
+      .from('saved_meals')
+      .update(
+        domainToRow('saved_meals', {
+          name: clamp(updates.name, 120) || 'Saved Meal',
+          defaultSlot: sanitizeMealSlot(updates.defaultSlot || 'lunch'),
+          items,
+          totalCalories: safeFiniteInt(updates.totalCalories, 0, 0, 20000),
+          totalProtein: safeFiniteInt(updates.totalProtein, 0, 0, 2000),
+          totalCarbs: safeFiniteInt(updates.totalCarbs, 0, 0, 3000),
+          totalFat: safeFiniteInt(updates.totalFat, 0, 0, 1500),
+          ...(updates.totalFiber !== undefined && Number.isFinite(Number(updates.totalFiber))
+            ? { totalFiber: Number(Math.max(0, Number(updates.totalFiber)).toFixed(1)) }
+            : {}),
+          updatedAt: serverNowMarker(),
+        })
+      )
+      .eq('id', mealId);
+    if (error) throw error;
+    emitTableChange('saved_meals');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `savedMeals/${mealId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `saved_meals/${mealId}`);
   }
 }
 
 export async function deleteSavedMeal(mealId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'savedMeals', mealId));
+    const { error } = await supabase.from('saved_meals').delete().eq('id', mealId);
+    if (error) throw error;
+    emitTableChange('saved_meals');
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `savedMeals/${mealId}`);
+    handleDatabaseError(error, OperationType.DELETE, `saved_meals/${mealId}`);
   }
 }
 
@@ -1074,7 +1297,6 @@ export async function setWaterMlLog(params: {
   lastAddedMl?: number;
 }): Promise<void> {
   const id = sanitizeId(`${params.userId}_${params.logDate}`);
-  const ref = doc(db, 'waterLogs', id);
   const safeAmount = Math.max(0, Math.min(10000, Math.round(params.amountMl)));
   const safeGlasses = Math.max(0, Math.min(20, Math.round(safeAmount / 250)));
   const safeGoal =
@@ -1088,18 +1310,23 @@ export async function setWaterMlLog(params: {
 
   try {
     const payload: Record<string, unknown> = {
+      id,
       userId: params.userId,
       logDate: params.logDate,
       glasses: safeGlasses,
       amountMl: safeAmount,
-      updatedAt: serverTimestamp(),
+      updatedAt: serverNowMarker(),
     };
     if (safeGoal !== undefined) payload.goalMl = safeGoal;
     if (safeLastAdded !== undefined) payload.lastAddedMl = safeLastAdded;
 
-    await setDoc(ref, payload, { merge: true });
+    const { error } = await supabase
+      .from('water_logs')
+      .upsert(domainToRow('water_logs', payload), { onConflict: 'id' });
+    if (error) throw error;
+    emitTableChange('water_logs');
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `waterLogs/${id}`);
+    handleDatabaseError(error, OperationType.WRITE, `water_logs/${id}`);
   }
 }
 
@@ -1115,61 +1342,68 @@ export async function setWaterLog(userId: string, logDate: string, glasses: numb
 
 // --- Custom Foods ---
 export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<string> {
-  const newRef = doc(collection(db, 'foods'));
+  const id = generateId('food');
   try {
-    const servingGrams = Math.max(1, Number(input.servingGrams || 100));
-    const calories = Math.max(0, Math.round(Number(input.calories) || 0));
-    const protein = Math.max(0, Math.round(Number(input.protein) || 0));
-    const carbs = Math.max(0, Math.round(Number(input.carbs) || 0));
-    const fat = Math.max(0, Math.round(Number(input.fat) || 0));
+    const servingGrams = safeFiniteNumber(input.servingGrams || 100, 100, 1, 10000);
+    const calories = safeFiniteInt(input.calories, 0, 0, 20000);
+    const protein = safeFiniteInt(input.protein, 0, 0, 2000);
+    const carbs = safeFiniteInt(input.carbs, 0, 0, 3000);
+    const fat = safeFiniteInt(input.fat, 0, 0, 1500);
     const factor = 100 / servingGrams;
-    const per100g = input.per100g || {
-      calories: Math.round(calories * factor),
-      protein: Number((protein * factor).toFixed(1)),
-      carbs: Number((carbs * factor).toFixed(1)),
-      fat: Number((fat * factor).toFixed(1)),
-    };
+    const per100g = stripUndefined(
+      input.per100g || {
+        calories: Math.round(calories * factor),
+        protein: Number((protein * factor).toFixed(1)),
+        carbs: Number((carbs * factor).toFixed(1)),
+        fat: Number((fat * factor).toFixed(1)),
+      }
+    );
     const payload: Record<string, unknown> = {
+      id,
       ownerId: input.ownerId,
-      name: clamp(input.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
+      name: clamp(input.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX) || 'Custom Food',
       brand: clamp(input.brand || 'Custom', 100),
-      servingLabel: clamp(input.servingLabel || '100 g', 60),
+      servingLabel: clamp(input.servingLabel || '100 g', 60) || '100 g',
       servingGrams,
       calories,
       protein,
       carbs,
       fat,
       per100g,
-      // Custom foods and AI estimates can never self-assert verified: true
       verified: false,
       reliabilityLabel:
         input.reliabilityLabel === 'deterministic_estimate' ? 'deterministic_estimate' : 'ai_estimate',
       category: clamp(input.category || 'Custom', 60),
       barcode: clamp(input.barcode, 64),
       isFavorite: Boolean(input.isFavorite),
-      createdAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
     };
     if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
       payload.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
     }
-    if (input.preparationState) {
-      payload.preparationState = input.preparationState;
-    }
+    if (input.preparationState) payload.preparationState = input.preparationState;
     if (input.householdMeasures?.length) {
-      payload.householdMeasures = input.householdMeasures.slice(0, 8);
+      payload.householdMeasures = stripUndefined(input.householdMeasures.slice(0, 8));
     }
-    await setDoc(newRef, payload);
-    return newRef.id;
+    const { error } = await supabase.from('foods').insert(domainToRow('foods', payload));
+    if (error) throw error;
+    emitTableChange('foods');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `foods/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `foods/${id}`);
   }
 }
 
 export async function toggleFoodFavorite(foodId: string, isFavorite: boolean): Promise<void> {
   try {
-    await updateDoc(doc(db, 'foods', foodId), { isFavorite });
+    const { error } = await supabase
+      .from('foods')
+      .update({ is_favorite: isFavorite, updated_at: new Date().toISOString() })
+      .eq('id', foodId);
+    if (error) throw error;
+    emitTableChange('foods');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `foods/${foodId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `foods/${foodId}`);
   }
 }
 
@@ -1178,60 +1412,69 @@ export async function saveRecipe(
   input: Omit<Recipe, 'id'>,
   existingId?: string
 ): Promise<string> {
-  const ref = existingId ? doc(db, 'recipes', existingId) : doc(collection(db, 'recipes'));
+  const id = existingId || generateId('rcp');
   try {
     const base: Record<string, unknown> = {
+      id,
       ownerId: input.ownerId,
-      title: clamp(input.title, BLUEPRINT_LIMITS.RECIPE_TITLE_MAX),
+      title: clamp(input.title, BLUEPRINT_LIMITS.RECIPE_TITLE_MAX) || 'Untitled Recipe',
       photoUrl: clamp(input.photoUrl, 2000),
-      servings: Math.max(1, Number(input.servings) || 1),
-      prepMin: Math.max(0, Number(input.prepMin) || 0),
-      cookMin: Math.max(0, Number(input.cookMin) || 0),
+      servings: safeFiniteInt(input.servings, 1, 1, 100),
+      prepMin: safeFiniteInt(input.prepMin, 0, 0, 1440),
+      cookMin: safeFiniteInt(input.cookMin, 0, 0, 1440),
       mode: input.mode === 'calculated' ? 'calculated' : 'manual',
-      calories: Math.max(0, Math.round(Number(input.calories) || 0)),
-      protein: Math.max(0, Math.round(Number(input.protein) || 0)),
-      carbs: Math.max(0, Math.round(Number(input.carbs) || 0)),
-      fat: Math.max(0, Math.round(Number(input.fat) || 0)),
-      ingredients: input.ingredients.slice(0, 40).map((s) => s.slice(0, 200)),
-      steps: input.steps.slice(0, 30).map((s) => s.slice(0, 400)),
+      calories: safeFiniteInt(input.calories, 0, 0, 20000),
+      protein: safeFiniteInt(input.protein, 0, 0, 2000),
+      carbs: safeFiniteInt(input.carbs, 0, 0, 3000),
+      fat: safeFiniteInt(input.fat, 0, 0, 1500),
+      ingredients: (input.ingredients || []).slice(0, 40).map((s) => String(s).slice(0, 200)),
+      steps: (input.steps || []).slice(0, 30).map((s) => String(s).slice(0, 400)),
       youtubeUrl: clamp(input.youtubeUrl, 500),
-      tags: (input.tags || []).slice(0, 10).map((t) => t.slice(0, 40)),
+      tags: (input.tags || []).slice(0, 10).map((t) => String(t).slice(0, 40)),
       isPublic: Boolean(input.isPublic),
-      updatedAt: serverTimestamp(),
+      updatedAt: serverNowMarker(),
     };
     if (input.ingredientItems?.length) {
-      base.ingredientItems = input.ingredientItems.slice(0, 40);
+      base.ingredientItems = stripUndefined(input.ingredientItems.slice(0, 40));
     }
-    if (existingId) {
-      await updateDoc(ref, base);
-    } else {
-      await setDoc(ref, { ...base, createdAt: serverTimestamp() });
-    }
-    return ref.id;
+    if (!existingId) base.createdAt = serverNowMarker();
+
+    const { error } = existingId
+      ? await supabase.from('recipes').update(domainToRow('recipes', base)).eq('id', existingId)
+      : await supabase.from('recipes').insert(domainToRow('recipes', base));
+    if (error) throw error;
+    emitTableChange('recipes');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `recipes/${ref.id}`);
+    handleDatabaseError(error, OperationType.WRITE, `recipes/${id}`);
   }
 }
 
 export async function deleteRecipe(recipeId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'recipes', recipeId));
+    const { error } = await supabase.from('recipes').delete().eq('id', recipeId);
+    if (error) throw error;
+    emitTableChange('recipes');
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `recipes/${recipeId}`);
+    handleDatabaseError(error, OperationType.DELETE, `recipes/${recipeId}`);
   }
 }
 
 export async function toggleRecipeBookmark(userId: string, recipeId: string, bookmarked: boolean): Promise<void> {
   const id = sanitizeId(`${userId}_${recipeId}`);
-  const ref = doc(db, 'recipeBookmarks', id);
   try {
     if (bookmarked) {
-      await setDoc(ref, { userId, recipeId, createdAt: serverTimestamp() });
+      const { error } = await supabase
+        .from('recipe_bookmarks')
+        .upsert({ id, user_id: userId, recipe_id: recipeId }, { onConflict: 'id' });
+      if (error) throw error;
     } else {
-      await deleteDoc(ref);
+      const { error } = await supabase.from('recipe_bookmarks').delete().eq('id', id);
+      if (error) throw error;
     }
+    emitTableChange('recipe_bookmarks');
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `recipeBookmarks/${id}`);
+    handleDatabaseError(error, OperationType.WRITE, `recipe_bookmarks/${id}`);
   }
 }
 
@@ -1240,44 +1483,27 @@ export async function saveWorkoutPlan(
   input: Omit<WorkoutPlan, 'id'>,
   existingId?: string
 ): Promise<string> {
-  const ref = existingId ? doc(db, 'workoutPlans', existingId) : doc(collection(db, 'workoutPlans'));
+  const id = existingId || generateId('wp');
   try {
-    const stripUndefined = (obj: unknown): unknown => {
-      if (Array.isArray(obj)) {
-        return obj.map(stripUndefined).filter((item) => item !== undefined);
-      }
-      if (obj && typeof obj === 'object') {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-          if (v !== undefined) {
-            out[k] = stripUndefined(v);
-          }
-        }
-        return out;
-      }
-      return obj;
-    };
-
     const payload: Record<string, unknown> = {
+      id,
       ownerId: input.ownerId,
-      trainerId: input.trainerId || '',
-      clientId: input.clientId || '',
-      title: clamp(input.title, 140),
+      trainerId: clamp(input.trainerId, 128),
+      clientId: clamp(input.clientId, 128),
+      title: clamp(input.title, 140) || 'Workout Plan',
       goalTag: clamp(input.goalTag || 'Strength', 60),
       level: clamp(input.level || 'Intermediate', 40),
-      weeksCount: Math.max(1, Number(input.weeksCount) || 4),
+      weeksCount: safeFiniteInt(input.weeksCount, 4, 1, 52),
       folder: clamp(input.folder || 'General', 60),
       isTemplate: Boolean(input.isTemplate),
-      days: stripUndefined(input.days.slice(0, 14)) as unknown[],
+      days: stripUndefined((input.days || []).slice(0, 14)) as unknown[],
       status: input.status,
-      updatedAt: serverTimestamp(),
+      updatedAt: serverNowMarker(),
     };
     if (input.startDate && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
       payload.startDate = input.startDate;
     }
-    if (input.versionMeta) {
-      payload.versionMeta = stripUndefined(input.versionMeta);
-    }
+    if (input.versionMeta) payload.versionMeta = stripUndefined(input.versionMeta);
     if (input.intelligenceMeta) {
       const im = input.intelligenceMeta;
       const cleanMeta: Record<string, unknown> = {
@@ -1297,10 +1523,17 @@ export async function saveWorkoutPlan(
       if (im.qualityReport) cleanMeta.qualityReport = stripUndefined(im.qualityReport);
       payload.intelligenceMeta = cleanMeta;
     }
+
     if (existingId) {
-      await updateDoc(ref, payload);
+      const { error } = await supabase
+        .from('workout_plans')
+        .update(domainToRow('workout_plans', payload))
+        .eq('id', existingId);
+      if (error) throw error;
     } else {
-      await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+      payload.createdAt = serverNowMarker();
+      const { error } = await supabase.from('workout_plans').insert(domainToRow('workout_plans', payload));
+      if (error) throw error;
       if (!input.isTemplate && input.clientId && input.trainerId && input.clientId !== input.trainerId) {
         createNotification({
           userId: input.clientId,
@@ -1311,13 +1544,14 @@ export async function saveWorkoutPlan(
             ? `Starts ${input.startDate}. Open Workouts to review your schedule.`
             : 'Your trainer assigned a new workout plan.',
           targetView: 'client_workout',
-          relatedId: ref.id,
+          relatedId: id,
         }).catch(() => {});
       }
     }
-    return ref.id;
+    emitTableChange('workout_plans');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `workoutPlans/${ref.id}`);
+    handleDatabaseError(error, OperationType.WRITE, `workout_plans/${id}`);
   }
 }
 
@@ -1365,9 +1599,11 @@ export async function copyWorkoutPlanToClient(params: {
 
 export async function deleteWorkoutPlan(planId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'workoutPlans', planId));
+    const { error } = await supabase.from('workout_plans').delete().eq('id', planId);
+    if (error) throw error;
+    emitTableChange('workout_plans');
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `workoutPlans/${planId}`);
+    handleDatabaseError(error, OperationType.DELETE, `workout_plans/${planId}`);
   }
 }
 
@@ -1375,39 +1611,24 @@ export async function saveDietPlan(
   input: Omit<DietPlan, 'id'>,
   existingId?: string
 ): Promise<string> {
-  const ref = existingId ? doc(db, 'dietPlans', existingId) : doc(collection(db, 'dietPlans'));
+  const id = existingId || generateId('dp');
   try {
-    const stripUndefined = (obj: unknown): unknown => {
-      if (Array.isArray(obj)) {
-        return obj.map(stripUndefined).filter((item) => item !== undefined);
-      }
-      if (obj && typeof obj === 'object') {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-          if (v !== undefined) {
-            out[k] = stripUndefined(v);
-          }
-        }
-        return out;
-      }
-      return obj;
-    };
-
     const payload: Record<string, unknown> = {
+      id,
       ownerId: input.ownerId,
-      trainerId: input.trainerId || '',
-      clientId: input.clientId || '',
-      title: clamp(input.title, 140),
-      targetKcal: Math.round(Number(input.targetKcal) || 2000),
-      targetProtein: Math.round(Number(input.targetProtein) || 140),
-      targetCarbs: Math.round(Number(input.targetCarbs) || 220),
-      targetFat: Math.round(Number(input.targetFat) || 65),
+      trainerId: clamp(input.trainerId, 128),
+      clientId: clamp(input.clientId, 128),
+      title: clamp(input.title, 140) || 'Diet Plan',
+      targetKcal: safeFiniteInt(input.targetKcal, 2000, 500, 15000),
+      targetProtein: safeFiniteInt(input.targetProtein, 140, 0, 1000),
+      targetCarbs: safeFiniteInt(input.targetCarbs, 220, 0, 2000),
+      targetFat: safeFiniteInt(input.targetFat, 65, 0, 1000),
       isVegetarian: Boolean(input.isVegetarian),
       folder: clamp(input.folder || 'General', 60),
       isTemplate: Boolean(input.isTemplate),
-      days: stripUndefined(input.days.slice(0, 14)) as unknown[],
+      days: stripUndefined((input.days || []).slice(0, 14)) as unknown[],
       status: input.status,
-      updatedAt: serverTimestamp(),
+      updatedAt: serverNowMarker(),
     };
     if (input.targetFiberG !== undefined && Number.isFinite(Number(input.targetFiberG))) {
       payload.targetFiberG = Math.round(Number(input.targetFiberG));
@@ -1415,9 +1636,7 @@ export async function saveDietPlan(
     if (input.startDate && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
       payload.startDate = input.startDate;
     }
-    if (input.versionMeta) {
-      payload.versionMeta = stripUndefined(input.versionMeta);
-    }
+    if (input.versionMeta) payload.versionMeta = stripUndefined(input.versionMeta);
     if (input.trainerPermissions?.clientCanEdit) {
       payload.trainerPermissions = { clientCanEdit: input.trainerPermissions.clientCanEdit };
     }
@@ -1439,10 +1658,17 @@ export async function saveDietPlan(
       if (im.verifiedItemRatioPct !== undefined) cleanMeta.verifiedItemRatioPct = Math.round(Number(im.verifiedItemRatioPct));
       payload.intelligenceMeta = cleanMeta;
     }
+
     if (existingId) {
-      await updateDoc(ref, payload);
+      const { error } = await supabase
+        .from('diet_plans')
+        .update(domainToRow('diet_plans', payload))
+        .eq('id', existingId);
+      if (error) throw error;
     } else {
-      await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+      payload.createdAt = serverNowMarker();
+      const { error } = await supabase.from('diet_plans').insert(domainToRow('diet_plans', payload));
+      if (error) throw error;
       if (!input.isTemplate && input.clientId && input.trainerId && input.clientId !== input.trainerId) {
         createNotification({
           userId: input.clientId,
@@ -1453,13 +1679,14 @@ export async function saveDietPlan(
             ? `Starts ${input.startDate} (${Math.round(Number(input.targetKcal) || 2000)} kcal/day).`
             : 'Your trainer assigned a new nutrition plan.',
           targetView: 'client_coach_meals',
-          relatedId: ref.id,
+          relatedId: id,
         }).catch(() => {});
       }
     }
-    return ref.id;
+    emitTableChange('diet_plans');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `dietPlans/${ref.id}`);
+    handleDatabaseError(error, OperationType.WRITE, `diet_plans/${id}`);
   }
 }
 
@@ -1517,61 +1744,80 @@ export async function copyDietPlanToClient(params: {
 
 export async function deleteDietPlan(planId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'dietPlans', planId));
+    const { error } = await supabase.from('diet_plans').delete().eq('id', planId);
+    if (error) throw error;
+    emitTableChange('diet_plans');
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `dietPlans/${planId}`);
+    handleDatabaseError(error, OperationType.DELETE, `diet_plans/${planId}`);
   }
 }
 
 // --- Workout Sessions ---
 export async function saveWorkoutSession(input: Omit<WorkoutSession, 'id' | 'createdAt'>): Promise<string> {
-  const newRef = doc(collection(db, 'workoutSessions'));
+  const id = generateId('ws');
   try {
-    await setDoc(newRef, {
-      userId: input.userId,
-      trainerId: input.trainerId || '',
-      sharedWithTrainer: Boolean(input.sharedWithTrainer),
-      planId: input.planId || '',
-      title: clamp(input.title, 140),
-      sessionDate: input.sessionDate,
-      durationSec: Math.round(input.durationSec),
-      totalVolumeKg: Math.round(input.totalVolumeKg),
-      prsCount: Math.round(input.prsCount || 0),
-      exercises: input.exercises.slice(0, 30),
-      notes: clamp(input.notes, 1000),
-      createdAt: serverTimestamp(),
-    });
-    syncDailyAdherence(input.userId, input.sessionDate).catch(() => {});
-    trackEvent('workout_completed', {
-      volumeKg: Math.round(input.totalVolumeKg),
-      prsCount: Math.round(input.prsCount || 0),
-    });
-    return newRef.id;
+    const sessionDate = safeIsoDate(input.sessionDate);
+    const durationSec = safeFiniteInt(input.durationSec, 0, 0, 86400);
+    const totalVolumeKg = safeFiniteInt(input.totalVolumeKg, 0, 0, 500000);
+    const prsCount = safeFiniteInt(input.prsCount ?? 0, 0, 0, 500);
+    const { error } = await supabase.from('workout_sessions').insert(
+      domainToRow('workout_sessions', {
+        id,
+        userId: input.userId,
+        trainerId: clamp(input.trainerId, 128),
+        sharedWithTrainer: Boolean(input.sharedWithTrainer),
+        planId: clamp(input.planId, 128),
+        title: clamp(input.title, 140) || 'Workout Session',
+        sessionDate,
+        durationSec,
+        totalVolumeKg,
+        prsCount,
+        exercises: stripUndefined((input.exercises || []).slice(0, 30)),
+        notes: clamp(input.notes, 1000),
+        createdAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
+    emitTableChange('workout_sessions');
+    syncDailyAdherence(input.userId, sessionDate).catch(() => {});
+    trackEvent('workout_completed', { volumeKg: totalVolumeKg, prsCount });
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `workoutSessions/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `workout_sessions/${id}`);
   }
 }
 
 // --- Progress Logs & Check-Ins ---
 export async function createProgressLog(input: Omit<ProgressLog, 'id' | 'createdAt'>): Promise<string> {
-  const newRef = doc(collection(db, 'progressLogs'));
+  const id = generateId('prog');
   try {
+    const logDate = safeIsoDate(input.logDate);
+    const weightKg = safeFiniteNumber(input.weightKg, 70, 20, 400);
     const payload: Record<string, unknown> = {
+      id,
       userId: input.userId,
-      trainerId: input.trainerId || '',
+      trainerId: clamp(input.trainerId, 128),
       sharedWithTrainer: Boolean(input.sharedWithTrainer),
-      logDate: input.logDate,
-      weightKg: Number(input.weightKg),
-      createdAt: serverTimestamp(),
+      logDate,
+      weightKg,
+      createdAt: serverNowMarker(),
     };
-    if (input.waistCm !== undefined) payload.waistCm = Number(input.waistCm);
-    if (input.chestCm !== undefined) payload.chestCm = Number(input.chestCm);
-    if (input.armsCm !== undefined) payload.armsCm = Number(input.armsCm);
-    await setDoc(newRef, payload);
-    syncDailyAdherence(input.userId, input.logDate).catch(() => {});
-    return newRef.id;
+    if (input.waistCm !== undefined && Number.isFinite(Number(input.waistCm))) {
+      payload.waistCm = Number(input.waistCm);
+    }
+    if (input.chestCm !== undefined && Number.isFinite(Number(input.chestCm))) {
+      payload.chestCm = Number(input.chestCm);
+    }
+    if (input.armsCm !== undefined && Number.isFinite(Number(input.armsCm))) {
+      payload.armsCm = Number(input.armsCm);
+    }
+    const { error } = await supabase.from('progress_logs').insert(domainToRow('progress_logs', payload));
+    if (error) throw error;
+    emitTableChange('progress_logs');
+    syncDailyAdherence(input.userId, logDate).catch(() => {});
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `progressLogs/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `progress_logs/${id}`);
   }
 }
 
@@ -1583,81 +1829,104 @@ export async function uploadMediaAsset(params: {
   mimeType: string;
   dataUrl: string;
 }): Promise<string> {
-  const newRef = doc(collection(db, 'media'));
+  const id = generateId('med');
   try {
-    await setDoc(newRef, {
-      ownerId: params.ownerId,
-      trainerId: params.trainerId || '',
-      sharedWithTrainer: Boolean(params.sharedWithTrainer),
-      category: params.category,
-      mimeType: clamp(params.mimeType, 50),
-      dataUrl: params.dataUrl.slice(0, BLUEPRINT_LIMITS.MEDIA_DATA_URL_MAX),
-      createdAt: serverTimestamp(),
-    });
-    return newRef.id;
+    const { error } = await supabase.from('media').insert(
+      domainToRow('media', {
+        id,
+        ownerId: params.ownerId,
+        trainerId: params.trainerId || '',
+        sharedWithTrainer: Boolean(params.sharedWithTrainer),
+        category: params.category,
+        mimeType: clamp(params.mimeType, 50),
+        dataUrl: params.dataUrl.slice(0, BLUEPRINT_LIMITS.MEDIA_DATA_URL_MAX),
+        createdAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `media/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `media/${id}`);
   }
 }
 
 export async function fetchMediaDataUrl(mediaId: string): Promise<string | null> {
   if (!mediaId) return null;
   try {
-    const snap = await getDoc(doc(db, 'media', mediaId));
-    return snap.exists() ? String(snap.data().dataUrl || '') : null;
+    const { data, error } = await supabase
+      .from('media')
+      .select('data_url')
+      .eq('id', mediaId)
+      .maybeSingle();
+    if (error) throw error;
+    return data?.data_url ? String(data.data_url) : null;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `media/${mediaId}`);
+    handleDatabaseError(error, OperationType.GET, `media/${mediaId}`);
   }
 }
 
 export async function createWeeklyCheckIn(
   input: Omit<WeeklyCheckIn, 'id' | 'reviewedByTrainer' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
-  const newRef = doc(collection(db, 'weeklyCheckIns'));
+  const id = generateId('chk');
   try {
+    const safeWeek = safeFiniteInt(input.weekNumber, 1, 1, 520);
+    const safeWeight = safeFiniteNumber(input.weightKg, 70, 20, 400);
+    const safeEnergy = safeFiniteInt(input.energyLevel, 7, 1, 10);
+    const safeMood = clamp(input.mood, 40) || 'Good';
     const payload: Record<string, unknown> = {
+      id,
       userId: input.userId,
-      trainerId: input.trainerId || '',
+      trainerId: clamp(input.trainerId, 128),
       sharedWithTrainer: Boolean(input.sharedWithTrainer),
-      weekNumber: Math.max(1, Math.round(input.weekNumber)),
-      weightKg: Number(input.weightKg),
-      energyLevel: Math.max(1, Math.min(10, Math.round(input.energyLevel))),
-      mood: clamp(input.mood, 40),
+      weekNumber: safeWeek,
+      weightKg: safeWeight,
+      energyLevel: safeEnergy,
+      mood: safeMood,
       frontPhotoId: input.frontPhotoId || '',
       sidePhotoId: input.sidePhotoId || '',
       backPhotoId: input.backPhotoId || '',
       note: clamp(input.note, 1000),
       reviewedByTrainer: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
+      updatedAt: serverNowMarker(),
     };
-    if (input.waistCm !== undefined) payload.waistCm = Number(input.waistCm);
-    await setDoc(newRef, payload);
+    if (input.waistCm !== undefined && Number.isFinite(Number(input.waistCm))) {
+      payload.waistCm = Number(input.waistCm);
+    }
+    const { error } = await supabase
+      .from('weekly_check_ins')
+      .insert(domainToRow('weekly_check_ins', payload));
+    if (error) throw error;
+    emitTableChange('weekly_check_ins');
+
     if (input.trainerId && input.sharedWithTrainer) {
       createNotification({
         userId: input.trainerId,
         senderId: input.userId,
         category: 'checkins',
-        title: `Week ${Math.max(1, Math.round(input.weekNumber))} check-in submitted`,
-        body: `${Number(input.weightKg)} kg · Energy ${Math.max(1, Math.min(10, Math.round(input.energyLevel)))}/10 · ${clamp(input.mood, 40)}`,
+        title: `Week ${safeWeek} check-in submitted`,
+        body: `${safeWeight} kg · Energy ${safeEnergy}/10 · ${safeMood}`,
         targetView: 'trainer_client_detail',
-        relatedId: newRef.id,
+        relatedId: id,
       }).catch(() => {});
     }
-    return newRef.id;
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `weeklyCheckIns/${newRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `weekly_check_ins/${id}`);
   }
 }
 
 export async function markCheckInReviewed(checkInId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'weeklyCheckIns', checkInId), {
-      reviewedByTrainer: true,
-      updatedAt: serverTimestamp(),
-    });
+    const { error } = await supabase
+      .from('weekly_check_ins')
+      .update({ reviewed_by_trainer: true, updated_at: new Date().toISOString() })
+      .eq('id', checkInId);
+    if (error) throw error;
+    emitTableChange('weekly_check_ins');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `weeklyCheckIns/${checkInId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `weekly_check_ins/${checkInId}`);
   }
 }
 
@@ -1670,33 +1939,41 @@ export async function commentOnClientLog(params: {
 }): Promise<void> {
   const clean = clamp(params.comment, 500);
   if (!clean) return;
-  const path = `${params.collection}/${params.docId}`;
+  const table =
+    params.collection === 'mealLogs'
+      ? 'meal_logs'
+      : params.collection === 'workoutSessions'
+        ? 'workout_sessions'
+        : 'weekly_check_ins';
   try {
     const updates: Record<string, unknown> = {
       trainerComment: clean,
-      trainerCommentAt: serverTimestamp(),
+      trainerCommentAt: serverNowMarker(),
       trainerCommentBy: params.trainerId,
+      updatedAt: serverNowMarker(),
     };
-    if (params.collection === 'mealLogs' || params.collection === 'weeklyCheckIns') {
-      updates.updatedAt = serverTimestamp();
-    }
     if (params.collection === 'weeklyCheckIns') {
       updates.reviewedByTrainer = true;
     }
-    await updateDoc(doc(db, params.collection, params.docId), updates);
+    const { error } = await supabase
+      .from(table)
+      .update(domainToRow(table, updates))
+      .eq('id', params.docId);
+    if (error) throw error;
+    emitTableChange(table);
 
     const targetView =
       params.collection === 'mealLogs'
         ? 'client_nutrition'
         : params.collection === 'workoutSessions'
-        ? 'client_workout'
-        : 'client_progress';
+          ? 'client_workout'
+          : 'client_progress';
     const label =
       params.collection === 'mealLogs'
         ? 'meal log'
         : params.collection === 'workoutSessions'
-        ? 'workout session'
-        : 'weekly check-in';
+          ? 'workout session'
+          : 'weekly check-in';
 
     createNotification({
       userId: params.clientId,
@@ -1708,7 +1985,7 @@ export async function commentOnClientLog(params: {
       relatedId: params.docId,
     }).catch(() => {});
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleDatabaseError(error, OperationType.UPDATE, `${table}/${params.docId}`);
   }
 }
 
@@ -1720,26 +1997,34 @@ export async function ensureChatThread(params: {
   clientName: string;
 }): Promise<string> {
   const threadId = sanitizeId(`${params.trainerId}_${params.clientId}`);
-  const ref = doc(db, 'chatThreads', threadId);
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        trainerId: params.trainerId,
-        clientId: params.clientId,
-        trainerName: clamp(params.trainerName, 100),
-        clientName: clamp(params.clientName, 100),
-        lastMessage: 'Connected on Calotrix',
-        lastMessageAt: serverTimestamp(),
-        unreadForClient: 0,
-        unreadForTrainer: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    const { data: existing } = await supabase
+      .from('chat_threads')
+      .select('id')
+      .eq('id', threadId)
+      .maybeSingle();
+    if (!existing) {
+      const { error } = await supabase.from('chat_threads').insert(
+        domainToRow('chat_threads', {
+          id: threadId,
+          trainerId: params.trainerId,
+          clientId: params.clientId,
+          trainerName: clamp(params.trainerName, 100),
+          clientName: clamp(params.clientName, 100),
+          lastMessage: 'Connected on Calotrix',
+          lastMessageAt: serverNowMarker(),
+          unreadForClient: 0,
+          unreadForTrainer: 0,
+          createdAt: serverNowMarker(),
+          updatedAt: serverNowMarker(),
+        })
+      );
+      if (error) throw error;
+      emitTableChange('chat_threads');
     }
     return threadId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `chatThreads/${threadId}`);
+    handleDatabaseError(error, OperationType.WRITE, `chat_threads/${threadId}`);
   }
 }
 
@@ -1753,30 +2038,38 @@ export async function sendChatMessage(params: {
   attachmentLabel?: string;
   attachmentMeta?: string;
 }): Promise<void> {
-  const msgRef = doc(collection(db, 'chatThreads', params.threadId, 'messages'));
-  const threadRef = doc(db, 'chatThreads', params.threadId);
+  const msgId = generateId('msg');
   try {
-    await setDoc(msgRef, {
-      threadId: params.threadId,
-      trainerId: params.trainerId,
-      clientId: params.clientId,
-      senderId: params.senderId,
-      content: clamp(params.content, BLUEPRINT_LIMITS.CHAT_MESSAGE_MAX),
-      attachmentType: params.attachmentType || 'none',
-      attachmentLabel: clamp(params.attachmentLabel, 200),
-      attachmentMeta: clamp(params.attachmentMeta, 200),
-      createdAt: serverTimestamp(),
-    });
+    const { error } = await supabase.from('chat_messages').insert(
+      domainToRow('chat_messages', {
+        id: msgId,
+        threadId: params.threadId,
+        trainerId: params.trainerId,
+        clientId: params.clientId,
+        senderId: params.senderId,
+        content: clamp(params.content, BLUEPRINT_LIMITS.CHAT_MESSAGE_MAX),
+        attachmentType: params.attachmentType || 'none',
+        attachmentLabel: clamp(params.attachmentLabel, 200),
+        attachmentMeta: clamp(params.attachmentMeta, 200),
+        createdAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
     const isFromTrainer = params.senderId === params.trainerId;
-    await updateDoc(threadRef, {
-      lastMessage: clamp(params.content, 500),
-      lastMessageAt: serverTimestamp(),
-      unreadForClient: isFromTrainer ? 1 : 0,
-      unreadForTrainer: isFromTrainer ? 0 : 1,
-      updatedAt: serverTimestamp(),
-    });
+    await supabase
+      .from('chat_threads')
+      .update({
+        last_message: clamp(params.content, 500),
+        last_message_at: new Date().toISOString(),
+        unread_for_client: isFromTrainer ? 1 : 0,
+        unread_for_trainer: isFromTrainer ? 0 : 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.threadId);
+    emitTableChange('chat_messages');
+    emitTableChange('chat_threads');
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `chatThreads/${params.threadId}/messages/${msgRef.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `chat_messages/${msgId}`);
   }
 }
 
@@ -1784,30 +2077,55 @@ export function subscribeChatMessages(
   threadId: string,
   callback: (msgs: ChatMessage[]) => void
 ): Unsubscribe {
-  const q = query(collection(db, 'chatThreads', threadId, 'messages'));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }));
-      list.sort((a, b) => {
-        const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
-        const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
-        return ta - tb;
-      });
-      callback(list);
-    },
-    (err) => {
-      handleFirestoreError(err, OperationType.LIST, `chatThreads/${threadId}/messages`);
+  let active = true;
+  const load = async () => {
+    const { data, error } = await supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('thread_id', threadId)
+      .order('created_at', { ascending: true })
+      .limit(250);
+    if (!active) return;
+    if (error) {
+      handleDatabaseError(error, OperationType.LIST, `chat_messages/${threadId}`);
     }
-  );
+    callback((data || []).map((r) => rowToDomain<ChatMessage>('chat_messages', r)));
+  };
+
+  load().catch(() => {});
+
+  const unsubLocal = subscribeTableChange('chat_messages', () => {
+    load().catch(() => {});
+  });
+
+  const channel = supabase
+    .channel(`chat_msgs_${threadId}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'chat_messages', filter: `thread_id=eq.${threadId}` },
+      () => {
+        load().catch(() => {});
+      }
+    )
+    .subscribe();
+
+  return () => {
+    active = false;
+    unsubLocal();
+    supabase.removeChannel(channel);
+  };
 }
 
 export async function markThreadRead(threadId: string, role: 'client' | 'trainer'): Promise<void> {
   try {
-    await updateDoc(doc(db, 'chatThreads', threadId), {
-      ...(role === 'client' ? { unreadForClient: 0 } : { unreadForTrainer: 0 }),
-      updatedAt: serverTimestamp(),
-    });
+    await supabase
+      .from('chat_threads')
+      .update({
+        ...(role === 'client' ? { unread_for_client: 0 } : { unread_for_trainer: 0 }),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', threadId);
+    emitTableChange('chat_threads');
   } catch {
     // Non-critical read receipt update
   }
@@ -1818,58 +2136,50 @@ export async function syncClientSharingFlags(
   flags: { shareFood?: boolean; shareWorkouts?: boolean; shareWeight?: boolean; sharePhotos?: boolean },
   newTrainerId?: string
 ): Promise<void> {
-  const tasks: Array<{ col: string; value: boolean | undefined }> = [
-    { col: 'mealLogs', value: flags.shareFood },
-    { col: 'workoutSessions', value: flags.shareWorkouts },
-    { col: 'progressLogs', value: flags.shareWeight },
-    { col: 'weeklyCheckIns', value: flags.sharePhotos },
+  const nowIso = new Date().toISOString();
+  const tasks: Array<{ table: string; value: boolean | undefined }> = [
+    { table: 'meal_logs', value: flags.shareFood },
+    { table: 'workout_sessions', value: flags.shareWorkouts },
+    { table: 'progress_logs', value: flags.shareWeight },
+    { table: 'weekly_check_ins', value: flags.sharePhotos },
   ];
   for (const t of tasks) {
     if (t.value === undefined) continue;
-    const snap = await getDocs(query(collection(db, t.col), where('userId', '==', clientId)));
-    if (!snap.empty) {
-      const batch = writeBatch(db);
-      snap.docs.forEach((d) => {
-        batch.update(d.ref, {
-          ...(newTrainerId !== undefined ? { trainerId: newTrainerId } : {}),
-          sharedWithTrainer: t.value,
-          ...(t.col === 'mealLogs' || t.col === 'weeklyCheckIns' ? { updatedAt: serverTimestamp() } : {}),
-        });
-      });
-      await batch.commit();
-    }
+    await supabase
+      .from(t.table)
+      .update({
+        ...(newTrainerId !== undefined ? { trainer_id: newTrainerId } : {}),
+        shared_with_trainer: t.value,
+        updated_at: nowIso,
+      })
+      .eq('user_id', clientId);
+    emitTableChange(t.table);
   }
   const anyAdherenceShared = Boolean(flags.shareFood || flags.shareWorkouts || flags.shareWeight);
-  const adherenceSnap = await getDocs(query(collection(db, 'dailyAdherence'), where('userId', '==', clientId)));
-  if (!adherenceSnap.empty) {
-    const batch = writeBatch(db);
-    adherenceSnap.docs.forEach((d) => {
-      batch.update(d.ref, {
-        ...(newTrainerId !== undefined ? { trainerId: newTrainerId } : {}),
-        sharedWithTrainer: anyAdherenceShared,
-        lastActive: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-    await batch.commit().catch(() => {});
-  }
+  await supabase
+    .from('daily_adherence')
+    .update({
+      ...(newTrainerId !== undefined ? { trainer_id: newTrainerId } : {}),
+      shared_with_trainer: anyAdherenceShared,
+      last_active: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('user_id', clientId);
+  emitTableChange('daily_adherence');
+
   if (flags.sharePhotos !== undefined) {
-    const mediaSnap = await getDocs(query(collection(db, 'media'), where('ownerId', '==', clientId)));
-    if (!mediaSnap.empty) {
-      const batch = writeBatch(db);
-      mediaSnap.docs.forEach((d) => {
-        batch.update(d.ref, {
-          ...(newTrainerId !== undefined ? { trainerId: newTrainerId } : {}),
-          sharedWithTrainer: flags.sharePhotos,
-        });
-      });
-      await batch.commit().catch(() => {});
-    }
+    await supabase
+      .from('media')
+      .update({
+        ...(newTrainerId !== undefined ? { trainer_id: newTrainerId } : {}),
+        shared_with_trainer: flags.sharePhotos,
+      })
+      .eq('owner_id', clientId);
     await syncStorageCheckInSharing(clientId, flags.sharePhotos).catch(() => {});
   }
 }
 
-// --- In-App Notifications (No FCM push registration/sending yet) ---
+// --- In-App Notifications ---
 export async function createNotification(input: {
   userId: string;
   senderId: string;
@@ -1884,75 +2194,85 @@ export async function createNotification(input: {
   const cleanBody = clamp(input.body, 400);
   if (!cleanTitle || !cleanBody) return '';
 
-  const ref = doc(collection(db, 'notifications'));
-  const rateRef = doc(db, 'notificationRateLimits', input.senderId);
+  const id = generateId('notif');
   try {
-    // Respect recipient preferences directly when self-notifying
     if (input.userId === input.senderId && input.category !== 'system') {
-      const userSnap = await getDoc(doc(db, 'users', input.userId)).catch(() => null);
-      const prefs = userSnap?.exists() ? (userSnap.data() as UserProfile).notificationPrefs : undefined;
-      if (prefs && prefs[input.category as keyof typeof prefs] === false) {
+      const { data: userRow } = await supabase
+        .from('users')
+        .select('notification_prefs')
+        .eq('uid', input.userId)
+        .maybeSingle();
+      const prefs = userRow?.notification_prefs as Record<string, boolean> | undefined;
+      if (prefs && prefs[input.category] === false) {
         return '';
       }
     }
 
-    const rateSnap = await getDoc(rateRef).catch(() => null);
+    const { data: rateData } = await supabase
+      .from('notification_rate_limits')
+      .select('*')
+      .eq('sender_id', input.senderId)
+      .maybeSingle();
+
     let nextCount = 1;
     let resetWindow = true;
-    let existingWindowStart: unknown = null;
-    if (rateSnap?.exists()) {
-      const data = rateSnap.data() as {
-        windowStart?: { toMillis?: () => number; seconds?: number };
-        count?: number;
-      };
-      const wsMs =
-        data.windowStart?.toMillis?.() ??
-        (typeof data.windowStart?.seconds === 'number' ? data.windowStart.seconds * 1000 : 0);
+    let existingWindowStart: string | undefined;
+    if (rateData) {
+      const ts = toAppTimestamp(rateData.window_start);
+      const wsMs = ts ? ts.toMillis() : 0;
       if (wsMs > 0 && Date.now() - wsMs < 55_000) {
         resetWindow = false;
-        existingWindowStart = data.windowStart;
-        nextCount = Number(data.count || 0) + 1;
+        existingWindowStart = ts?.toISOString();
+        nextCount = Number(rateData.count || 0) + 1;
       }
     }
-    if (nextCount > 15) {
-      return '';
-    }
+    if (nextCount > 15) return '';
 
     const payload: Record<string, unknown> = {
+      id,
       userId: input.userId,
       senderId: input.senderId,
       category: input.category,
       title: cleanTitle,
       body: cleanBody,
       read: false,
-      createdAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
     };
     if (input.targetView) payload.targetView = clamp(input.targetView, 60);
     if (input.relatedId) payload.relatedId = clamp(input.relatedId, 128);
 
-    const batch = writeBatch(db);
-    batch.set(ref, payload);
-    batch.set(rateRef, {
-      senderId: input.senderId,
-      lastSentAt: serverTimestamp(),
-      windowStart: resetWindow ? serverTimestamp() : existingWindowStart,
-      count: nextCount,
-    });
-    await batch.commit();
-    // TODO(fcm-push): Trigger Cloud Function / FCM push dispatch here once Firebase Blaze & IAM are provisioned.
-    return ref.id;
+    const { error } = await supabase.from('notifications').insert(domainToRow('notifications', payload));
+    if (error) throw error;
+
+    await supabase
+      .from('notification_rate_limits')
+      .upsert(
+        {
+          sender_id: input.senderId,
+          window_start: resetWindow ? new Date().toISOString() : existingWindowStart || new Date().toISOString(),
+          count: nextCount,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'sender_id' }
+      );
+    emitTableChange('notifications');
+    return id;
   } catch (error) {
     const msg = error instanceof Error ? error.message.toLowerCase() : '';
-    if (msg.includes('permission') || msg.includes('insufficient')) {
+    if (msg.includes('permission') || msg.includes('policy') || msg.includes('rls')) {
       return '';
     }
-    handleFirestoreError(error, OperationType.CREATE, `notifications/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `notifications/${id}`);
   }
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'notifications', notificationId), { read: true });
+    await supabase
+      .from('notifications')
+      .update({ read: true, updated_at: new Date().toISOString() })
+      .eq('id', notificationId);
+    emitTableChange('notifications');
   } catch {
     // non-critical
   }
@@ -1961,11 +2281,12 @@ export async function markNotificationRead(notificationId: string): Promise<void
 export async function markAllNotificationsRead(userId: string, notificationIds: string[]): Promise<void> {
   if (!userId || notificationIds.length === 0) return;
   try {
-    const batch = writeBatch(db);
-    notificationIds.slice(0, 100).forEach((nid) => {
-      batch.update(doc(db, 'notifications', nid), { read: true });
-    });
-    await batch.commit();
+    await supabase
+      .from('notifications')
+      .update({ read: true, updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .in('id', notificationIds.slice(0, 100));
+    emitTableChange('notifications');
   } catch {
     // non-critical
   }
@@ -1977,90 +2298,104 @@ export async function saveTrainerNote(params: {
   clientId: string;
   content: string;
 }): Promise<string> {
-  const ref = doc(collection(db, 'trainerNotes'));
+  const id = generateId('note');
   try {
-    await setDoc(ref, {
-      trainerId: params.trainerId,
-      clientId: params.clientId,
-      content: clamp(params.content, BLUEPRINT_LIMITS.NOTE_MAX),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return ref.id;
+    const { error } = await supabase.from('trainer_notes').insert(
+      domainToRow('trainer_notes', {
+        id,
+        trainerId: params.trainerId,
+        clientId: params.clientId,
+        content: clamp(params.content, BLUEPRINT_LIMITS.NOTE_MAX),
+        createdAt: serverNowMarker(),
+        updatedAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
+    emitTableChange('trainer_notes');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `trainerNotes/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `trainer_notes/${id}`);
   }
 }
 
 export async function deleteTrainerNote(noteId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'trainerNotes', noteId));
+    const { error } = await supabase.from('trainer_notes').delete().eq('id', noteId);
+    if (error) throw error;
+    emitTableChange('trainer_notes');
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `trainerNotes/${noteId}`);
+    handleDatabaseError(error, OperationType.DELETE, `trainer_notes/${noteId}`);
   }
 }
 
 export async function createPendingInvite(
   input: Omit<PendingInvite, 'id' | 'createdAt'> & { trainerPhotoUrl?: string; specialty?: string }
 ): Promise<string> {
-  const ref = doc(collection(db, 'pendingInvites'));
+  const id = generateId('inv');
   try {
     const token =
       input.inviteToken ||
-      `${ref.id.slice(0, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      `${id.slice(0, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     const cleanCode = clamp(input.referralCode, 32).toUpperCase();
     const cleanToken = clamp(token, 64).toUpperCase();
     const validExpiresAt =
       input.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt) ? input.expiresAt : undefined;
 
     const payload: Record<string, unknown> = {
+      id,
       trainerId: input.trainerId,
-      trainerName: clamp(input.trainerName || '', 100),
-      clientName: clamp(input.clientName, 100),
-      contact: clamp(input.contact, 150),
+      trainerName: clamp(input.trainerName || 'Coach', 100) || 'Coach',
+      clientName: clamp(input.clientName, 100) || 'Client',
+      contact: clamp(input.contact, 150) || cleanCode || 'Direct invite',
       referralCode: cleanCode,
       inviteToken: cleanToken,
       status: 'pending',
-      createdAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
     };
-    if (validExpiresAt) {
-      payload.expiresAt = validExpiresAt;
-    }
+    if (validExpiresAt) payload.expiresAt = validExpiresAt;
 
-    const buildPreview = (previewId: string) => ({
-      previewId,
-      inviteId: ref.id,
-      trainerUid: input.trainerId,
-      trainerName: clamp(input.trainerName || 'Trainer', 100),
-      ...(input.trainerPhotoUrl ? { trainerPhotoUrl: clamp(input.trainerPhotoUrl, 2000) } : {}),
-      ...(input.specialty ? { specialty: clamp(input.specialty, 120) } : {}),
-      referralCode: cleanCode,
-      forRole: 'client' as const,
-      ...(validExpiresAt ? { expiresAt: validExpiresAt } : {}),
-      status: 'pending' as const,
-      updatedAt: serverTimestamp(),
-    });
+    const { error } = await supabase
+      .from('pending_invites')
+      .insert(domainToRow('pending_invites', payload));
+    if (error) throw error;
 
-    const batch = writeBatch(db);
-    batch.set(ref, payload);
-    batch.set(doc(db, 'invitePreviews', ref.id), buildPreview(ref.id));
-    if (cleanToken && /^[a-zA-Z0-9_\-]+$/.test(cleanToken) && cleanToken !== ref.id) {
-      batch.set(doc(db, 'invitePreviews', cleanToken), buildPreview(cleanToken));
+    const buildPreview = (previewId: string) =>
+      domainToRow('invite_previews', {
+        previewId,
+        inviteId: id,
+        trainerUid: input.trainerId,
+        trainerName: clamp(input.trainerName || 'Trainer', 100),
+        ...(input.trainerPhotoUrl ? { trainerPhotoUrl: clamp(input.trainerPhotoUrl, 2000) } : {}),
+        ...(input.specialty ? { specialty: clamp(input.specialty, 120) } : {}),
+        referralCode: cleanCode,
+        forRole: 'client',
+        ...(validExpiresAt ? { expiresAt: validExpiresAt } : {}),
+        status: 'pending',
+        updatedAt: serverNowMarker(),
+      });
+
+    await supabase.from('invite_previews').upsert(buildPreview(id), { onConflict: 'preview_id' });
+    if (cleanToken && /^[a-zA-Z0-9_\-]+$/.test(cleanToken) && cleanToken !== id) {
+      await supabase
+        .from('invite_previews')
+        .upsert(buildPreview(cleanToken), { onConflict: 'preview_id' });
     }
-    await batch.commit();
-    return ref.id;
+    emitTableChange('pending_invites');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `pendingInvites/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `pending_invites/${id}`);
   }
 }
 
 export async function fetchPendingInvite(inviteId: string): Promise<PendingInvite | null> {
   if (!inviteId) return null;
   try {
-    const snap = await getDoc(doc(db, 'pendingInvites', inviteId));
-    if (!snap.exists()) return null;
-    const data = snap.data() as Omit<PendingInvite, 'id'>;
-    return { id: snap.id, ...data };
+    const { data } = await supabase
+      .from('pending_invites')
+      .select('*')
+      .eq('id', inviteId)
+      .maybeSingle();
+    return data ? rowToDomain<PendingInvite>('pending_invites', data) : null;
   } catch {
     return null;
   }
@@ -2068,41 +2403,41 @@ export async function fetchPendingInvite(inviteId: string): Promise<PendingInvit
 
 export async function acceptPendingInvite(inviteId: string, clientUid: string): Promise<void> {
   if (!inviteId || !clientUid) return;
-  const ref = doc(db, 'pendingInvites', inviteId);
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    const inv = snap.data() as Omit<PendingInvite, 'id'>;
+    const inv = await fetchPendingInvite(inviteId);
+    if (!inv) return;
     if (inv.trainerId === clientUid) {
       throw new Error('You cannot accept your own trainer invite.');
     }
     if (inv.expiresAt && inv.expiresAt < todayDateIso()) {
       throw new Error('This invite has expired. Ask your trainer for a fresh invite link.');
     }
-    if (inv.status !== 'pending') {
-      return;
-    }
-    await updateDoc(ref, {
-      status: 'accepted',
-      acceptedBy: clientUid,
-      acceptedAt: serverTimestamp(),
-    });
+    if (inv.status !== 'pending') return;
+
+    await supabase
+      .from('pending_invites')
+      .update({
+        status: 'accepted',
+        accepted_by: clientUid,
+        accepted_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', inviteId);
     const previewIds = [inviteId, inv.inviteToken].filter(
       (id): id is string => Boolean(id && /^[a-zA-Z0-9_\-]+$/.test(id))
     );
-    await Promise.all(
-      previewIds.map((pid) =>
-        updateDoc(doc(db, 'invitePreviews', pid), {
-          status: 'accepted',
-          updatedAt: serverTimestamp(),
-        }).catch(() => {})
-      )
-    );
+    if (previewIds.length > 0) {
+      await supabase
+        .from('invite_previews')
+        .update({ status: 'accepted', updated_at: new Date().toISOString() })
+        .in('preview_id', previewIds);
+    }
+    emitTableChange('pending_invites');
   } catch (error) {
     if (error instanceof Error && (error.message.includes('expired') || error.message.includes('own trainer'))) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.UPDATE, `pendingInvites/${inviteId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `pending_invites/${inviteId}`);
   }
 }
 
@@ -2112,49 +2447,48 @@ export async function updatePendingInviteStatus(
   expiresAt?: string
 ): Promise<void> {
   try {
-    const ref = doc(db, 'pendingInvites', inviteId);
-    const snap = await getDoc(ref).catch(() => null);
-    const token = snap && snap.exists() ? (snap.data() as PendingInvite).inviteToken : undefined;
-
-    const updates: Record<string, unknown> = { status };
+    const inv = await fetchPendingInvite(inviteId);
+    const updates: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
     if (expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
-      updates.expiresAt = expiresAt;
+      updates.expires_at = expiresAt;
     }
-    await updateDoc(ref, updates);
+    const { error } = await supabase.from('pending_invites').update(updates).eq('id', inviteId);
+    if (error) throw error;
 
-    const previewIds = [inviteId, token].filter(
+    const previewIds = [inviteId, inv?.inviteToken].filter(
       (id): id is string => Boolean(id && /^[a-zA-Z0-9_\-]+$/.test(id))
     );
-    await Promise.all(
-      previewIds.map((pid) =>
-        updateDoc(doc(db, 'invitePreviews', pid), {
-          ...updates,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {})
-      )
-    );
+    if (previewIds.length > 0) {
+      await supabase.from('invite_previews').update(updates).in('preview_id', previewIds);
+    }
+    emitTableChange('pending_invites');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `pendingInvites/${inviteId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `pending_invites/${inviteId}`);
   }
 }
 
 export async function createCommissionEntry(input: Omit<CommissionEntry, 'id'>): Promise<string> {
-  const ref = doc(collection(db, 'commissionLedger'));
+  const id = generateId('comm');
   try {
-    await setDoc(ref, {
-      trainerId: input.trainerId,
-      clientName: clamp(input.clientName, 100),
-      joinedLabel: clamp(input.joinedLabel, 30),
-      planName: clamp(input.planName, 60),
-      amountInr: Math.round(input.amountInr),
-      commissionInr: Math.round(input.commissionInr),
-      status: input.status,
-      monthLabel: clamp(input.monthLabel, 20),
-      createdAt: serverTimestamp(),
-    });
-    return ref.id;
+    const { error } = await supabase.from('commission_ledger').insert(
+      domainToRow('commission_ledger', {
+        id,
+        trainerId: input.trainerId,
+        clientName: clamp(input.clientName, 100),
+        joinedLabel: clamp(input.joinedLabel, 30),
+        planName: clamp(input.planName, 60),
+        amountInr: Math.round(input.amountInr),
+        commissionInr: Math.round(input.commissionInr),
+        status: input.status,
+        monthLabel: clamp(input.monthLabel, 20),
+        createdAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
+    emitTableChange('commission_ledger');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `commissionLedger/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `commission_ledger/${id}`);
   }
 }
 
@@ -2162,9 +2496,10 @@ export async function createCommissionEntry(input: Omit<CommissionEntry, 'id'>):
 export async function recordAiScanLog(
   input: Omit<AiScanLog, 'id' | 'createdAt'>
 ): Promise<string> {
-  const ref = doc(collection(db, 'ai_scans'));
+  const id = generateId('scan');
   try {
     const payload: Record<string, unknown> = {
+      id,
       userId: input.userId,
       scanType: input.scanType,
       model: clamp(input.model, 80),
@@ -2173,20 +2508,14 @@ export async function recordAiScanLog(
       outputTokens: Math.max(0, Math.round(input.outputTokens || 0)),
       estimatedCostUsd: Number(input.estimatedCostUsd) || 0,
       estimatedCostInr: Number(input.estimatedCostInr) || 0,
-      createdAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
     };
-    if (input.trainerId) {
-      payload.trainerId = clamp(input.trainerId, 128);
-    }
+    if (input.trainerId) payload.trainerId = clamp(input.trainerId, 128);
     if (typeof input.latencyMs === 'number' && Number.isFinite(input.latencyMs)) {
       payload.latencyMs = Math.max(0, Math.round(input.latencyMs));
     }
-    if (input.status === 'success' || input.status === 'failure') {
-      payload.status = input.status;
-    }
-    if (typeof input.quotaConsumed === 'boolean') {
-      payload.quotaConsumed = input.quotaConsumed;
-    }
+    if (input.status === 'success' || input.status === 'failure') payload.status = input.status;
+    if (typeof input.quotaConsumed === 'boolean') payload.quotaConsumed = input.quotaConsumed;
     if (typeof input.errorCode === 'number' && Number.isFinite(input.errorCode)) {
       payload.errorCode = Math.round(input.errorCode);
     }
@@ -2196,21 +2525,20 @@ export async function recordAiScanLog(
         .map((s) => clamp(s, 100))
         .filter(Boolean);
     }
-    await setDoc(ref, payload);
-    return ref.id;
+    const { error } = await supabase.from('ai_scans').insert(domainToRow('ai_scans', payload));
+    if (error) throw error;
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `ai_scans/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `ai_scans/${id}`);
   }
 }
 
 // --- Narrow Admin RBAC Queries & Catalog Mutations ---
-// Note: Admins are strictly barred by rules & client queries from reading progress photos (media),
-// check-ins (weeklyCheckIns), chat threads/messages, or users/*/private/pii.
 export async function checkIsAdmin(uid: string): Promise<boolean> {
   if (!uid) return false;
   try {
-    const snap = await getDoc(doc(db, 'admins', uid));
-    return snap.exists();
+    const { data } = await supabase.from('admins').select('uid').eq('uid', uid).maybeSingle();
+    return Boolean(data?.uid);
   } catch {
     return false;
   }
@@ -2223,100 +2551,95 @@ export async function fetchAdminDashboardData(): Promise<{
   exercises: ExerciseDef[];
   aiScans: AiScanLog[];
 }> {
-  const [usersSnap, linksSnap, foodsSnap, exercisesSnap, scansSnap] = await Promise.all([
-    getDocs(collection(db, 'users')),
-    getDocs(collection(db, 'trainerLinks')),
-    getDocs(collection(db, 'foods')),
-    getDocs(collection(db, 'exercises')),
-    getDocs(collection(db, 'ai_scans')),
+  const [usersRes, linksRes, foodsRes, exercisesRes, scansRes] = await Promise.all([
+    supabase.from('users').select('*'),
+    supabase.from('trainer_links').select('*'),
+    supabase.from('foods').select('*'),
+    supabase.from('exercises').select('*'),
+    supabase.from('ai_scans').select('*'),
   ]);
 
   return {
-    users: usersSnap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id })),
-    trainerLinks: linksSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) })),
-    foods: foodsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) })),
-    exercises: exercisesSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExerciseDef, 'id'>) })),
-    aiScans: scansSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AiScanLog, 'id'>) })),
+    users: (usersRes.data || []).map((r) => rowToDomain<UserProfile>('users', r)),
+    trainerLinks: (linksRes.data || []).map((r) => rowToDomain<TrainerLink>('trainer_links', r)),
+    foods: (foodsRes.data || []).map((r) => rowToDomain<FoodItem>('foods', r)),
+    exercises: (exercisesRes.data || []).map((r) => rowToDomain<ExerciseDef>('exercises', r)),
+    aiScans: (scansRes.data || []).map((r) => rowToDomain<AiScanLog>('ai_scans', r)),
   };
 }
 
 export async function adminSaveFood(food: FoodItem): Promise<void> {
-  const ref = doc(db, 'foods', food.id);
-  const snap = await getDoc(ref);
-  const servingGrams = Math.max(1, Number(food.servingGrams) || 100);
-  const calories = Math.max(0, Math.round(Number(food.calories) || 0));
-  const protein = Math.max(0, Number(Number(food.protein || 0).toFixed(1)));
-  const carbs = Math.max(0, Number(Number(food.carbs || 0).toFixed(1)));
-  const fat = Math.max(0, Number(Number(food.fat || 0).toFixed(1)));
+  const servingGrams = safeFiniteNumber(food.servingGrams || 100, 100, 1, 10000);
+  const calories = safeFiniteInt(food.calories, 0, 0, 20000);
+  const protein = Number(safeFiniteNumber(food.protein, 0, 0, 2000).toFixed(1));
+  const carbs = Number(safeFiniteNumber(food.carbs, 0, 0, 3000).toFixed(1));
+  const fat = Number(safeFiniteNumber(food.fat, 0, 0, 1500).toFixed(1));
   const factor = 100 / servingGrams;
   const payload: Record<string, unknown> = {
+    id: food.id,
     ownerId: food.ownerId || 'system',
-    name: clamp(food.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
+    name: clamp(food.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX) || 'Food item',
     brand: clamp(food.brand || 'Calotrix', 100),
-    servingLabel: clamp(food.servingLabel || '100 g', 60),
+    servingLabel: clamp(food.servingLabel || '100 g', 60) || '100 g',
     servingGrams,
     calories,
     protein,
     carbs,
     fat,
-    per100g: food.per100g || {
-      calories: Math.round(calories * factor),
-      protein: Number((protein * factor).toFixed(1)),
-      carbs: Number((carbs * factor).toFixed(1)),
-      fat: Number((fat * factor).toFixed(1)),
-    },
+    per100g: stripUndefined(
+      food.per100g || {
+        calories: Math.round(calories * factor),
+        protein: Number((protein * factor).toFixed(1)),
+        carbs: Number((carbs * factor).toFixed(1)),
+        fat: Number((fat * factor).toFixed(1)),
+      }
+    ),
     verified: Boolean(food.verified),
     category: clamp(food.category || 'Indian Staples', 60),
     barcode: clamp(food.barcode, 64),
   };
   if (food.householdMeasures?.length) {
-    payload.householdMeasures = food.householdMeasures.slice(0, 10);
+    payload.householdMeasures = stripUndefined(food.householdMeasures.slice(0, 10));
   }
-  if (snap.exists()) {
-    await updateDoc(ref, payload);
-  } else {
-    await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
-  }
+  const { error } = await supabase
+    .from('foods')
+    .upsert(domainToRow('foods', payload), { onConflict: 'id' });
+  if (error) throw error;
+  emitTableChange('foods');
 }
 
 export async function adminBulkVerifyFoods(foods: FoodItem[], verified: boolean): Promise<number> {
   let updated = 0;
   for (let i = 0; i < foods.length; i += 200) {
-    const slice = foods.slice(i, i + 200);
-    const batch = writeBatch(db);
-    for (const food of slice) {
-      const ref = doc(db, 'foods', food.id);
-      batch.set(
-        ref,
-        {
-          ownerId: food.ownerId || 'system',
-          name: clamp(food.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX),
-          brand: clamp(food.brand || 'Calotrix', 100),
-          servingLabel: clamp(food.servingLabel || '100 g', 60),
-          servingGrams: Math.max(1, Number(food.servingGrams) || 100),
-          calories: Math.max(0, Math.round(Number(food.calories) || 0)),
-          protein: Math.max(0, Number(food.protein) || 0),
-          carbs: Math.max(0, Number(food.carbs) || 0),
-          fat: Math.max(0, Number(food.fat) || 0),
-          ...(food.per100g ? { per100g: food.per100g } : {}),
-          ...(food.householdMeasures ? { householdMeasures: food.householdMeasures.slice(0, 10) } : {}),
-          ...(food.category ? { category: clamp(food.category, 60) } : {}),
-          ...(food.barcode ? { barcode: clamp(food.barcode, 64) } : {}),
-          verified,
-          createdAt: food.createdAt || serverTimestamp(),
-        },
-        { merge: true }
-      );
-      updated += 1;
-    }
-    await batch.commit();
+    const slice = foods.slice(i, i + 200).map((food) =>
+      domainToRow('foods', {
+        id: food.id,
+        ownerId: food.ownerId || 'system',
+        name: clamp(food.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX) || 'Food item',
+        brand: clamp(food.brand || 'Calotrix', 100),
+        servingLabel: clamp(food.servingLabel || '100 g', 60) || '100 g',
+        servingGrams: safeFiniteNumber(food.servingGrams || 100, 100, 1, 10000),
+        calories: safeFiniteInt(food.calories, 0, 0, 20000),
+        protein: safeFiniteNumber(food.protein, 0, 0, 2000),
+        carbs: safeFiniteNumber(food.carbs, 0, 0, 3000),
+        fat: safeFiniteNumber(food.fat, 0, 0, 1500),
+        ...(food.per100g ? { per100g: stripUndefined(food.per100g) } : {}),
+        ...(food.householdMeasures ? { householdMeasures: stripUndefined(food.householdMeasures.slice(0, 10)) } : {}),
+        ...(food.category ? { category: clamp(food.category, 60) } : {}),
+        ...(food.barcode ? { barcode: clamp(food.barcode, 64) } : {}),
+        verified,
+        createdAt: food.createdAt || serverNowMarker(),
+      })
+    );
+    const { error } = await supabase.from('foods').upsert(slice, { onConflict: 'id' });
+    if (error) throw error;
+    updated += slice.length;
   }
+  emitTableChange('foods');
   return updated;
 }
 
 export async function adminSaveExercise(ex: ExerciseDef): Promise<void> {
-  const ref = doc(db, 'exercises', ex.id);
-  const snap = await getDoc(ref);
   const anatomyVerified = Boolean(ex.anatomyAccurateVerified);
   const movementVerified = Boolean(ex.movementAccurateVerified);
   const verificationStatus =
@@ -2325,6 +2648,7 @@ export async function adminSaveExercise(ex: ExerciseDef): Promise<void> {
       : ex.verificationStatus || 'pending_review';
 
   const payload: Record<string, unknown> = {
+    id: ex.id,
     ownerId: 'system',
     name: clamp(ex.name, 140),
     aliases: (ex.aliases || []).slice(0, 12).map((a) => clamp(a, 100)).filter(Boolean),
@@ -2363,36 +2687,30 @@ export async function adminSaveExercise(ex: ExerciseDef): Promise<void> {
     movementAccurateVerified: movementVerified,
     ...(ex.reviewedBy ? { reviewedBy: clamp(ex.reviewedBy, 128) } : {}),
     ...(ex.reviewedAt ? { reviewedAt: clamp(ex.reviewedAt, 64) } : {}),
-    updatedAt: serverTimestamp(),
+    updatedAt: serverNowMarker(),
   };
-  if (!snap.exists()) {
-    payload.createdAt = serverTimestamp();
-  }
-  await setDoc(ref, payload, { merge: true });
+
+  const { error } = await supabase
+    .from('exercises')
+    .upsert(domainToRow('exercises', payload), { onConflict: 'id' });
+  if (error) throw error;
+  emitTableChange('exercises');
 }
 
 // --- Account Export & Cascade Deletion ---
-async function commitDeleteDocsInChunks(refs: Array<ReturnType<typeof doc>>): Promise<void> {
-  for (let i = 0; i < refs.length; i += 400) {
-    const batch = writeBatch(db);
-    refs.slice(i, i + 400).forEach((r) => batch.delete(r));
-    await batch.commit();
-  }
-}
-
 export async function exportAllUserAccountData(uid: string): Promise<Record<string, unknown>> {
-  const safeQueryDocs = async (colName: string, field: string) => {
+  const safeQueryTable = async (table: string, col: string) => {
     try {
-      const snap = await getDocs(query(collection(db, colName), where(field, '==', uid)));
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const { data } = await supabase.from(table).select('*').eq(col, uid);
+      return (data || []).map((r) => rowToDomain(table, r, { timestampStyle: 'iso' }));
     } catch {
       return [];
     }
   };
 
   const [
-    profileSnap,
-    privateSnap,
+    userRes,
+    piiRes,
     mealLogs,
     savedMeals,
     waterLogs,
@@ -2411,51 +2729,53 @@ export async function exportAllUserAccountData(uid: string): Promise<Record<stri
     aiScans,
     clientLinks,
     trainerLinks,
-    aiThreadsSnap,
+    aiThreadsRaw,
   ] = await Promise.all([
-    getDoc(doc(db, 'users', uid)).catch(() => null),
-    getDoc(doc(db, 'users', uid, 'private', 'pii')).catch(() => null),
-    safeQueryDocs('mealLogs', 'userId'),
-    safeQueryDocs('savedMeals', 'userId'),
-    safeQueryDocs('waterLogs', 'userId'),
-    safeQueryDocs('foods', 'ownerId'),
-    safeQueryDocs('recipes', 'ownerId'),
-    safeQueryDocs('recipeBookmarks', 'userId'),
-    safeQueryDocs('workoutPlans', 'ownerId'),
-    safeQueryDocs('dietPlans', 'ownerId'),
-    safeQueryDocs('workoutSessions', 'userId'),
-    safeQueryDocs('progressLogs', 'userId'),
-    safeQueryDocs('weeklyCheckIns', 'userId'),
-    safeQueryDocs('weeklySummaries', 'userId'),
-    safeQueryDocs('planRevisions', 'userId'),
-    safeQueryDocs('dailyAdherence', 'userId'),
-    safeQueryDocs('notifications', 'userId'),
-    safeQueryDocs('ai_scans', 'userId'),
-    safeQueryDocs('trainerLinks', 'clientId'),
-    safeQueryDocs('trainerLinks', 'trainerId'),
-    getDocs(query(collection(db, 'aiAssistantThreads'), where('userId', '==', uid))).catch(() => null),
+    supabase.from('users').select('*').eq('uid', uid).maybeSingle(),
+    supabase.from('user_private_info').select('*').eq('uid', uid).maybeSingle(),
+    safeQueryTable('meal_logs', 'user_id'),
+    safeQueryTable('saved_meals', 'user_id'),
+    safeQueryTable('water_logs', 'user_id'),
+    safeQueryTable('foods', 'owner_id'),
+    safeQueryTable('recipes', 'owner_id'),
+    safeQueryTable('recipe_bookmarks', 'user_id'),
+    safeQueryTable('workout_plans', 'owner_id'),
+    safeQueryTable('diet_plans', 'owner_id'),
+    safeQueryTable('workout_sessions', 'user_id'),
+    safeQueryTable('progress_logs', 'user_id'),
+    safeQueryTable('weekly_check_ins', 'user_id'),
+    safeQueryTable('weekly_summaries', 'user_id'),
+    safeQueryTable('plan_revisions', 'user_id'),
+    safeQueryTable('daily_adherence', 'user_id'),
+    safeQueryTable('notifications', 'user_id'),
+    safeQueryTable('ai_scans', 'user_id'),
+    safeQueryTable('trainer_links', 'client_id'),
+    safeQueryTable('trainer_links', 'trainer_id'),
+    safeQueryTable('ai_assistant_threads', 'user_id'),
   ]);
 
   const aiAssistantThreads: Array<Record<string, unknown>> = [];
-  if (aiThreadsSnap && !aiThreadsSnap.empty) {
-    for (const threadDoc of aiThreadsSnap.docs) {
-      const msgsSnap = await getDocs(
-        query(collection(db, 'aiAssistantThreads', threadDoc.id, 'messages'), where('userId', '==', uid))
-      ).catch(() => null);
-      aiAssistantThreads.push({
-        id: threadDoc.id,
-        ...threadDoc.data(),
-        messages: msgsSnap ? msgsSnap.docs.map((m) => ({ id: m.id, ...m.data() })) : [],
-      });
-    }
+  for (const thread of aiThreadsRaw as Array<{ id: string }>) {
+    const { data: msgRows } = await supabase
+      .from('ai_assistant_messages')
+      .select('*')
+      .eq('thread_id', thread.id)
+      .eq('user_id', uid)
+      .order('created_at', { ascending: true });
+    aiAssistantThreads.push({
+      ...thread,
+      messages: (msgRows || []).map((m) => rowToDomain('ai_assistant_messages', m, { timestampStyle: 'iso' })),
+    });
   }
 
   return {
     exportedAt: new Date().toISOString(),
     exportFormatVersion: '2026.12-dpdp-full',
     uid,
-    profile: profileSnap?.exists() ? profileSnap.data() : null,
-    privateInfo: privateSnap?.exists() ? privateSnap.data() : null,
+    profile: userRes.data ? rowToDomain('users', userRes.data, { timestampStyle: 'iso' }) : null,
+    privateInfo: piiRes.data
+      ? rowToDomain('user_private_info', piiRes.data, { timestampStyle: 'iso' })
+      : null,
     counts: {
       mealLogs: mealLogs.length,
       workoutSessions: workoutSessions.length,
@@ -2486,78 +2806,50 @@ export async function exportAllUserAccountData(uid: string): Promise<Record<stri
 }
 
 export async function deleteAllUserAccountData(uid: string): Promise<void> {
-  const ownedCollections: Array<{ name: string; field: string }> = [
-    { name: 'mealLogs', field: 'userId' },
-    { name: 'savedMeals', field: 'userId' },
-    { name: 'waterLogs', field: 'userId' },
-    { name: 'foods', field: 'ownerId' },
-    { name: 'recipes', field: 'ownerId' },
-    { name: 'recipeBookmarks', field: 'userId' },
-    { name: 'workoutPlans', field: 'ownerId' },
-    { name: 'dietPlans', field: 'ownerId' },
-    { name: 'workoutSessions', field: 'userId' },
-    { name: 'progressLogs', field: 'userId' },
-    { name: 'weeklyCheckIns', field: 'userId' },
-    { name: 'trainerNotes', field: 'trainerId' },
-    { name: 'pendingInvites', field: 'trainerId' },
-    { name: 'commissionLedger', field: 'trainerId' },
-    { name: 'media', field: 'ownerId' },
-    { name: 'ai_scans', field: 'userId' },
-    { name: 'dailyAdherence', field: 'userId' },
-    { name: 'weeklySummaries', field: 'userId' },
-    { name: 'planRevisions', field: 'userId' },
-    { name: 'weeklyAdaptationJobs', field: 'userId' },
-    { name: 'notifications', field: 'userId' },
-    { name: 'trainerLinks', field: 'clientId' },
-    { name: 'trainerLinks', field: 'trainerId' },
-    { name: 'trainerCodes', field: 'trainerUid' },
-    { name: 'invitePreviews', field: 'trainerUid' },
+  const ownedTables: Array<{ table: string; col: string }> = [
+    { table: 'meal_logs', col: 'user_id' },
+    { table: 'saved_meals', col: 'user_id' },
+    { table: 'water_logs', col: 'user_id' },
+    { table: 'foods', col: 'owner_id' },
+    { table: 'recipes', col: 'owner_id' },
+    { table: 'recipe_bookmarks', col: 'user_id' },
+    { table: 'workout_plans', col: 'owner_id' },
+    { table: 'diet_plans', col: 'owner_id' },
+    { table: 'workout_sessions', col: 'user_id' },
+    { table: 'progress_logs', col: 'user_id' },
+    { table: 'weekly_check_ins', col: 'user_id' },
+    { table: 'trainer_notes', col: 'trainer_id' },
+    { table: 'pending_invites', col: 'trainer_id' },
+    { table: 'media', col: 'owner_id' },
+    { table: 'daily_adherence', col: 'user_id' },
+    { table: 'weekly_summaries', col: 'user_id' },
+    { table: 'plan_revisions', col: 'user_id' },
+    { table: 'notifications', col: 'user_id' },
+    { table: 'trainer_links', col: 'client_id' },
+    { table: 'trainer_links', col: 'trainer_id' },
+    { table: 'trainer_codes', col: 'trainer_uid' },
+    { table: 'invite_previews', col: 'trainer_uid' },
+    { table: 'chat_threads', col: 'client_id' },
+    { table: 'chat_threads', col: 'trainer_id' },
+    { table: 'ai_assistant_threads', col: 'user_id' },
+    { table: 'notification_rate_limits', col: 'sender_id' },
   ];
 
   try {
-    for (const colInfo of ownedCollections) {
-      const snap = await getDocs(query(collection(db, colInfo.name), where(colInfo.field, '==', uid)));
-      if (!snap.empty) {
-        await commitDeleteDocsInChunks(snap.docs.map((d) => d.ref));
-      }
+    for (const info of ownedTables) {
+      await supabase.from(info.table).delete().eq(info.col, uid);
     }
-
-    // Delete chatThreads & nested messages where user is client or trainer
-    const threadSnaps = await Promise.all([
-      getDocs(query(collection(db, 'chatThreads'), where('clientId', '==', uid))),
-      getDocs(query(collection(db, 'chatThreads'), where('trainerId', '==', uid))),
-    ]);
-    const threadIds = new Set<string>();
-    threadSnaps.forEach((s) => s.docs.forEach((d) => threadIds.add(d.id)));
-    for (const tid of threadIds) {
-      const msgsSnap = await getDocs(collection(db, 'chatThreads', tid, 'messages'));
-      if (!msgsSnap.empty) {
-        await commitDeleteDocsInChunks(msgsSnap.docs.map((d) => d.ref));
-      }
-      await deleteDoc(doc(db, 'chatThreads', tid)).catch(() => {});
-    }
-
-    // Delete personal AI assistant threads & nested messages
-    const aiThreadsSnap = await getDocs(query(collection(db, 'aiAssistantThreads'), where('userId', '==', uid)));
-    for (const aiThreadDoc of aiThreadsSnap.docs) {
-      const aiMsgsSnap = await getDocs(collection(db, 'aiAssistantThreads', aiThreadDoc.id, 'messages'));
-      if (!aiMsgsSnap.empty) {
-        await commitDeleteDocsInChunks(aiMsgsSnap.docs.map((d) => d.ref));
-      }
-      await deleteDoc(doc(db, 'aiAssistantThreads', aiThreadDoc.id)).catch(() => {});
-    }
-
-    await deleteDoc(doc(db, 'notificationRateLimits', uid)).catch(() => {});
     await deleteUserStorageMedia(uid).catch(() => {});
-    await deleteDoc(doc(db, 'users', uid, 'private', 'pii')).catch(() => {});
-    await deleteDoc(doc(db, 'users', uid));
+    await supabase.from('user_private_info').delete().eq('uid', uid);
+    const { error } = await supabase.from('users').delete().eq('uid', uid);
+    if (error) throw error;
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+    handleDatabaseError(error, OperationType.DELETE, `users/${uid}`);
   }
 }
 
 // --- Personal AI Fitness Assistant Threads, Messages & Confirmed Draft Activation ---
-function normalizeDraftForFirestore(draft: AiAssistantDraft, statusOverride?: AiAssistantDraftStatus): Record<string, unknown> {
+function normalizeDraftForStorage(draft: AiAssistantDraft, statusOverride?: AiAssistantDraftStatus): Record<string, unknown> {
   return {
     id: clamp(draft.id, 128) || `draft_${Date.now()}`,
     draftType: draft.draftType,
@@ -2566,7 +2858,7 @@ function normalizeDraftForFirestore(draft: AiAssistantDraft, statusOverride?: Ai
     rationale: clamp(draft.rationale, 500) || 'Personalized from your CALOTHRIX data.',
     requiresConfirmation: true,
     status: statusOverride || draft.status,
-    payload: draft.payload,
+    payload: stripUndefined(draft.payload),
   };
 }
 
@@ -2576,20 +2868,25 @@ export async function createAiAssistantThread(params: {
   topicFocus: AiAssistantTopicFocus;
   lastMessage?: string;
 }): Promise<string> {
-  const ref = doc(collection(db, 'aiAssistantThreads'));
+  const id = generateId('aithr');
   try {
-    await setDoc(ref, {
-      userId: params.userId,
-      title: clamp(params.title, 120) || 'AI Coach Chat',
-      topicFocus: params.topicFocus,
-      lastMessage: clamp(params.lastMessage || '', 500),
-      messageCount: 0,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return ref.id;
+    const { error } = await supabase.from('ai_assistant_threads').insert(
+      domainToRow('ai_assistant_threads', {
+        id,
+        userId: params.userId,
+        title: clamp(params.title, 120) || 'AI Coach Chat',
+        topicFocus: params.topicFocus,
+        lastMessage: clamp(params.lastMessage || '', 500),
+        messageCount: 0,
+        createdAt: serverNowMarker(),
+        updatedAt: serverNowMarker(),
+      })
+    );
+    if (error) throw error;
+    emitTableChange('ai_assistant_threads');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `aiAssistantThreads/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `ai_assistant_threads/${id}`);
   }
 }
 
@@ -2605,14 +2902,19 @@ export async function updateAiAssistantThreadSummary(params: {
       topicFocus: params.topicFocus,
       lastMessage: clamp(params.lastMessage, 500),
       messageCount: Math.max(0, Math.min(500, Math.round(params.messageCount))),
-      updatedAt: serverTimestamp(),
+      updatedAt: serverNowMarker(),
     };
     if (params.title && params.title.trim()) {
       patch.title = clamp(params.title, 120);
     }
-    await updateDoc(doc(db, 'aiAssistantThreads', params.threadId), patch);
+    const { error } = await supabase
+      .from('ai_assistant_threads')
+      .update(domainToRow('ai_assistant_threads', patch))
+      .eq('id', params.threadId);
+    if (error) throw error;
+    emitTableChange('ai_assistant_threads');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `aiAssistantThreads/${params.threadId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `ai_assistant_threads/${params.threadId}`);
   }
 }
 
@@ -2629,14 +2931,15 @@ export async function saveAiAssistantMessage(params: {
   draft?: AiAssistantDraft | null;
   draftStatus?: AiAssistantDraftStatus;
 }): Promise<string> {
-  const ref = doc(collection(db, 'aiAssistantThreads', params.threadId, 'messages'));
+  const id = generateId('aimsg');
   try {
     const payload: Record<string, unknown> = {
+      id,
       threadId: params.threadId,
       userId: params.userId,
       role: params.role,
       content: clamp(params.content, 6000) || ' ',
-      createdAt: serverTimestamp(),
+      createdAt: serverNowMarker(),
     };
     if (params.topicFocus) payload.topicFocus = params.topicFocus;
     if (Array.isArray(params.knownFactsUsed)) {
@@ -2652,16 +2955,20 @@ export async function saveAiAssistantMessage(params: {
       payload.suggestedFollowUps = params.suggestedFollowUps.slice(0, 6).map((s) => clamp(s, 140)).filter(Boolean);
     }
     if (params.draft) {
-      payload.draft = normalizeDraftForFirestore(params.draft, params.draftStatus);
+      payload.draft = normalizeDraftForStorage(params.draft, params.draftStatus);
       payload.draftStatus = params.draftStatus || params.draft.status;
     } else if (params.draftStatus) {
       payload.draftStatus = params.draftStatus;
     }
 
-    await setDoc(ref, payload);
-    return ref.id;
+    const { error } = await supabase
+      .from('ai_assistant_messages')
+      .insert(domainToRow('ai_assistant_messages', payload));
+    if (error) throw error;
+    emitTableChange('ai_assistant_messages');
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `aiAssistantThreads/${params.threadId}/messages/${ref.id}`);
+    handleDatabaseError(error, OperationType.CREATE, `ai_assistant_messages/${id}`);
   }
 }
 
@@ -2671,14 +2978,19 @@ export async function updateAiAssistantMessageDraft(params: {
   draft: AiAssistantDraft;
   draftStatus: AiAssistantDraftStatus;
 }): Promise<void> {
-  const ref = doc(db, 'aiAssistantThreads', params.threadId, 'messages', params.messageId);
   try {
-    await updateDoc(ref, {
-      draft: normalizeDraftForFirestore(params.draft, params.draftStatus),
-      draftStatus: params.draftStatus,
-    });
+    const { error } = await supabase
+      .from('ai_assistant_messages')
+      .update({
+        draft: normalizeDraftForStorage(params.draft, params.draftStatus),
+        draft_status: params.draftStatus,
+      })
+      .eq('id', params.messageId)
+      .eq('thread_id', params.threadId);
+    if (error) throw error;
+    emitTableChange('ai_assistant_messages');
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `aiAssistantThreads/${params.threadId}/messages/${params.messageId}`);
+    handleDatabaseError(error, OperationType.UPDATE, `ai_assistant_messages/${params.messageId}`);
   }
 }
 
@@ -2687,38 +2999,63 @@ export function subscribeAiAssistantMessages(
   userId: string,
   callback: (messages: AiAssistantMessage[]) => void
 ): Unsubscribe {
-  const q = query(
-    collection(db, 'aiAssistantThreads', threadId, 'messages'),
-    where('userId', '==', userId),
-    limit(100)
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<AiAssistantMessage, 'id'>) }))
-        .sort((a, b) => {
-          const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? Date.now() / 1000;
-          const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? Date.now() / 1000;
-          return ta - tb;
-        });
-      callback(items);
-    },
-    (error) => handleFirestoreError(error, OperationType.LIST, `aiAssistantThreads/${threadId}/messages`)
-  );
+  let active = true;
+  const load = async () => {
+    const { data, error } = await supabase
+      .from('ai_assistant_messages')
+      .select('*')
+      .eq('thread_id', threadId)
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true })
+      .limit(100);
+    if (!active) return;
+    if (error) {
+      handleDatabaseError(error, OperationType.LIST, `ai_assistant_messages/${threadId}`);
+    }
+    callback((data || []).map((r) => rowToDomain<AiAssistantMessage>('ai_assistant_messages', r)));
+  };
+
+  load().catch(() => {});
+
+  const unsubLocal = subscribeTableChange('ai_assistant_messages', () => {
+    load().catch(() => {});
+  });
+
+  const channel = supabase
+    .channel(`ai_msgs_${threadId}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'ai_assistant_messages', filter: `thread_id=eq.${threadId}` },
+      () => {
+        load().catch(() => {});
+      }
+    )
+    .subscribe();
+
+  return () => {
+    active = false;
+    unsubLocal();
+    supabase.removeChannel(channel);
+  };
 }
 
 export async function deleteAiAssistantThread(threadId: string, userId: string): Promise<void> {
   try {
-    const msgsSnap = await getDocs(
-      query(collection(db, 'aiAssistantThreads', threadId, 'messages'), where('userId', '==', userId))
-    );
-    if (!msgsSnap.empty) {
-      await commitDeleteDocsInChunks(msgsSnap.docs.map((d) => d.ref));
-    }
-    await deleteDoc(doc(db, 'aiAssistantThreads', threadId));
+    await supabase
+      .from('ai_assistant_messages')
+      .delete()
+      .eq('thread_id', threadId)
+      .eq('user_id', userId);
+    const { error } = await supabase
+      .from('ai_assistant_threads')
+      .delete()
+      .eq('id', threadId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    emitTableChange('ai_assistant_threads');
+    emitTableChange('ai_assistant_messages');
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `aiAssistantThreads/${threadId}`);
+    handleDatabaseError(error, OperationType.DELETE, `ai_assistant_threads/${threadId}`);
   }
 }
 
@@ -2834,9 +3171,7 @@ export async function applyConfirmedAssistantDraft(params: {
       Math.min(p.alternatives.length - 1, p.selectedAlternativeIndex ?? 0)
     );
     const replacement = p.alternatives[chosenIdx] || p.alternatives[0];
-    if (!replacement) {
-      throw new Error('No replacement exercise selected.');
-    }
+    if (!replacement) throw new Error('No replacement exercise selected.');
 
     const activePlan = params.activeWorkoutPlan;
     if (!activePlan || !activePlan.days?.length) {
@@ -2883,50 +3218,31 @@ export async function applyConfirmedAssistantDraft(params: {
       return { ...day, exercises: nextExercises };
     });
 
-    if (!replaced) {
-      const fallbackDays = activePlan.days.map((day) => ({
-        ...day,
-        exercises: day.exercises.map((ex) => {
-          if (!replaced && (ex.name.toLowerCase().includes(targetLower) || targetLower.includes(ex.name.toLowerCase()))) {
-            replaced = true;
-            return replacement;
+    const daysToSave = replaced
+      ? updatedDays
+      : (() => {
+          const fallbackDays = activePlan.days.map((day) => ({
+            ...day,
+            exercises: day.exercises.map((ex) => {
+              if (!replaced && (ex.name.toLowerCase().includes(targetLower) || targetLower.includes(ex.name.toLowerCase()))) {
+                replaced = true;
+                return replacement;
+              }
+              return ex;
+            }),
+          }));
+          if (!replaced) {
+            const dayTarget = Math.max(0, Math.min(activePlan.days.length - 1, p.dayIndex || 0));
+            fallbackDays[dayTarget] = {
+              ...fallbackDays[dayTarget],
+              exercises: [...fallbackDays[dayTarget].exercises, replacement],
+            };
           }
-          return ex;
-        }),
-      }));
-      if (!replaced) {
-        const dayTarget = Math.max(0, Math.min(activePlan.days.length - 1, p.dayIndex || 0));
-        fallbackDays[dayTarget] = {
-          ...fallbackDays[dayTarget],
-          exercises: [...fallbackDays[dayTarget].exercises, replacement],
-        };
-      }
-      if (activePlan.ownerId === uid) {
-        await saveWorkoutPlan({ ...activePlan, days: fallbackDays }, activePlan.id);
-      } else {
-        await Promise.all(
-          params.existingWorkoutPlans
-            .filter((w) => !w.isTemplate && w.ownerId === uid && w.status === 'active')
-            .map((w) => saveWorkoutPlan({ ...w, status: 'draft' }, w.id))
-        );
-        await saveWorkoutPlan({
-          ownerId: uid,
-          title: `${activePlan.title} (AI Swap)`,
-          goalTag: activePlan.goalTag,
-          level: activePlan.level,
-          weeksCount: activePlan.weeksCount,
-          startDate: activePlan.startDate,
-          folder: 'AI Coach Plans',
-          isTemplate: false,
-          status: 'active',
-          days: fallbackDays,
-        });
-      }
-      return `Swapped to ${replacement.name} in your active workout plan.`;
-    }
+          return fallbackDays;
+        })();
 
     if (activePlan.ownerId === uid) {
-      await saveWorkoutPlan({ ...activePlan, days: updatedDays }, activePlan.id);
+      await saveWorkoutPlan({ ...activePlan, days: daysToSave }, activePlan.id);
     } else {
       await Promise.all(
         params.existingWorkoutPlans
@@ -2943,10 +3259,12 @@ export async function applyConfirmedAssistantDraft(params: {
         folder: 'AI Coach Plans',
         isTemplate: false,
         status: 'active',
-        days: updatedDays,
+        days: daysToSave,
       });
     }
-    return `Replaced "${p.targetExerciseName}" with "${replacement.name}".`;
+    return replaced
+      ? `Replaced "${p.targetExerciseName}" with "${replacement.name}".`
+      : `Swapped to ${replacement.name} in your active workout plan.`;
   }
 
   if (draft.draftType === 'goal_adjustment') {
@@ -2969,7 +3287,6 @@ export async function applyConfirmedAssistantDraft(params: {
     return `Updated your goal targets to ${p.calorieTarget} kcal (${p.proteinTarget}g protein).`;
   }
 
-  // weekly_action_plan
   const wap = draft.payload;
   await updateUserProfile(uid, {
     calorieTarget: Math.round(wap.calorieTarget),
@@ -2980,7 +3297,6 @@ export async function applyConfirmedAssistantDraft(params: {
 }
 
 // --- Phase 6: Explicit Human Approval & Publish Flow for Trainer Copilot Drafts ---
-
 export async function approveAndPublishTrainerDietDraft(params: {
   trainerId: string;
   draft: Extract<TrainerCopilotDraft, { draftType: 'diet_plan' }>;
@@ -3161,9 +3477,7 @@ export async function sendApprovedCopilotMessageDraft(params: {
   messageText: string;
 }): Promise<string> {
   const clean = clamp(params.messageText, 2000);
-  if (!clean) {
-    throw new Error('Message text cannot be empty.');
-  }
+  if (!clean) throw new Error('Message text cannot be empty.');
   const threadId = await ensureChatThread({
     trainerId: params.trainerId,
     clientId: params.clientId,
@@ -3179,4 +3493,3 @@ export async function sendApprovedCopilotMessageDraft(params: {
   });
   return threadId;
 }
-

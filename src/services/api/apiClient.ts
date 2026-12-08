@@ -1,4 +1,4 @@
-import { auth } from '../../lib/firebase.ts';
+import { getCurrentAccessToken } from '../../lib/supabase.ts';
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -13,18 +13,16 @@ export class ApiClientError extends Error {
 }
 
 export async function getRequiredAuthToken(): Promise<string> {
-  const user = auth.currentUser;
-  if (!user) {
+  const token = await getCurrentAccessToken();
+  if (!token) {
     throw new ApiClientError(401, 'Please sign in to continue.');
   }
-  return user.getIdToken();
+  return token;
 }
 
 export async function getOptionalAuthToken(): Promise<string | null> {
-  const user = auth.currentUser;
-  if (!user) return null;
   try {
-    return await user.getIdToken();
+    return await getCurrentAccessToken();
   } catch {
     return null;
   }

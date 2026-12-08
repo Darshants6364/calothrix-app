@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { doc, onSnapshot } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase.ts';
+import { subscribeTableChange, supabase } from '../lib/supabase.ts';
+import { rowToDomain } from '../shared/supabaseMappers.ts';
 import type { AppLimitsConfig, UserProfile } from '../types/calotrix.ts';
 
 export const DEFAULT_APP_LIMITS: AppLimitsConfig = {
@@ -110,7 +110,7 @@ export function computeClientEntitlements(
 }
 
 /**
- * Real-time subscription & feature entitlements hook backed by `appConfig/limits` and `users/{uid}`.
+ * Real-time subscription & feature entitlements hook backed by `app_config` (`limits`) and `users`.
  */
 export function useEntitlements(profileOverride?: Partial<UserProfile> | null): EntitlementsState {
   const [limits, setLimits] = useState<AppLimitsConfig>(DEFAULT_APP_LIMITS);
@@ -118,59 +118,108 @@ export function useEntitlements(profileOverride?: Partial<UserProfile> | null): 
   const [loadingLimits, setLoadingLimits] = useState(true);
 
   useEffect(() => {
-    let unsubLimits: (() => void) | undefined;
-    let unsubProfile: (() => void) | undefined;
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let unsubLocalUsers: (() => void) | undefined;
+    let unsubLocalConfig: (() => void) | undefined;
 
-    const unsubAuth = auth.onAuthStateChanged((user) => {
-      unsubLimits?.();
-      unsubProfile?.();
-      if (!user) {
+    const loadLimits = async () => {
+      try {
+        const { data } = await supabase
+          .from('app_config')
+          .select('*')
+          .eq('id', 'limits')
+          .maybeSingle();
+        if (!active) return;
+        if (data) {
+          const parsed = rowToDomain<Partial<AppLimitsConfig>>('app_config', data);
+          setLimits({
+            freeAiScansPerWeek:
+              typeof parsed.freeAiScansPerWeek === 'number' ? parsed.freeAiScansPerWeek : null,
+            freeHistoryDays:
+              typeof parsed.freeHistoryDays === 'number' ? parsed.freeHistoryDays : null,
+            freePlanCount:
+              typeof parsed.freePlanCount === 'number' ? parsed.freePlanCount : null,
+            updatedAt: parsed.updatedAt,
+          });
+        } else {
+          setLimits(DEFAULT_APP_LIMITS);
+        }
+      } catch {
+        if (active) setLimits(DEFAULT_APP_LIMITS);
+      } finally {
+        if (active) setLoadingLimits(false);
+      }
+    };
+
+    const loadProfile = async (uid: string) => {
+      if (profileOverride !== undefined) return;
+      try {
+        const { data } = await supabase.from('users').select('*').eq('uid', uid).maybeSingle();
+        if (active) {
+          setObservedProfile(data ? rowToDomain<Partial<UserProfile>>('users', data) : null);
+        }
+      } catch {
+        if (active) setObservedProfile(null);
+      }
+    };
+
+    const attachForUser = (uid: string | null) => {
+      if (channel) {
+        supabase.removeChannel(channel);
+        channel = null;
+      }
+      unsubLocalUsers?.();
+      unsubLocalConfig?.();
+
+      if (!uid) {
         setLimits(DEFAULT_APP_LIMITS);
         setObservedProfile(null);
         setLoadingLimits(false);
         return;
       }
 
-      unsubLimits = onSnapshot(
-        doc(db, 'appConfig', 'limits'),
-        (snap) => {
-          if (snap.exists()) {
-            const data = snap.data() as Partial<AppLimitsConfig>;
-            setLimits({
-              freeAiScansPerWeek:
-                typeof data.freeAiScansPerWeek === 'number' ? data.freeAiScansPerWeek : null,
-              freeHistoryDays:
-                typeof data.freeHistoryDays === 'number' ? data.freeHistoryDays : null,
-              freePlanCount:
-                typeof data.freePlanCount === 'number' ? data.freePlanCount : null,
-              updatedAt: data.updatedAt,
-            });
-          } else {
-            setLimits(DEFAULT_APP_LIMITS);
-          }
-          setLoadingLimits(false);
-        },
-        () => {
-          setLimits(DEFAULT_APP_LIMITS);
-          setLoadingLimits(false);
-        }
-      );
+      loadLimits();
+      loadProfile(uid);
 
+      unsubLocalConfig = subscribeTableChange('app_config', () => {
+        loadLimits();
+      });
       if (profileOverride === undefined) {
-        unsubProfile = onSnapshot(
-          doc(db, 'users', user.uid),
-          (snap) => {
-            setObservedProfile(snap.exists() ? (snap.data() as Partial<UserProfile>) : null);
-          },
-          () => setObservedProfile(null)
-        );
+        unsubLocalUsers = subscribeTableChange('users', () => {
+          loadProfile(uid);
+        });
       }
+
+      channel = supabase
+        .channel(`entitlements_${uid}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'app_config' },
+          () => loadLimits()
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'users', filter: `uid=eq.${uid}` },
+          () => loadProfile(uid)
+        )
+        .subscribe();
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (active) attachForUser(data.session?.user?.id ?? null);
+    });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active) attachForUser(session?.user?.id ?? null);
     });
 
     return () => {
-      unsubAuth();
-      unsubLimits?.();
-      unsubProfile?.();
+      active = false;
+      authSub.subscription.unsubscribe();
+      unsubLocalUsers?.();
+      unsubLocalConfig?.();
+      if (channel) supabase.removeChannel(channel);
     };
   }, [profileOverride !== undefined]);
 

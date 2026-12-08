@@ -7,13 +7,11 @@ import {
   isWeeklyRunDueInTimezone,
 } from '../../src/utils/weeklyAdaptiveEngine.ts';
 import {
-  commitFirestoreWritesRest,
-  decodeFirestoreFields,
-  fetchFirestoreDocRest,
-  firestoreDocResourceName,
-  type FirestoreFields,
-  runFirestoreQueryRest,
-} from '../config/firebaseRest.ts';
+  getTableRowByKey,
+  insertTableRow,
+  queryTableRows,
+  updateTableRow,
+} from '../config/supabaseStore.ts';
 import { dispatchInAppNotificationRest } from './notificationService.ts';
 import {
   createRestWeeklyAdaptiveRepository,
@@ -49,110 +47,50 @@ export interface WeeklyJobStore {
   ): Promise<void>;
 }
 
-function encodeJobValue(val: unknown): Record<string, unknown> {
-  if (val === null || val === undefined) return { nullValue: null };
-  if (typeof val === 'boolean') return { booleanValue: val };
-  if (typeof val === 'number') {
-    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
-  }
-  return { stringValue: String(val) };
-}
-
-function encodeJobFields(job: WeeklyAdaptationJobRecord): FirestoreFields {
-  const fields: FirestoreFields = {};
-  const entries = Object.entries(job) as Array<[string, unknown]>;
-  for (const [key, val] of entries) {
-    if (key === 'id' || key === 'createdAt' || key === 'updatedAt' || val === undefined) continue;
-    fields[key] = encodeJobValue(val);
-  }
-  return fields;
-}
-
-export function createRestWeeklyJobStore(): WeeklyJobStore {
+export function createSupabaseWeeklyJobStore(): WeeklyJobStore {
   return {
-    async getJob(jobId, authHeader) {
-      if (!authHeader) return null;
-      const snap = await fetchFirestoreDocRest('weeklyAdaptationJobs', jobId, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as FirestoreFields,
-      }));
-      if (!snap.exists) return null;
-      return { id: jobId, ...(decodeFirestoreFields(snap.fields) as Omit<WeeklyAdaptationJobRecord, 'id'>) };
+    async getJob(jobId) {
+      return getTableRowByKey<WeeklyAdaptationJobRecord>('weekly_adaptation_jobs', jobId).catch(
+        () => null
+      );
     },
 
-    async saveJob(job, isNew, authHeader) {
-      if (!authHeader) return;
-      const allFields = encodeJobFields(job);
+    async saveJob(job, isNew) {
+      const clean: Record<string, unknown> = { ...job };
+      delete clean.id;
+      delete clean.createdAt;
+      delete clean.updatedAt;
+
       const IMMUTABLE_JOB_FIELDS = new Set(['jobId', 'userId', 'weekKey']);
-      const fields = isNew
-        ? allFields
-        : Object.fromEntries(
-            Object.entries(allFields).filter(([k]) => !IMMUTABLE_JOB_FIELDS.has(k))
-          );
-      const updateTransforms = isNew
-        ? [
-            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ]
-        : [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }];
-      const writeOp: Record<string, unknown> = {
-        update: {
-          name: firestoreDocResourceName(`weeklyAdaptationJobs/${job.jobId}`),
-          fields,
-        },
-        updateTransforms,
-        currentDocument: { exists: !isNew },
-      };
-      if (!isNew) {
-        writeOp.updateMask = { fieldPaths: Object.keys(fields) };
-      }
-      const res = await commitFirestoreWritesRest([writeOp], authHeader);
-      if (!res.ok) {
-        throw new Error(`Could not persist job ${job.jobId}: ${res.status}`);
+      if (isNew) {
+        await insertTableRow('weekly_adaptation_jobs', clean, job.jobId);
+      } else {
+        const patch = Object.fromEntries(
+          Object.entries(clean).filter(([k]) => !IMMUTABLE_JOB_FIELDS.has(k))
+        );
+        await updateTableRow('weekly_adaptation_jobs', job.jobId, patch);
       }
     },
 
-    async listJobsForUser(userId, authHeader) {
-      if (!authHeader) return [];
+    async listJobsForUser(userId) {
       try {
-        const rows = await runFirestoreQueryRest(
-          {
-            from: [{ collectionId: 'weeklyAdaptationJobs' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'userId' },
-                op: 'EQUAL',
-                value: { stringValue: userId },
-              },
-            },
-            limit: 12,
-          },
-          authHeader
+        return await queryTableRows<WeeklyAdaptationJobRecord>(
+          'weekly_adaptation_jobs',
+          [{ col: 'userId', op: 'eq', val: userId }],
+          12
         );
-        return rows
-          .filter((r) => Boolean(r.document?.fields))
-          .map((r) => {
-            const name = r.document?.name || '';
-            const id = name.slice(name.lastIndexOf('/') + 1);
-            return {
-              id,
-              ...(decodeFirestoreFields(r.document?.fields as FirestoreFields) as Omit<
-                WeeklyAdaptationJobRecord,
-                'id'
-              >),
-            };
-          });
       } catch {
         return [];
       }
     },
 
     async sendFailureNotification(params, authHeader) {
-      if (!authHeader) return;
       await dispatchInAppNotificationRest({ authHeader, input: params }).catch(() => {});
     },
   };
 }
+
+export const createRestWeeklyJobStore = createSupabaseWeeklyJobStore;
 
 export function isValidCronSecretHeader(providedHeader?: string): boolean {
   const configured = (process.env.WEEKLY_COACHING_CRON_SECRET || '').trim();

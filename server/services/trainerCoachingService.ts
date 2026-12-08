@@ -23,15 +23,13 @@ import { buildTrainerClientIntelligence } from '../../src/utils/trainerIntellige
 import { executeStructuredAiTask } from '../ai/orchestrator.ts';
 import { AI_PROMPT_VERSIONS, buildTrainerClientIntelligencePrompt } from '../ai/prompts.ts';
 import {
-  commitFirestoreWritesRest,
-  decodeFirestoreFields,
-  fetchFirestoreDocRest,
-  firestoreDocResourceName,
+  getTableRowByKey,
   isSafeDocId,
-  parseFirestoreString,
-  runFirestoreQueryRest,
-  type FirestoreFields,
-} from '../config/firebaseRest.ts';
+  queryTableRows,
+  updateTableRow,
+  upsertTableRow,
+  type TableQueryFilter,
+} from '../config/supabaseStore.ts';
 import { checkUserRateLimit } from './aiUsageService.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
 
@@ -108,20 +106,22 @@ export async function validateTrainerInvite(params: {
   );
 
   for (const candidateId of candidates) {
-    const preview = await fetchFirestoreDocRest('invitePreviews', candidateId).catch(() => ({
-      exists: false,
-      fields: {} as Record<string, Record<string, unknown>>,
-    }));
-    if (preview.exists) {
-      const f = preview.fields;
-      const status = parseFirestoreString(f.status) || 'pending';
-      const expiresAt = parseFirestoreString(f.expiresAt) || undefined;
-      const trainerUid = parseFirestoreString(f.trainerUid);
-      const trainerName = parseFirestoreString(f.trainerName) || 'Your Trainer';
-      const trainerPhotoUrl = parseFirestoreString(f.trainerPhotoUrl) || undefined;
-      const specialty = parseFirestoreString(f.specialty) || undefined;
-      const referralCode = parseFirestoreString(f.referralCode) || parsed.code;
-      const inviteId = parseFirestoreString(f.inviteId) || candidateId;
+    const f = await getTableRowByKey<Record<string, unknown>>('invite_previews', candidateId).catch(
+      () => null
+    );
+    if (f) {
+      const status = typeof f.status === 'string' && f.status ? f.status : 'pending';
+      const expiresAt = typeof f.expiresAt === 'string' && f.expiresAt ? f.expiresAt : undefined;
+      const trainerUid = typeof f.trainerUid === 'string' ? f.trainerUid : '';
+      const trainerName =
+        typeof f.trainerName === 'string' && f.trainerName ? f.trainerName : 'Your Trainer';
+      const trainerPhotoUrl =
+        typeof f.trainerPhotoUrl === 'string' && f.trainerPhotoUrl ? f.trainerPhotoUrl : undefined;
+      const specialty = typeof f.specialty === 'string' && f.specialty ? f.specialty : undefined;
+      const referralCode =
+        typeof f.referralCode === 'string' && f.referralCode ? f.referralCode : parsed.code;
+      const inviteId =
+        typeof f.inviteId === 'string' && f.inviteId ? f.inviteId : candidateId;
 
       if (status === 'accepted') {
         return {
@@ -197,22 +197,24 @@ export async function validateTrainerInvite(params: {
   }
 
   if (parsed.code && /^[A-Z0-9_\-]{3,32}$/.test(parsed.code)) {
-    const codeDoc = await fetchFirestoreDocRest('trainerCodes', parsed.code).catch(() => ({
-      exists: false,
-      fields: {} as Record<string, Record<string, unknown>>,
-    }));
-    if (codeDoc.exists) {
-      const f = codeDoc.fields;
+    const f = await getTableRowByKey<Record<string, unknown>>('trainer_codes', parsed.code).catch(
+      () => null
+    );
+    if (f) {
       return {
         statusCode: 200,
         body: {
           valid: true,
           type: 'trainer_code',
-          referralCode: parseFirestoreString(f.code) || parsed.code,
-          trainerUid: parseFirestoreString(f.trainerUid),
-          trainerName: parseFirestoreString(f.trainerName) || 'Your Trainer',
-          trainerPhotoUrl: parseFirestoreString(f.trainerPhotoUrl) || undefined,
-          specialty: parseFirestoreString(f.specialty) || undefined,
+          referralCode: typeof f.code === 'string' && f.code ? f.code : parsed.code,
+          trainerUid: typeof f.trainerUid === 'string' ? f.trainerUid : '',
+          trainerName:
+            typeof f.trainerName === 'string' && f.trainerName ? f.trainerName : 'Your Trainer',
+          trainerPhotoUrl:
+            typeof f.trainerPhotoUrl === 'string' && f.trainerPhotoUrl
+              ? f.trainerPhotoUrl
+              : undefined,
+          specialty: typeof f.specialty === 'string' && f.specialty ? f.specialty : undefined,
         },
       };
     }
@@ -241,7 +243,7 @@ export async function acceptTrainerInvite(params: {
     return { statusCode: 400, body: { error: reqVal.error, code: 'invalid' } };
   }
 
-  const { uid, authHeader } = params;
+  const { uid } = params;
   const input = reqVal.data;
   const inviteId = input.inviteId || '';
   let referralCode = input.code || '';
@@ -251,16 +253,18 @@ export async function acceptTrainerInvite(params: {
   let alreadyAcceptedByMe = false;
 
   if (inviteId && isSafeDocId(inviteId)) {
-    const invDoc = await fetchFirestoreDocRest('pendingInvites', inviteId, authHeader);
-    if (invDoc.exists) {
-      const f = invDoc.fields;
-      trainerUid = parseFirestoreString(f.trainerId);
-      trainerName = parseFirestoreString(f.trainerName) || 'Trainer';
-      referralCode = parseFirestoreString(f.referralCode) || referralCode;
-      inviteToken = parseFirestoreString(f.inviteToken);
-      const status = parseFirestoreString(f.status) || 'pending';
-      const expiresAt = parseFirestoreString(f.expiresAt);
-      const acceptedBy = parseFirestoreString(f.acceptedBy);
+    const f = await getTableRowByKey<Record<string, unknown>>('pending_invites', inviteId).catch(
+      () => null
+    );
+    if (f) {
+      trainerUid = typeof f.trainerId === 'string' ? f.trainerId : '';
+      trainerName = typeof f.trainerName === 'string' && f.trainerName ? f.trainerName : 'Trainer';
+      referralCode =
+        typeof f.referralCode === 'string' && f.referralCode ? f.referralCode : referralCode;
+      inviteToken = typeof f.inviteToken === 'string' ? f.inviteToken : '';
+      const status = typeof f.status === 'string' && f.status ? f.status : 'pending';
+      const expiresAt = typeof f.expiresAt === 'string' ? f.expiresAt : '';
+      const acceptedBy = typeof f.acceptedBy === 'string' ? f.acceptedBy : '';
 
       if (trainerUid === uid) {
         return {
@@ -297,10 +301,16 @@ export async function acceptTrainerInvite(params: {
   }
 
   if (!trainerUid && referralCode && /^[A-Z0-9_\-]{3,32}$/.test(referralCode)) {
-    const codeDoc = await fetchFirestoreDocRest('trainerCodes', referralCode, authHeader);
-    if (codeDoc.exists) {
-      trainerUid = parseFirestoreString(codeDoc.fields.trainerUid);
-      trainerName = parseFirestoreString(codeDoc.fields.trainerName) || 'Trainer';
+    const codeDoc = await getTableRowByKey<Record<string, unknown>>(
+      'trainer_codes',
+      referralCode
+    ).catch(() => null);
+    if (codeDoc) {
+      trainerUid = typeof codeDoc.trainerUid === 'string' ? codeDoc.trainerUid : '';
+      trainerName =
+        typeof codeDoc.trainerName === 'string' && codeDoc.trainerName
+          ? codeDoc.trainerName
+          : 'Trainer';
     }
   }
 
@@ -326,164 +336,75 @@ export async function acceptTrainerInvite(params: {
   const { shareFood, shareWorkouts, shareWeight, sharePhotos } = sharing;
 
   const [existingLink, existingUser] = await Promise.all([
-    fetchFirestoreDocRest('trainerLinks', linkId, authHeader).catch(() => ({
-      exists: false,
-      fields: {} as Record<string, Record<string, unknown>>,
-    })),
-    fetchFirestoreDocRest('users', uid, authHeader),
+    getTableRowByKey<Record<string, unknown>>('trainer_links', linkId).catch(() => null),
+    getTableRowByKey<Record<string, unknown>>('users', uid).catch(() => null),
   ]);
 
-  if (!existingUser.exists) {
+  if (!existingUser) {
     return {
       statusCode: 400,
       body: { error: 'User profile must exist before accepting an invitation.' },
     };
   }
 
-  const existingRefTrainer = parseFirestoreString(existingUser.fields.referralTrainerId);
-  const writes: Array<Record<string, unknown>> = [];
+  const existingRefTrainer =
+    typeof existingUser.referralTrainerId === 'string' ? existingUser.referralTrainerId : '';
+  const nowIso = new Date().toISOString();
 
-  if (existingLink.exists) {
-    writes.push({
-      update: {
-        name: firestoreDocResourceName(`trainerLinks/${linkId}`),
-        fields: {
-          trainerId: { stringValue: trainerUid },
-          clientId: { stringValue: uid },
-          clientName: { stringValue: clientName },
-          trainerName: { stringValue: trainerName },
-          clientGoal: { stringValue: clientGoal },
-          status: { stringValue: 'active' },
-          shareFood: { booleanValue: shareFood },
-          shareWorkouts: { booleanValue: shareWorkouts },
-          shareWeight: { booleanValue: shareWeight },
-          sharePhotos: { booleanValue: sharePhotos },
-        },
+  try {
+    await upsertTableRow(
+      'trainer_links',
+      {
+        trainerId: trainerUid,
+        clientId: uid,
+        clientName,
+        trainerName,
+        clientGoal,
+        status: 'active',
+        shareFood,
+        shareWorkouts,
+        shareWeight,
+        sharePhotos,
+        ...(!existingLink ? { attentionStatus: 'none', attentionReason: '' } : {}),
       },
-      updateMask: {
-        fieldPaths: [
-          'status',
-          'shareFood',
-          'shareWorkouts',
-          'shareWeight',
-          'sharePhotos',
-          'clientName',
-          'clientGoal',
-        ],
-      },
-      updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-      currentDocument: { exists: true },
-    });
-  } else {
-    writes.push({
-      update: {
-        name: firestoreDocResourceName(`trainerLinks/${linkId}`),
-        fields: {
-          trainerId: { stringValue: trainerUid },
-          clientId: { stringValue: uid },
-          clientName: { stringValue: clientName },
-          trainerName: { stringValue: trainerName },
-          clientGoal: { stringValue: clientGoal },
-          status: { stringValue: 'active' },
-          shareFood: { booleanValue: shareFood },
-          shareWorkouts: { booleanValue: shareWorkouts },
-          shareWeight: { booleanValue: shareWeight },
-          sharePhotos: { booleanValue: sharePhotos },
-          attentionStatus: { stringValue: 'none' },
-          attentionReason: { stringValue: '' },
-        },
-      },
-      updateMask: {
-        fieldPaths: [
-          'trainerId',
-          'clientId',
-          'clientName',
-          'trainerName',
-          'clientGoal',
-          'status',
-          'shareFood',
-          'shareWorkouts',
-          'shareWeight',
-          'sharePhotos',
-          'attentionStatus',
-          'attentionReason',
-        ],
-      },
-      updateTransforms: [
-        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-      ],
-      currentDocument: { exists: false },
-    });
-  }
+      linkId
+    );
 
-  const userFields: Record<string, unknown> = {
-    activeTrainerId: { stringValue: trainerUid },
-    onboardingCompleted: { booleanValue: true },
-    onboardingSource: { stringValue: 'trainer_assigned' },
-  };
-  const userFieldPaths = ['activeTrainerId', 'onboardingCompleted', 'onboardingSource'];
-  if (!existingRefTrainer) {
-    userFields.referralTrainerId = { stringValue: trainerUid };
-    userFieldPaths.push('referralTrainerId');
-  }
-  if (inviteId) {
-    userFields.acceptedInviteId = { stringValue: inviteId };
-    userFieldPaths.push('acceptedInviteId');
-  }
+    const userPatch: Record<string, unknown> = {
+      activeTrainerId: trainerUid,
+      onboardingCompleted: true,
+      onboardingSource: 'trainer_assigned',
+      trainerAcceptedAt: nowIso,
+    };
+    if (!existingRefTrainer) {
+      userPatch.referralTrainerId = trainerUid;
+    }
+    if (inviteId) {
+      userPatch.acceptedInviteId = inviteId;
+    }
+    await updateTableRow('users', uid, userPatch);
 
-  writes.push({
-    update: {
-      name: firestoreDocResourceName(`users/${uid}`),
-      fields: userFields,
-    },
-    updateMask: { fieldPaths: userFieldPaths },
-    updateTransforms: [
-      { fieldPath: 'trainerAcceptedAt', setToServerValue: 'REQUEST_TIME' },
-      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-    ],
-    currentDocument: { exists: true },
-  });
+    if (inviteId && isSafeDocId(inviteId) && !alreadyAcceptedByMe) {
+      await updateTableRow('pending_invites', inviteId, {
+        status: 'accepted',
+        acceptedBy: uid,
+        acceptedAt: nowIso,
+      });
 
-  if (inviteId && isSafeDocId(inviteId) && !alreadyAcceptedByMe) {
-    writes.push({
-      update: {
-        name: firestoreDocResourceName(`pendingInvites/${inviteId}`),
-        fields: {
-          status: { stringValue: 'accepted' },
-          acceptedBy: { stringValue: uid },
-        },
-      },
-      updateMask: { fieldPaths: ['status', 'acceptedBy'] },
-      updateTransforms: [{ fieldPath: 'acceptedAt', setToServerValue: 'REQUEST_TIME' }],
-      currentDocument: { exists: true },
-    });
-
-    const previewCandidates = [inviteId, inviteToken].filter((v) => v && isSafeDocId(v));
-    for (const pid of previewCandidates) {
-      const pDoc = await fetchFirestoreDocRest('invitePreviews', pid, authHeader).catch(() => ({
-        exists: false,
-        fields: {} as Record<string, Record<string, unknown>>,
-      }));
-      if (pDoc.exists && parseFirestoreString(pDoc.fields.status) === 'pending') {
-        writes.push({
-          update: {
-            name: firestoreDocResourceName(`invitePreviews/${pid}`),
-            fields: {
-              status: { stringValue: 'accepted' },
-            },
-          },
-          updateMask: { fieldPaths: ['status'] },
-          updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
-          currentDocument: { exists: true },
-        });
+      const previewCandidates = [inviteId, inviteToken].filter((v) => v && isSafeDocId(v));
+      for (const pid of previewCandidates) {
+        const pDoc = await getTableRowByKey<Record<string, unknown>>('invite_previews', pid).catch(
+          () => null
+        );
+        if (pDoc && pDoc.status === 'pending') {
+          await updateTableRow('invite_previews', pid, {
+            status: 'accepted',
+          });
+        }
       }
     }
-  }
-
-  const commitRes = await commitFirestoreWritesRest(writes, authHeader);
-  if (!commitRes.ok) {
-    console.error('Firestore commit in /api/invites/accept failed:', commitRes.status, commitRes.errorText);
+  } catch (err) {
+    console.error('Supabase commit in /api/invites/accept failed:', err);
     return {
       statusCode: 502,
       body: { error: 'Could not finalize trainer invite connection.' },
@@ -549,46 +470,17 @@ export async function authorizeTrainerClientAccess(params: {
   };
 }
 
-function docNameToId(name?: string): string {
-  if (!name) return '';
-  const idx = name.lastIndexOf('/');
-  return idx >= 0 ? name.slice(idx + 1) : name;
-}
-
-function queryFieldEq(fieldPath: string, value: string | boolean) {
-  return {
-    fieldFilter: {
-      field: { fieldPath },
-      op: 'EQUAL',
-      value: typeof value === 'boolean' ? { booleanValue: value } : { stringValue: value },
-    },
-  };
+function queryFieldEq(col: string, val: string | boolean): TableQueryFilter {
+  return { col, op: 'eq', val };
 }
 
 async function queryTrainerScopedDocs<T>(params: {
   collectionId: string;
-  filters: Array<Record<string, unknown>>;
+  filters: TableQueryFilter[];
   limit?: number;
-  authHeader: string;
 }): Promise<T[]> {
   try {
-    const rows = await runFirestoreQueryRest(
-      {
-        from: [{ collectionId: params.collectionId }],
-        where:
-          params.filters.length === 1
-            ? params.filters[0]
-            : { compositeFilter: { op: 'AND', filters: params.filters } },
-        limit: params.limit || 180,
-      },
-      params.authHeader
-    );
-    return rows
-      .filter((r) => Boolean(r.document?.fields))
-      .map((r) => ({
-        id: docNameToId(r.document?.name),
-        ...decodeFirestoreFields(r.document?.fields as FirestoreFields),
-      })) as T[];
+    return await queryTableRows<T>(params.collectionId, params.filters, params.limit || 180);
   } catch {
     return [];
   }
@@ -629,7 +521,7 @@ export function formatTrainerIntelligencePromptInputs(report: TrainerClientIntel
 
 export interface TrainerIntelligenceServiceDeps {
   verifyAccess?: typeof verifyTrainerClientRelationship;
-  fetchDoc?: typeof fetchFirestoreDocRest;
+  fetchDoc?: (table: string, id: string) => Promise<Record<string, unknown> | null>;
   queryDocs?: typeof queryTrainerScopedDocs;
   executeAi?: typeof executeStructuredAiTask;
 }
@@ -649,7 +541,9 @@ export async function generateTrainerClientIntelligence(params: {
   }
 
   const verifyAccess = params.deps?.verifyAccess || verifyTrainerClientRelationship;
-  const fetchDoc = params.deps?.fetchDoc || fetchFirestoreDocRest;
+  const fetchDoc =
+    params.deps?.fetchDoc ||
+    ((table: string, id: string) => getTableRowByKey<Record<string, unknown>>(table, id));
   const queryDocs = params.deps?.queryDocs || queryTrainerScopedDocs;
   const executeAi: typeof executeStructuredAiTask = params.deps?.executeAi || executeStructuredAiTask;
 
@@ -672,11 +566,7 @@ export async function generateTrainerClientIntelligence(params: {
     };
   }
 
-  const linkDoc = await fetchDoc('trainerLinks', access.linkId, params.authHeader).catch(() => ({
-    exists: false,
-    fields: {} as FirestoreFields,
-  }));
-  const linkDecoded = linkDoc.exists ? decodeFirestoreFields(linkDoc.fields) : {};
+  const linkDecoded = (await fetchDoc('trainerLinks', access.linkId).catch(() => null)) || {};
   const link: TrainerLink = {
     id: access.linkId,
     trainerId: params.trainerUid,
@@ -695,7 +585,7 @@ export async function generateTrainerClientIntelligence(params: {
   };
 
   // Query ONLY client-shared collections permitted by sharing toggles.
-  // PRIVACY INVARIANT: private trainerNotes are NEVER queried or included in AI prompts.
+  // PRIVACY INVARIANT: private trainer_notes are NEVER queried or included in AI prompts.
   const [meals, workouts, progressLogs, checkIns, adherence, workoutPlans, dietPlans, chatThreads] =
     await Promise.all([
       link.shareFood
@@ -707,7 +597,6 @@ export async function generateTrainerClientIntelligence(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 180,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareWorkouts
@@ -719,7 +608,6 @@ export async function generateTrainerClientIntelligence(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 90,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareWeight
@@ -731,7 +619,6 @@ export async function generateTrainerClientIntelligence(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 90,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareWeight || link.sharePhotos
@@ -743,7 +630,6 @@ export async function generateTrainerClientIntelligence(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 20,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       link.shareFood || link.shareWorkouts
@@ -755,26 +641,22 @@ export async function generateTrainerClientIntelligence(params: {
               queryFieldEq('sharedWithTrainer', true),
             ],
             limit: 60,
-            authHeader: params.authHeader,
           })
         : Promise.resolve([]),
       queryDocs<WorkoutPlan>({
         collectionId: 'workoutPlans',
         filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('clientId', clientId)],
         limit: 15,
-        authHeader: params.authHeader,
       }),
       queryDocs<DietPlan>({
         collectionId: 'dietPlans',
         filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('clientId', clientId)],
         limit: 15,
-        authHeader: params.authHeader,
       }),
       queryDocs<ChatThread>({
         collectionId: 'chatThreads',
         filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('clientId', clientId)],
         limit: 2,
-        authHeader: params.authHeader,
       }),
     ]);
 

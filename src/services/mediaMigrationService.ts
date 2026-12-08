@@ -1,14 +1,4 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { db } from '../lib/firebase.ts';
+import { supabase } from '../lib/supabase.ts';
 import { type MediaCategory, uploadMediaDataUrlStrictToStorage } from './storageService.ts';
 
 export interface MediaMigrationSummary {
@@ -19,44 +9,44 @@ export interface MediaMigrationSummary {
 }
 
 /**
- * One-time client-authorized migration of legacy `media/{id}` base64 documents
- * to private Firebase Storage paths (`storage://users/{uid}/media/...`).
- * Updates references across mealLogs, recipes, weeklyCheckIns, and chatThreads/messages
- * before deleting each migrated `media/{id}` document.
+ * One-time client-authorized migration of legacy `media` base64 rows
+ * to private Supabase Storage paths (`storage://users/{uid}/media/...`).
  */
 export async function migrateLegacyMediaDocsForUser(uid: string): Promise<MediaMigrationSummary> {
-  const mediaSnap = await getDocs(query(collection(db, 'media'), where('ownerId', '==', uid)));
-  if (mediaSnap.empty) {
+  const { data: mediaRows, error } = await supabase
+    .from('media')
+    .select('*')
+    .eq('owner_id', uid);
+
+  if (error || !mediaRows || mediaRows.length === 0) {
     return { totalFound: 0, migratedCount: 0, updatedRefsCount: 0, failedCount: 0 };
   }
 
   const migratedMap = new Map<string, string>();
   let failedCount = 0;
 
-  for (const mediaDoc of mediaSnap.docs) {
-    const data = mediaDoc.data() as {
-      ownerId: string;
-      trainerId?: string;
-      sharedWithTrainer?: boolean;
-      category?: MediaCategory;
-      mimeType?: string;
-      dataUrl?: string;
-    };
-    if (!data.dataUrl) {
+  for (const row of mediaRows as Array<{
+    id: string;
+    owner_id: string;
+    shared_with_trainer?: boolean;
+    category?: MediaCategory;
+    mime_type?: string;
+    data_url?: string;
+  }>) {
+    if (!row.data_url) {
       failedCount += 1;
       continue;
     }
     try {
       const storageUri = await uploadMediaDataUrlStrictToStorage({
         ownerId: uid,
-        trainerId: data.trainerId || '',
-        sharedWithTrainer: Boolean(data.sharedWithTrainer),
-        category: data.category || 'meal',
-        mimeType: data.mimeType || 'image/jpeg',
-        dataUrl: data.dataUrl,
+        sharedWithTrainer: Boolean(row.shared_with_trainer),
+        category: row.category || 'meal',
+        mimeType: row.mime_type || 'image/jpeg',
+        dataUrl: row.data_url,
       });
-      migratedMap.set(`media://${mediaDoc.id}`, storageUri);
-      migratedMap.set(mediaDoc.id, storageUri);
+      migratedMap.set(`media://${row.id}`, storageUri);
+      migratedMap.set(row.id, storageUri);
     } catch {
       failedCount += 1;
     }
@@ -64,7 +54,7 @@ export async function migrateLegacyMediaDocsForUser(uid: string): Promise<MediaM
 
   if (migratedMap.size === 0) {
     return {
-      totalFound: mediaSnap.size,
+      totalFound: mediaRows.length,
       migratedCount: 0,
       updatedRefsCount: 0,
       failedCount,
@@ -72,74 +62,64 @@ export async function migrateLegacyMediaDocsForUser(uid: string): Promise<MediaM
   }
 
   let updatedRefsCount = 0;
+  const nowIso = new Date().toISOString();
 
-  const mealsSnap = await getDocs(query(collection(db, 'mealLogs'), where('userId', '==', uid)));
-  for (const d of mealsSnap.docs) {
-    const photoUrl = String(d.data().photoUrl || '');
-    const replacement = migratedMap.get(photoUrl);
+  const { data: meals } = await supabase
+    .from('meal_logs')
+    .select('id, photo_url')
+    .eq('user_id', uid);
+  for (const d of meals || []) {
+    const replacement = migratedMap.get(String(d.photo_url || ''));
     if (replacement) {
-      await updateDoc(d.ref, { photoUrl: replacement, updatedAt: serverTimestamp() });
+      await supabase.from('meal_logs').update({ photo_url: replacement, updated_at: nowIso }).eq('id', d.id);
       updatedRefsCount += 1;
     }
   }
 
-  const recipesSnap = await getDocs(query(collection(db, 'recipes'), where('ownerId', '==', uid)));
-  for (const d of recipesSnap.docs) {
-    const photoUrl = String(d.data().photoUrl || '');
-    const replacement = migratedMap.get(photoUrl);
+  const { data: recipes } = await supabase
+    .from('recipes')
+    .select('id, photo_url')
+    .eq('owner_id', uid);
+  for (const d of recipes || []) {
+    const replacement = migratedMap.get(String(d.photo_url || ''));
     if (replacement) {
-      await updateDoc(d.ref, { photoUrl: replacement, updatedAt: serverTimestamp() });
+      await supabase.from('recipes').update({ photo_url: replacement, updated_at: nowIso }).eq('id', d.id);
       updatedRefsCount += 1;
     }
   }
 
-  const checkInsSnap = await getDocs(query(collection(db, 'weeklyCheckIns'), where('userId', '==', uid)));
-  for (const d of checkInsSnap.docs) {
-    const row = d.data() as { frontPhotoId?: string; sidePhotoId?: string; backPhotoId?: string };
+  const { data: checkIns } = await supabase
+    .from('weekly_check_ins')
+    .select('id, front_photo_id, side_photo_id, back_photo_id')
+    .eq('user_id', uid);
+  for (const row of checkIns || []) {
     const patch: Record<string, unknown> = {};
-    if (row.frontPhotoId && migratedMap.has(row.frontPhotoId)) {
-      patch.frontPhotoId = migratedMap.get(row.frontPhotoId);
+    if (row.front_photo_id && migratedMap.has(row.front_photo_id)) {
+      patch.front_photo_id = migratedMap.get(row.front_photo_id);
     }
-    if (row.sidePhotoId && migratedMap.has(row.sidePhotoId)) {
-      patch.sidePhotoId = migratedMap.get(row.sidePhotoId);
+    if (row.side_photo_id && migratedMap.has(row.side_photo_id)) {
+      patch.side_photo_id = migratedMap.get(row.side_photo_id);
     }
-    if (row.backPhotoId && migratedMap.has(row.backPhotoId)) {
-      patch.backPhotoId = migratedMap.get(row.backPhotoId);
+    if (row.back_photo_id && migratedMap.has(row.back_photo_id)) {
+      patch.back_photo_id = migratedMap.get(row.back_photo_id);
     }
     if (Object.keys(patch).length > 0) {
-      patch.updatedAt = serverTimestamp();
-      await updateDoc(d.ref, patch);
+      patch.updated_at = nowIso;
+      await supabase.from('weekly_check_ins').update(patch).eq('id', row.id);
       updatedRefsCount += Object.keys(patch).length - 1;
     }
   }
 
-  const threadSnaps = await Promise.all([
-    getDocs(query(collection(db, 'chatThreads'), where('clientId', '==', uid))),
-    getDocs(query(collection(db, 'chatThreads'), where('trainerId', '==', uid))),
-  ]);
-  const threadIds = new Set<string>();
-  threadSnaps.forEach((s) => s.docs.forEach((d) => threadIds.add(d.id)));
-  for (const tid of threadIds) {
-    const msgsSnap = await getDocs(collection(db, 'chatThreads', tid, 'messages'));
-    for (const m of msgsSnap.docs) {
-      const mData = m.data() as { attachmentType?: string; attachmentMeta?: string };
-      if (mData.attachmentType === 'photo' && mData.attachmentMeta && migratedMap.has(mData.attachmentMeta)) {
-        // Chat messages are append-only in rules; store migrated URI directly if needed via delete+recreate or keep fallback read
-        updatedRefsCount += 0;
-      }
-    }
-  }
-
   let migratedCount = 0;
-  for (const mediaDoc of mediaSnap.docs) {
-    if (migratedMap.has(mediaDoc.id)) {
-      await deleteDoc(doc(db, 'media', mediaDoc.id));
+  for (const row of mediaRows as Array<{ id: string }>) {
+    if (migratedMap.has(row.id)) {
+      await supabase.from('media').delete().eq('id', row.id);
       migratedCount += 1;
     }
   }
 
   return {
-    totalFound: mediaSnap.size,
+    totalFound: mediaRows.length,
     migratedCount,
     updatedRefsCount,
     failedCount,

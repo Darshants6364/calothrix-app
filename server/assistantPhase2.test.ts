@@ -5,11 +5,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const verifyIdTokenMock = vi.hoisted(() => vi.fn());
 const generateContentMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../src/lib/firebase-admin.ts', () => ({
-  adminAuth: {
-    verifyIdToken: verifyIdTokenMock,
-  },
-}));
+vi.mock('../src/lib/supabaseAdmin.ts', async () => {
+  const actual = await vi.importActual<typeof import('../src/lib/supabaseAdmin.ts')>(
+    '../src/lib/supabaseAdmin.ts'
+  );
+  return {
+    ...actual,
+    isSupabaseConfigured: () => true,
+    verifySupabaseAccessToken: verifyIdTokenMock,
+  };
+});
 
 vi.mock('@google/genai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@google/genai')>();
@@ -401,30 +406,37 @@ describe('Phase 2 Personal AI Fitness Assistant', () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method || 'GET').toUpperCase();
       requestedUrls.push(`${url} :: ${init?.body || ''}`);
 
-      if (url.includes('/documents/users/client_real')) {
+      if (url.includes('/rest/v1/users') && url.includes('uid=eq.client_real')) {
         return new Response(
           JSON.stringify({
-            name: 'projects/test/databases/test/documents/users/client_real',
-            fields: {
-              uid: { stringValue: 'client_real' },
-              displayName: { stringValue: 'Meera' },
-              goal: { stringValue: 'lose_fat' },
-              sex: { stringValue: 'female' },
-              birthYear: { integerValue: '1996' },
-              heightCm: { integerValue: '164' },
-              weightKg: { doubleValue: 64.5 },
-              calorieTarget: { integerValue: '1750' },
-              proteinTarget: { integerValue: '120' },
-              isPro: { booleanValue: true },
-            },
+            uid: 'client_real',
+            display_name: 'Meera',
+            goal: 'lose_fat',
+            sex: 'female',
+            birth_year: 1996,
+            height_cm: 164,
+            weight_kg: 64.5,
+            calorie_target: 1750,
+            protein_target: 120,
+            is_pro: true,
           }),
-          { status: 200 }
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      if (url.includes(':runQuery')) {
-        return new Response(JSON.stringify([]), { status: 200 });
+      if (url.includes('/rest/v1/')) {
+        if (method === 'HEAD') {
+          return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+        }
+        if (method === 'POST' || method === 'PATCH') {
+          return new Response(null, { status: 201 });
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
       return new Response(JSON.stringify({}), { status: 404 });
     }) as typeof fetch;
@@ -493,6 +505,6 @@ describe('Phase 2 Personal AI Fitness Assistant', () => {
 
     // Ensure caller UID was used and spoofed body UID was completely ignored
     expect(requestedUrls.some((u) => u.includes('attacker_spoofed_uid'))).toBe(false);
-    expect(requestedUrls.some((u) => u.includes('/documents/users/client_real'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('/rest/v1/users') && u.includes('uid=eq.client_real'))).toBe(true);
   });
 });

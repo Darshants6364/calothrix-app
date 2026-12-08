@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { build } from 'esbuild';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { createClient } from '@supabase/supabase-js';
 
 dotenv.config();
 
@@ -31,7 +29,7 @@ function parseArgs(argv) {
   return args;
 }
 
-async function loadCatalogFromSource() {
+async function loadCatalogAndMappers() {
   const foodsRes = await build({
     entryPoints: [path.join(ROOT_DIR, 'src/data/indianFoods.ts')],
     bundle: true,
@@ -46,57 +44,33 @@ async function loadCatalogFromSource() {
     format: 'esm',
     platform: 'node',
   });
-
-  const foodsCode = foodsRes.outputFiles[0].text;
-  const exCode = exRes.outputFiles[0].text;
+  const mappersRes = await build({
+    entryPoints: [path.join(ROOT_DIR, 'src/shared/supabaseMappers.ts')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+  });
 
   const foodsMod = await import(
-    `data:text/javascript;base64,${Buffer.from(foodsCode, 'utf8').toString('base64')}`
+    `data:text/javascript;base64,${Buffer.from(foodsRes.outputFiles[0].text, 'utf8').toString('base64')}`
   );
   const exMod = await import(
-    `data:text/javascript;base64,${Buffer.from(exCode, 'utf8').toString('base64')}`
+    `data:text/javascript;base64,${Buffer.from(exRes.outputFiles[0].text, 'utf8').toString('base64')}`
+  );
+  const mappersMod = await import(
+    `data:text/javascript;base64,${Buffer.from(mappersRes.outputFiles[0].text, 'utf8').toString('base64')}`
   );
 
   return {
     foods: foodsMod.VERIFIED_INDIAN_FOODS_DATA || [],
     exercises: exMod.EXERCISE_LIBRARY_DATA || [],
+    domainToRow: mappersMod.domainToRow,
   };
 }
 
-function resolveProjectConfig(args) {
-  const fallbackPath = path.join(ROOT_DIR, 'firebase-applet-config.json');
-  let fallback = {};
-  if (fs.existsSync(fallbackPath)) {
-    fallback = JSON.parse(fs.readFileSync(fallbackPath, 'utf8'));
-  }
-
-  const projectId =
-    args.project ||
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    fallback.projectId;
-  const databaseId =
-    args.database ||
-    process.env.FIREBASE_FIRESTORE_DATABASE_ID ||
-    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
-    fallback.firestoreDatabaseId ||
-    '(default)';
-
-  return { projectId, databaseId };
-}
-
-function stripUndefined(obj) {
-  const out = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
-async function commitInBatches(db, collectionName, items, dryRun) {
-  const BATCH_SIZE = 400;
+async function upsertInBatches(supabase, table, items, domainToRow, dryRun) {
+  const BATCH_SIZE = 300;
   let written = 0;
 
   for (let i = 0; i < items.length; i += BATCH_SIZE) {
@@ -105,18 +79,21 @@ async function commitInBatches(db, collectionName, items, dryRun) {
       written += slice.length;
       continue;
     }
-    const batch = db.batch();
-    for (const item of slice) {
-      const ref = db.collection(collectionName).doc(item.id);
-      const { id: _ignoreId, ...rest } = item;
-      const payload = stripUndefined({
-        ...rest,
-        ownerId: 'system',
-        createdAt: FieldValue.serverTimestamp(),
-      });
-      batch.set(ref, payload, { merge: true });
+    const rows = slice.map((item) => {
+      const { id, ...rest } = item;
+      return domainToRow(
+        table,
+        {
+          ...rest,
+          ownerId: 'system',
+        },
+        { idField: 'id', idValue: id }
+      );
+    });
+    const { error } = await supabase.from(table).upsert(rows, { onConflict: 'id' });
+    if (error) {
+      throw new Error(`Upsert ${table} failed: ${error.message}`);
     }
-    await batch.commit();
     written += slice.length;
   }
   return written;
@@ -125,7 +102,7 @@ async function commitInBatches(db, collectionName, items, dryRun) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const dryRun = args['dry-run'] === 'true' || args.dryRun === 'true';
-  const { foods, exercises } = await loadCatalogFromSource();
+  const { foods, exercises, domainToRow } = await loadCatalogAndMappers();
 
   if (!foods.length || !exercises.length) {
     throw new Error(`Catalog load failed (foods=${foods.length}, exercises=${exercises.length}).`);
@@ -141,23 +118,22 @@ async function main() {
     return;
   }
 
-  const { projectId, databaseId } = resolveProjectConfig(args);
-  if (!projectId) {
-    console.error('Error: Set FIREBASE_PROJECT_ID or pass --project=<id>.');
+  const supabaseUrl = (args.url || process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const serviceKey = (args.key || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!supabaseUrl || !serviceKey) {
+    console.error('Error: Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in environment.');
     process.exit(1);
   }
 
-  const app = getApps().length ? getApp() : initializeApp({ projectId });
-  const db =
-    databaseId && databaseId !== '(default)'
-      ? getFirestore(app, databaseId)
-      : getFirestore(app);
+  const supabase = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
 
-  const foodsCount = await commitInBatches(db, 'foods', foods, false);
-  const exercisesCount = await commitInBatches(db, 'exercises', exercises, false);
+  const foodsCount = await upsertInBatches(supabase, 'foods', foods, domainToRow, false);
+  const exercisesCount = await upsertInBatches(supabase, 'exercises', exercises, domainToRow, false);
 
   console.log(
-    `Seeded ${foodsCount} system foods (${verifiedCount} verified, ${estimateCount} estimate-quality) and ${exercisesCount} system exercises into ${projectId}/${databaseId}.`
+    `Seeded ${foodsCount} system foods (${verifiedCount} verified, ${estimateCount} estimate-quality) and ${exercisesCount} system exercises into Supabase (${supabaseUrl}).`
   );
 }
 
