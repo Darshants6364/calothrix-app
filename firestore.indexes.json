@@ -31,6 +31,14 @@
         { "fieldPath": "trainerId", "order": "ASCENDING" },
         { "fieldPath": "sharedWithTrainer", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "weeklySummaries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "trainerId", "order": "ASCENDING" },
+        { "fieldPath": "sharedWithTrainer", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

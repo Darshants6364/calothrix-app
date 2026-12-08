@@ -8,9 +8,15 @@ import { trackEvent } from '../../lib/analytics.ts';
 import { db } from '../../lib/firebase.ts';
 import { generateWeeklySummaryWithAI } from '../../services/aiService.ts';
 import {
+  createBillingOrderApi,
+  getBillingStatusApi,
+  startProTrialApi,
+} from '../../services/api/index.ts';
+import {
   createProgressLog,
   createWeeklyCheckIn,
   ensureChatThread,
+  exportAllUserAccountData,
   markThreadRead,
   publishTrainerCode,
   sendChatMessage,
@@ -33,6 +39,7 @@ import {
   ProgressRate,
   TrainingType,
   WeeklyAiSummaryResult,
+  WorkoutExperienceLevel,
 } from '../../types/calotrix.ts';
 import { compressImageFile, DEFAULT_TIMEZONE, dateOffsetIso, todayDateIso } from '../../utils/image.ts';
 import {
@@ -44,7 +51,15 @@ import {
   kgToLbs,
   TRAINING_TYPE_META,
 } from '../../utils/nutritionCalculator.ts';
-import { Avatar, CalotrixLogo, ClientBottomNav, Icon, MediaImage } from '../shared/CommonUI.tsx';
+import { EXPERIENCE_PROGRAMMING_PROFILES } from '../../utils/workoutIntelligence.ts';
+import {
+  Avatar,
+  CalotrixLogo,
+  ClientBottomNav,
+  ConfirmDialog,
+  Icon,
+  MediaImage,
+} from '../shared/CommonUI.tsx';
 
 // 1. Client Progress View
 export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = ({
@@ -58,7 +73,16 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
     workoutSessions,
     weeklyCheckIns,
     clientLinks,
+    dietPlans,
+    workoutPlans,
+    weeklySummaries,
+    planRevisions,
+    weeklyCoachingRunning,
+    weeklyCoachingDeciding,
+    runWeeklyCoachingEvaluation,
+    decideWeeklyCoachingProposal,
     setCurrentView,
+    openAiAssistant,
     showToast,
   } = useApp();
 
@@ -70,7 +94,33 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
   const [armsInput, setArmsInput] = useState('');
   const [aiSummary, setAiSummary] = useState<WeeklyAiSummaryResult | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+  const [revisionsExpanded, setRevisionsExpanded] = useState(false);
+  const [scheduleNote, setScheduleNote] = useState('');
+  const [editKcal, setEditKcal] = useState<string>('');
+  const [editProtein, setEditProtein] = useState<string>('');
+  const [editCarbs, setEditCarbs] = useState<string>('');
+  const [editFat, setEditFat] = useState<string>('');
+  const [editWorkoutDays, setEditWorkoutDays] = useState<string>('');
+  const [editDurationMin, setEditDurationMin] = useState<string>('');
   const activeLink = clientLinks.find((l) => l.status === 'active');
+
+  const latestAdaptiveSummary = weeklySummaries[0] || null;
+
+  useEffect(() => {
+    if (!latestAdaptiveSummary) return;
+    setEditKcal(String(latestAdaptiveSummary.nutritionAdaptation.targetKcal || 2000));
+    setEditProtein(String(latestAdaptiveSummary.nutritionAdaptation.targetProtein || 130));
+    setEditCarbs(String(latestAdaptiveSummary.nutritionAdaptation.targetCarbs || 200));
+    setEditFat(String(latestAdaptiveSummary.nutritionAdaptation.targetFat || 65));
+    setEditWorkoutDays(String(latestAdaptiveSummary.workoutAdaptation.targetDaysPerWeek || 4));
+    setEditDurationMin(String(latestAdaptiveSummary.workoutAdaptation.targetDurationMin || 45));
+  }, [
+    latestAdaptiveSummary?.id,
+    latestAdaptiveSummary?.approvalStatus,
+    latestAdaptiveSummary?.nutritionAdaptation.targetKcal,
+    latestAdaptiveSummary?.nutritionAdaptation.targetProtein,
+    latestAdaptiveSummary?.workoutAdaptation.targetDaysPerWeek,
+  ]);
 
   const userTz = profile?.timezone || 'Asia/Kolkata';
 
@@ -235,17 +285,32 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h1 className="font-display text-headline-lg">Progress</h1>
-          {onOpenWeightModal && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onOpenWeightModal}
-              className="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+              onClick={() =>
+                openAiAssistant({
+                  topic: 'progress',
+                  initialPrompt: 'How was my previous week and what should I improve this week?',
+                })
+              }
+              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1"
             >
-              + Log weight
+              <Icon name="psychology" className="text-[18px]" />
+              <span>AI Coach</span>
             </button>
-          )}
+            {onOpenWeightModal && (
+              <button
+                type="button"
+                onClick={onOpenWeightModal}
+                className="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+              >
+                + Log weight
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-3 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
@@ -365,44 +430,386 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
           </div>
         </section>
 
-        {/* Weekly Summary + AI Weekly Check-in */}
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
+        {/* Unified Weekly Adaptive Coaching Engine */}
+        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="font-headline text-title-md">Weekly summary</h2>
+              <h2 className="font-headline text-title-md">Weekly Adaptive Coaching</h2>
               <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {weeklySummaryStats.weekStart} to {weeklySummaryStats.weekEnd}
+                {latestAdaptiveSummary
+                  ? `${latestAdaptiveSummary.periodStart} to ${latestAdaptiveSummary.periodEnd} · ${latestAdaptiveSummary.timezone}`
+                  : `${weeklySummaryStats.weekStart} to ${weeklySummaryStats.weekEnd} · ${userTz}`}
               </p>
             </div>
-            <button
-              type="button"
-              disabled={aiLoading}
-              onClick={handleGenerateAiWeeklySummary}
-              className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <Icon name="auto_awesome" className="text-[16px]" />
-              <span>{aiLoading ? 'Summarizing...' : 'AI weekly summary'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={weeklyCoachingRunning}
+                onClick={() =>
+                  runWeeklyCoachingEvaluation({
+                    triggerSource: 'manual',
+                    timezone: userTz,
+                    forceRegenerate: Boolean(latestAdaptiveSummary),
+                    ...(scheduleNote.trim() ? { activityScheduleNote: scheduleNote.trim() } : {}),
+                  }).catch(() => {})
+                }
+                className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Icon name="tune" className="text-[16px]" />
+                <span>
+                  {weeklyCoachingRunning
+                    ? 'Evaluating...'
+                    : latestAdaptiveSummary
+                      ? 'Re-evaluate week'
+                      : 'Run adaptive review'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={aiLoading}
+                onClick={handleGenerateAiWeeklySummary}
+                className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                <Icon name="auto_awesome" className="text-[15px]" />
+                <span>{aiLoading ? 'Summarizing...' : 'AI recap'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
               <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Avg kcal</p>
-              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.avgCalories}</p>
+              <p className="font-headline text-title-md tabular-nums">
+                {latestAdaptiveSummary?.metrics.currentAvgCalories ?? weeklySummaryStats.avgCalories}
+              </p>
+              {latestAdaptiveSummary?.metrics.previousAvgCalories !== null &&
+                latestAdaptiveSummary?.metrics.previousAvgCalories !== undefined && (
+                  <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                    Prev {latestAdaptiveSummary.metrics.previousAvgCalories}
+                  </p>
+                )}
             </div>
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
               <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Avg protein</p>
-              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.avgProtein}g</p>
+              <p className="font-headline text-title-md tabular-nums">
+                {latestAdaptiveSummary?.metrics.currentAvgProtein ?? weeklySummaryStats.avgProtein}g
+              </p>
+              {latestAdaptiveSummary?.metrics.previousAvgProtein !== null &&
+                latestAdaptiveSummary?.metrics.previousAvgProtein !== undefined && (
+                  <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                    Prev {latestAdaptiveSummary.metrics.previousAvgProtein}g
+                  </p>
+                )}
             </div>
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
               <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Workouts</p>
-              <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.workoutsCompleted}</p>
+              <p className="font-headline text-title-md tabular-nums">
+                {latestAdaptiveSummary?.metrics.currentWorkoutsCompleted ?? weeklySummaryStats.workoutsCompleted}
+                {latestAdaptiveSummary
+                  ? `/${latestAdaptiveSummary.metrics.plannedWorkoutsPerWeek}`
+                  : ''}
+              </p>
+              {latestAdaptiveSummary?.metrics.previousWorkoutsCompleted !== null &&
+                latestAdaptiveSummary?.metrics.previousWorkoutsCompleted !== undefined && (
+                  <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                    Prev {latestAdaptiveSummary.metrics.previousWorkoutsCompleted}
+                  </p>
+                )}
             </div>
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised p-2.5">
               <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">Protein hit</p>
               <p className="font-headline text-title-md tabular-nums">{weeklySummaryStats.proteinHitDays}/7d</p>
+              {latestAdaptiveSummary && (
+                <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                  {latestAdaptiveSummary.metrics.wellLoggedFoodDays} logged days
+                </p>
+              )}
             </div>
           </div>
+
+          <input
+            type="text"
+            value={scheduleNote}
+            onChange={(e) => setScheduleNote(e.target.value)}
+            placeholder="Optional schedule or travel note for next week (e.g. only 3 gym days available)"
+            className="w-full rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-sm"
+          />
+
+          {latestAdaptiveSummary && (() => {
+            const draftDiet = latestAdaptiveSummary.proposedDietPlanId
+              ? dietPlans.find((d) => d.id === latestAdaptiveSummary.proposedDietPlanId)
+              : undefined;
+            const draftWorkout = latestAdaptiveSummary.proposedWorkoutPlanId
+              ? workoutPlans.find((w) => w.id === latestAdaptiveSummary.proposedWorkoutPlanId)
+              : undefined;
+            const isTrainerManagedDraft = Boolean(
+              latestAdaptiveSummary.trainerId &&
+                ((draftDiet && draftDiet.ownerId === latestAdaptiveSummary.trainerId) ||
+                  (draftWorkout && draftWorkout.ownerId === latestAdaptiveSummary.trainerId))
+            );
+            const floorKcal = latestAdaptiveSummary.nutritionAdaptation.calorieFloorApplied || 1200;
+
+            return (
+              <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/35 dark:border-dark-primary/35 p-3.5 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider">
+                    {latestAdaptiveSummary.decision.replace(/_/g, ' ')} · Data: {latestAdaptiveSummary.dataReliability}
+                  </span>
+                  <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary capitalize">
+                    Status: {latestAdaptiveSummary.approvalStatus.replace(/_/g, ' ')}
+                  </span>
+                </div>
+
+                <div>
+                  <p className="font-headline text-title-md">{latestAdaptiveSummary.headline}</p>
+                  <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary mt-1">
+                    {latestAdaptiveSummary.summary}
+                  </p>
+                </div>
+
+                {latestAdaptiveSummary.incompleteLoggingDays > 0 && (
+                  <p className="text-label-sm text-light-warning dark:text-dark-warning">
+                    {latestAdaptiveSummary.incompleteLoggingDays} unlogged/partial day(s) excluded from adherence cuts so missing logs are never mistaken for non-adherence.
+                  </p>
+                )}
+
+                {latestAdaptiveSummary.warnings.length > 0 && (
+                  <ul className="list-disc pl-4 text-label-sm text-light-text-secondary dark:text-dark-text-secondary flex flex-col gap-0.5">
+                    {latestAdaptiveSummary.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-1">
+                    <p className="text-label-sm font-semibold">
+                      Nutrition · {latestAdaptiveSummary.nutritionAdaptation.action.replace(/_/g, ' ')}
+                    </p>
+                    <p className="text-label-md font-semibold tabular-nums">
+                      {latestAdaptiveSummary.nutritionAdaptation.previousTargetKcal} →{' '}
+                      {latestAdaptiveSummary.nutritionAdaptation.targetKcal} kcal · P{' '}
+                      {latestAdaptiveSummary.nutritionAdaptation.targetProtein}g
+                    </p>
+                    <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                      Safety floor: {floorKcal} kcal · Fiber {latestAdaptiveSummary.nutritionAdaptation.targetFiberG}g
+                    </p>
+                    {latestAdaptiveSummary.nutritionAdaptation.reasons[0] && (
+                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                        {latestAdaptiveSummary.nutritionAdaptation.reasons[0]}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-1">
+                    <p className="text-label-sm font-semibold">
+                      Workout · {latestAdaptiveSummary.workoutAdaptation.action.replace(/_/g, ' ')}
+                    </p>
+                    <p className="text-label-md font-semibold tabular-nums">
+                      {latestAdaptiveSummary.workoutAdaptation.previousDaysPerWeek}d →{' '}
+                      {latestAdaptiveSummary.workoutAdaptation.targetDaysPerWeek}d/wk ·{' '}
+                      {latestAdaptiveSummary.workoutAdaptation.targetDurationMin} min
+                    </p>
+                    {latestAdaptiveSummary.workoutAdaptation.deloadRecommended && (
+                      <p className="text-[11px] text-light-warning dark:text-dark-warning font-semibold">
+                        Recovery deload week recommended
+                      </p>
+                    )}
+                    {latestAdaptiveSummary.workoutAdaptation.reasons[0] && (
+                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                        {latestAdaptiveSummary.workoutAdaptation.reasons[0]}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {latestAdaptiveSummary.approvalStatus === 'pending' && (
+                  <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary p-3 flex flex-col gap-3">
+                    {isTrainerManagedDraft ? (
+                      <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+                        Coach-managed draft: your trainer will review and publish updates before your active plan changes.
+                      </p>
+                    ) : (
+                      <>
+                        <div>
+                          <p className="font-headline text-label-md">Review &amp; edit draft before activating</p>
+                          <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                            Your current active plans stay unchanged until you approve or edit below.
+                          </p>
+                        </div>
+
+                        {latestAdaptiveSummary.proposedDietPlanId && (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <label className="flex flex-col gap-1 text-[11px]">
+                              Calories (min {floorKcal})
+                              <input
+                                type="number"
+                                min={floorKcal}
+                                value={editKcal}
+                                onChange={(e) => setEditKcal(e.target.value)}
+                                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 text-[11px]">
+                              Protein (g)
+                              <input
+                                type="number"
+                                min={30}
+                                value={editProtein}
+                                onChange={(e) => setEditProtein(e.target.value)}
+                                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 text-[11px]">
+                              Carbs (g)
+                              <input
+                                type="number"
+                                min={20}
+                                value={editCarbs}
+                                onChange={(e) => setEditCarbs(e.target.value)}
+                                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 text-[11px]">
+                              Fat (g)
+                              <input
+                                type="number"
+                                min={20}
+                                value={editFat}
+                                onChange={(e) => setEditFat(e.target.value)}
+                                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        {latestAdaptiveSummary.proposedWorkoutPlanId && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1 text-[11px]">
+                              Training days / week
+                              <input
+                                type="number"
+                                min={1}
+                                max={7}
+                                value={editWorkoutDays}
+                                onChange={(e) => setEditWorkoutDays(e.target.value)}
+                                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 text-[11px]">
+                              Session duration (min)
+                              <input
+                                type="number"
+                                min={15}
+                                max={180}
+                                value={editDurationMin}
+                                onChange={(e) => setEditDurationMin(e.target.value)}
+                                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={weeklyCoachingDeciding}
+                            onClick={() =>
+                              decideWeeklyCoachingProposal({
+                                summaryId: latestAdaptiveSummary.id,
+                                action: 'accept',
+                              }).catch(() => {})
+                            }
+                            className="min-h-[38px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold disabled:opacity-50"
+                          >
+                            Accept &amp; activate
+                          </button>
+                          <button
+                            type="button"
+                            disabled={weeklyCoachingDeciding}
+                            onClick={() =>
+                              decideWeeklyCoachingProposal({
+                                summaryId: latestAdaptiveSummary.id,
+                                action: 'edit',
+                                edits: {
+                                  ...(latestAdaptiveSummary.proposedDietPlanId
+                                    ? {
+                                        targetKcal: Math.max(floorKcal, Number(editKcal) || floorKcal),
+                                        targetProtein: Math.max(30, Number(editProtein) || 120),
+                                        targetCarbs: Math.max(20, Number(editCarbs) || 180),
+                                        targetFat: Math.max(20, Number(editFat) || 60),
+                                      }
+                                    : {}),
+                                  ...(latestAdaptiveSummary.proposedWorkoutPlanId
+                                    ? {
+                                        daysPerWeek: Math.max(1, Math.min(7, Number(editWorkoutDays) || 4)),
+                                        durationMin: Math.max(15, Math.min(180, Number(editDurationMin) || 45)),
+                                      }
+                                    : {}),
+                                },
+                              }).catch(() => {})
+                            }
+                            className="min-h-[38px] px-3.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text text-label-sm font-semibold disabled:opacity-50"
+                          >
+                            Save edits &amp; activate
+                          </button>
+                          <button
+                            type="button"
+                            disabled={weeklyCoachingDeciding}
+                            onClick={() =>
+                              decideWeeklyCoachingProposal({
+                                summaryId: latestAdaptiveSummary.id,
+                                action: 'reject',
+                                rejectionReason: 'Kept existing active plan after review.',
+                              }).catch(() => {})
+                            }
+                            className="min-h-[38px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium disabled:opacity-50"
+                          >
+                            Keep current plan
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {planRevisions.length > 0 && (
+            <div className="border-t border-light-border dark:border-dark-border pt-2.5">
+              <button
+                type="button"
+                onClick={() => setRevisionsExpanded((v) => !v)}
+                className="w-full flex items-center justify-between text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary"
+              >
+                <span>Plan version history ({planRevisions.length})</span>
+                <Icon name={revisionsExpanded ? 'expand_less' : 'expand_more'} className="text-[18px]" />
+              </button>
+              {revisionsExpanded && (
+                <div className="mt-2 flex flex-col gap-1.5">
+                  {planRevisions.slice(0, 6).map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold capitalize">
+                          {rev.planType} v{rev.version} · {rev.action.replace(/_/g, ' ')}
+                        </span>
+                        <span className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary capitalize">
+                          by {rev.actorRole}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                        {rev.summary}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {aiSummary && (
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/40 dark:border-dark-primary/40 p-3.5 flex flex-col gap-2.5">
@@ -564,7 +971,7 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
                   </p>
                 )}
                 {ci.trainerComment && (
-                  <p className="rounded-sm bg-light-surface dark:bg-dark-surface border-l-2 border-light-primary dark:border-dark-primary px-2.5 py-1.5 text-label-sm">
+                  <p className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-primary/40 dark:border-dark-primary/40 px-2.5 py-1.5 text-label-sm">
                     <span className="font-semibold text-light-primary-text dark:text-dark-primary-text">
                       Coach feedback:{' '}
                     </span>
@@ -1051,6 +1458,9 @@ export const ClientSettingsView: React.FC = () => {
     profile?.activityLevel || 'moderately_active'
   );
   const [trainingType, setTrainingType] = useState<TrainingType>(profile?.trainingType || 'strength');
+  const [experienceLevel, setExperienceLevel] = useState<WorkoutExperienceLevel>(
+    profile?.experienceLevel || 'beginner'
+  );
   const [trainingDaysPerWeek, setTrainingDaysPerWeek] = useState(
     String(profile?.trainingDaysPerWeek ?? 4)
   );
@@ -1071,6 +1481,8 @@ export const ClientSettingsView: React.FC = () => {
   const [waterGoalInput, setWaterGoalInput] = useState(String(profile?.waterGoalMl || 2450));
   const [goalSafetyNote, setGoalSafetyNote] = useState<string | undefined>(undefined);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [disconnectModalOpen, setDisconnectModalOpen] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   useEffect(() => {
     if (!profile || editGoalsOpen) return;
@@ -1078,6 +1490,7 @@ export const ClientSettingsView: React.FC = () => {
     setProgressRate(profile.progressRate || 'moderate');
     setActivityLevel(profile.activityLevel || 'moderately_active');
     setTrainingType(profile.trainingType || 'strength');
+    setExperienceLevel(profile.experienceLevel || 'beginner');
     setTrainingDaysPerWeek(String(profile.trainingDaysPerWeek ?? 4));
     setWorkoutDurationMin(String(profile.workoutDurationMin ?? 45));
     setWeightKgInput(String(profile.weightKg ?? 70));
@@ -1106,23 +1519,36 @@ export const ClientSettingsView: React.FC = () => {
     showToast('Sharing preference updated', 'success');
   };
 
-  const handleExportJson = () => {
-    const data = {
-      profile,
-      mealLogsCount: mealLogs.length,
-      workoutSessionsCount: workoutSessions.length,
-      progressLogs,
-      mealLogs,
-      workoutSessions,
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `calotrix-export-${todayDateIso()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Exported your data as JSON', 'success');
+  const handleExportJson = async () => {
+    if (!firebaseUser) return;
+    try {
+      const data = await exportAllUserAccountData(firebaseUser.uid);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `calotrix-export-${todayDateIso()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported complete account data (JSON)', 'success');
+    } catch {
+      const fallback = {
+        exportedAt: new Date().toISOString(),
+        profile,
+        privateInfo,
+        progressLogs,
+        mealLogs,
+        workoutSessions,
+      };
+      const blob = new Blob([JSON.stringify(fallback, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `calotrix-export-${todayDateIso()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported available cached data (JSON)', 'info');
+    }
   };
 
   return (
@@ -1150,7 +1576,7 @@ export const ClientSettingsView: React.FC = () => {
               </p>
             </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm font-semibold">
+          <span className="px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold">
             {profile?.isPro ? 'Pro' : 'Free'}
           </span>
         </section>
@@ -1228,7 +1654,8 @@ export const ClientSettingsView: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-light-text-secondary dark:text-dark-text-secondary">Training</span>
                   <span className="font-medium truncate">
-                    {TRAINING_TYPE_META[profile?.trainingType || 'strength']?.label || 'Gym / Weights'}
+                    {TRAINING_TYPE_META[profile?.trainingType || 'strength']?.label || 'Gym / Weights'} ·{' '}
+                    {EXPERIENCE_PROGRAMMING_PROFILES[profile?.experienceLevel || 'beginner'].label}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -1331,6 +1758,23 @@ export const ClientSettingsView: React.FC = () => {
                   </select>
                 </label>
               </div>
+
+              <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                Workout Experience Level
+                <select
+                  value={experienceLevel}
+                  onChange={(e) => setExperienceLevel(e.target.value as WorkoutExperienceLevel)}
+                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md text-light-text dark:text-dark-text"
+                >
+                  <option value="beginner">Beginner — Simple movements, gradual volume &amp; guidance</option>
+                  <option value="intermediate">Intermediate — Structured splits &amp; overload</option>
+                  <option value="advanced">Advanced — Periodization, RPE/RIR &amp; deloads</option>
+                  <option value="custom">Custom — User-defined split &amp; manual editing</option>
+                </select>
+                <span className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                  {EXPERIENCE_PROGRAMMING_PROFILES[experienceLevel].summary}
+                </span>
+              </label>
 
               <div className="grid grid-cols-3 gap-2">
                 <label className="flex flex-col gap-1 text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
@@ -1565,6 +2009,7 @@ export const ClientSettingsView: React.FC = () => {
                       progressRate,
                       activityLevel,
                       trainingType,
+                      experienceLevel,
                       trainingDaysPerWeek: safeDays,
                       workoutDurationMin: safeDur,
                       weightKg: safeWeight,
@@ -1624,16 +2069,8 @@ export const ClientSettingsView: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (!firebaseUser) return;
-                      await updateTrainerLinkSharing({
-                        linkId: activeLink.id,
-                        clientId: firebaseUser.uid,
-                        updates: { status: 'disconnected' },
-                      });
-                      showToast('Disconnected from trainer', 'info');
-                    }}
-                    className="text-label-sm text-light-error dark:text-dark-error font-semibold"
+                    onClick={() => setDisconnectModalOpen(true)}
+                    className="min-h-[36px] px-2 text-label-sm text-light-error dark:text-dark-error font-semibold"
                   >
                     Disconnect
                   </button>
@@ -1909,52 +2346,85 @@ export const ClientSettingsView: React.FC = () => {
         </section>
       </main>
 
-      {deleteModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
-            <h2 className="font-headline text-headline-lg text-light-error dark:text-dark-error">
-              Delete account?
-            </h2>
-            <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary">
-              This permanently removes your Calotrix logs, workout plans, check-ins, and profile.
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteModalOpen(false)}
-                className="flex-1 min-h-[44px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={deleteAccount}
-                className="flex-1 min-h-[44px] rounded-md bg-light-error dark:bg-dark-error text-white font-semibold"
-              >
-                Delete forever
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={disconnectModalOpen}
+        title="Disconnect from trainer?"
+        description={`Stop sharing future logs with ${activeLink?.trainerName || 'your trainer'}? Your existing food, workout, and weight logs stay safely in your account.`}
+        confirmLabel="Disconnect"
+        busy={disconnecting}
+        onCancel={() => setDisconnectModalOpen(false)}
+        onConfirm={async () => {
+          if (!firebaseUser || !activeLink) return;
+          setDisconnecting(true);
+          try {
+            await updateTrainerLinkSharing({
+              linkId: activeLink.id,
+              clientId: firebaseUser.uid,
+              updates: { status: 'disconnected' },
+            });
+            setDisconnectModalOpen(false);
+            showToast('Disconnected from trainer', 'info');
+          } catch {
+            showToast('Could not disconnect right now.', 'error');
+          } finally {
+            setDisconnecting(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={deleteModalOpen}
+        title="Delete account?"
+        description="This permanently removes your Calotrix logs, workout plans, check-ins, and profile."
+        confirmLabel="Delete forever"
+        onCancel={() => setDeleteModalOpen(false)}
+        onConfirm={deleteAccount}
+      />
     </div>
   );
 };
 
-// 5. Client Paywall
+// 5. Client Paywall (Server-Verified 7-Day Trial & Checkout)
 export const ClientPaywallView: React.FC = () => {
-  const { firebaseUser, setCurrentView, showToast } = useApp();
+  const { firebaseUser, profile, setCurrentView, showToast } = useApp();
+  const entitlements = useEntitlements(profile);
   const [selectedPlan, setSelectedPlan] = useState<'yearly' | 'monthly'>('yearly');
+  const [submitting, setSubmitting] = useState(false);
+  const [gatewayConfigured, setGatewayConfigured] = useState<boolean>(false);
 
   useEffect(() => {
     trackEvent('paywall_view');
+    getBillingStatusApi()
+      .then((res) => setGatewayConfigured(Boolean(res.gatewayConfigured)))
+      .catch(() => setGatewayConfigured(false));
   }, []);
 
   const activatePro = async () => {
-    if (!firebaseUser) return;
-    await updateUserProfile(firebaseUser.uid, { isPro: true, proPlan: selectedPlan });
-    showToast('Calotrix Pro activated (7-day trial)', 'success');
-    setCurrentView('client_settings');
+    if (!firebaseUser || submitting) return;
+    setSubmitting(true);
+    try {
+      if (!entitlements.trialUsed) {
+        await startProTrialApi(selectedPlan);
+        trackEvent('subscribe', { plan: selectedPlan, source: 'trial' });
+        showToast('Calotrix Pro 7-day trial activated', 'success');
+        setCurrentView('client_settings');
+        return;
+      }
+
+      const orderRes = await createBillingOrderApi(selectedPlan);
+      if (orderRes.configured && orderRes.orderId) {
+        showToast(`Checkout initialized (${orderRes.orderId}). Complete payment to activate.`, 'info');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Live payment checkout requires merchant credentials configured on the server.',
+        'info'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -2032,20 +2502,47 @@ export const ClientPaywallView: React.FC = () => {
             <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">per month</p>
           </button>
         </div>
+
+        {(entitlements.trialActive || entitlements.trialExpired || !gatewayConfigured) && (
+          <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+            {entitlements.trialActive && entitlements.trialExpiresAtIso
+              ? `7-day trial active through ${entitlements.trialExpiresAtIso.slice(0, 10)}.`
+              : entitlements.trialExpired
+                ? 'Your 7-day trial has ended. Server-verified payment is required to continue Pro.'
+                : '7-day trial is verified server-side. Paid renewals require live Razorpay merchant credentials.'}
+          </div>
+        )}
       </main>
 
       <footer className="flex flex-col gap-2">
         <button
           type="button"
+          disabled={submitting || entitlements.isPro}
           onClick={activatePro}
-          className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
+          className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md disabled:opacity-50"
         >
-          Start 7-day free trial
+          {submitting
+            ? 'Verifying...'
+            : entitlements.isPro
+              ? 'Pro membership active'
+              : entitlements.trialUsed
+                ? `Continue with ₹${selectedPlan === 'yearly' ? '2,999/yr' : '399/mo'}`
+                : 'Start 7-day free trial'}
         </button>
         <button
           type="button"
-          onClick={() => {
-            showToast('Checked account membership status', 'info');
+          onClick={async () => {
+            try {
+              const status = await getBillingStatusApi();
+              showToast(
+                status.entitlements?.isPro
+                  ? 'Verified active Pro entitlement'
+                  : 'Membership verified: Free tier active',
+                'info'
+              );
+            } catch {
+              showToast('Checked account membership status', 'info');
+            }
             setCurrentView('client_settings');
           }}
           className="min-h-[40px] text-label-md text-light-text-secondary dark:text-dark-text-secondary"

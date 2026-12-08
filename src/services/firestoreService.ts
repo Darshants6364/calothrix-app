@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -18,6 +19,10 @@ import { trackEvent } from '../lib/analytics.ts';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
 import { ApiClientError, acceptInviteApi, validateInviteApi } from './api/index.ts';
 import {
+  AiAssistantDraft,
+  AiAssistantDraftStatus,
+  AiAssistantMessage,
+  AiAssistantTopicFocus,
   AiScanLog,
   AppNotification,
   BLUEPRINT_LIMITS,
@@ -37,6 +42,10 @@ import {
   Recipe,
   SavedMeal,
   TrainerCodeEntry,
+  TrainerCopilotDietDraftPayload,
+  TrainerCopilotDraft,
+  TrainerCopilotWorkoutDraftPayload,
+  TrainerEditPermission,
   TrainerLink,
   TrainerNote,
   UserPrivateInfo,
@@ -48,6 +57,7 @@ import {
 } from '../types/calotrix.ts';
 import { computeDailyAdherence, dailyAdherenceDocId } from '../utils/adherence.ts';
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
+import { CALCULATION_VERSION } from '../utils/nutritionCalculator.ts';
 import { deleteUserStorageMedia, syncStorageCheckInSharing } from './storageService.ts';
 
 const clamp = (val: string | undefined, max: number): string =>
@@ -175,12 +185,45 @@ export async function updateUserProfile(
       'proteinTarget', 'carbsTarget', 'fatTarget', 'fiberTargetG', 'calculationVersion',
       'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'coachAlerts',
       'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted', 'notificationPrefs',
-      'timezone', 'dpdpConsentAt', 'dpdpConsentVersion',
+      'timezone', 'dpdpConsentAt', 'dpdpConsentVersion', 'experienceLevel',
+      'equipmentProfile', 'preferredWorkoutDays', 'musclePriorities',
+      'foodAllergies', 'dislikedFoods', 'availableIngredients', 'budgetPreference',
+      'dailyFoodBudgetInr', 'nutritionExperienceLevel', 'mealsPerDayPreference',
     ];
     for (const key of allowed) {
       if (key in updates && (updates as Record<string, unknown>)[key] !== undefined) {
         const val = (updates as Record<string, unknown>)[key];
         if (key === 'referralTrainerId' && val === uid) {
+          continue;
+        }
+        if (key === 'preferredWorkoutDays' && Array.isArray(val)) {
+          clean[key] = val.slice(0, 7).map((d) => clamp(String(d), 20)).filter(Boolean);
+          continue;
+        }
+        if (key === 'musclePriorities' && Array.isArray(val)) {
+          clean[key] = val.slice(0, 8).map((m) => clamp(String(m), 40)).filter(Boolean);
+          continue;
+        }
+        if (key === 'foodAllergies' && Array.isArray(val)) {
+          clean[key] = val.slice(0, 15).map((a) => clamp(String(a), 32)).filter(Boolean);
+          continue;
+        }
+        if (key === 'dislikedFoods' && Array.isArray(val)) {
+          clean[key] = val.slice(0, 25).map((d) => clamp(String(d), 40)).filter(Boolean);
+          continue;
+        }
+        if (key === 'availableIngredients' && Array.isArray(val)) {
+          clean[key] = val.slice(0, 30).map((s) => clamp(String(s), 40)).filter(Boolean);
+          continue;
+        }
+        if (key === 'dailyFoodBudgetInr') {
+          const b = Math.round(Number(val));
+          if (Number.isFinite(b) && b >= 50 && b <= 5000) clean[key] = b;
+          continue;
+        }
+        if (key === 'mealsPerDayPreference') {
+          const m = Math.round(Number(val));
+          if (Number.isFinite(m) && m >= 2 && m <= 7) clean[key] = m;
           continue;
         }
         if (key === 'waterGoalMl') {
@@ -826,6 +869,11 @@ export async function createMealLog(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
+      payload.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
+    }
+    if (input.preparationState) payload.preparationState = input.preparationState;
+    if (input.reliabilityLabel) payload.reliabilityLabel = input.reliabilityLabel;
     if (input.slotLabel) payload.slotLabel = clamp(input.slotLabel, 60);
     if (input.mealTime) payload.mealTime = clamp(input.mealTime, 30);
     if (input.isEstimate !== undefined) payload.isEstimate = Boolean(input.isEstimate);
@@ -853,6 +901,9 @@ export async function updateMealLogStatus(
       | 'protein'
       | 'carbs'
       | 'fat'
+      | 'fiber'
+      | 'preparationState'
+      | 'reliabilityLabel'
       | 'isEstimate'
       | 'matchedFoodId'
       | 'replacedPlannedFood'
@@ -869,6 +920,9 @@ export async function updateMealLogStatus(
     if (foodOverride?.protein !== undefined) clean.protein = Math.max(0, Math.round(foodOverride.protein));
     if (foodOverride?.carbs !== undefined) clean.carbs = Math.max(0, Math.round(foodOverride.carbs));
     if (foodOverride?.fat !== undefined) clean.fat = Math.max(0, Math.round(foodOverride.fat));
+    if (foodOverride?.fiber !== undefined) clean.fiber = Number(Math.max(0, foodOverride.fiber).toFixed(1));
+    if (foodOverride?.preparationState !== undefined) clean.preparationState = foodOverride.preparationState;
+    if (foodOverride?.reliabilityLabel !== undefined) clean.reliabilityLabel = foodOverride.reliabilityLabel;
     if (foodOverride?.isEstimate !== undefined) clean.isEstimate = Boolean(foodOverride.isEstimate);
     if (foodOverride?.matchedFoodId !== undefined) clean.matchedFoodId = clamp(foodOverride.matchedFoodId, 128);
     if (foodOverride?.replacedPlannedFood !== undefined) {
@@ -918,6 +972,8 @@ export async function createSavedMeal(
       protein: Math.max(0, Math.round(Number(it.protein) || 0)),
       carbs: Math.max(0, Math.round(Number(it.carbs) || 0)),
       fat: Math.max(0, Math.round(Number(it.fat) || 0)),
+      ...(it.fiber !== undefined ? { fiber: Number(Math.max(0, Number(it.fiber) || 0).toFixed(1)) } : {}),
+      ...(it.preparationState ? { preparationState: it.preparationState } : {}),
     }));
     await setDoc(newRef, {
       userId: input.userId,
@@ -928,12 +984,54 @@ export async function createSavedMeal(
       totalProtein: Math.max(0, Math.round(Number(input.totalProtein) || 0)),
       totalCarbs: Math.max(0, Math.round(Number(input.totalCarbs) || 0)),
       totalFat: Math.max(0, Math.round(Number(input.totalFat) || 0)),
+      ...(input.totalFiber !== undefined
+        ? { totalFiber: Number(Math.max(0, Number(input.totalFiber) || 0).toFixed(1)) }
+        : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     return newRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `savedMeals/${newRef.id}`);
+  }
+}
+
+export async function updateSavedMeal(
+  mealId: string,
+  updates: Pick<
+    SavedMeal,
+    'name' | 'defaultSlot' | 'items' | 'totalCalories' | 'totalProtein' | 'totalCarbs' | 'totalFat' | 'totalFiber'
+  >
+): Promise<void> {
+  try {
+    const items = updates.items.slice(0, 25).map((it) => ({
+      ...(it.foodId ? { foodId: clamp(it.foodId, 128) } : {}),
+      foodName: clamp(it.foodName, 150),
+      servingLabel: clamp(it.servingLabel || '1 serving', 80),
+      ...(it.grams !== undefined ? { grams: Math.max(1, Math.round(it.grams)) } : {}),
+      quantity: Math.max(0.25, Number(it.quantity) || 1),
+      calories: Math.max(0, Math.round(Number(it.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(it.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(it.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(it.fat) || 0)),
+      ...(it.fiber !== undefined ? { fiber: Number(Math.max(0, Number(it.fiber) || 0).toFixed(1)) } : {}),
+      ...(it.preparationState ? { preparationState: it.preparationState } : {}),
+    }));
+    await updateDoc(doc(db, 'savedMeals', mealId), {
+      name: clamp(updates.name, 120),
+      defaultSlot: updates.defaultSlot || 'lunch',
+      items,
+      totalCalories: Math.max(0, Math.round(Number(updates.totalCalories) || 0)),
+      totalProtein: Math.max(0, Math.round(Number(updates.totalProtein) || 0)),
+      totalCarbs: Math.max(0, Math.round(Number(updates.totalCarbs) || 0)),
+      totalFat: Math.max(0, Math.round(Number(updates.totalFat) || 0)),
+      ...(updates.totalFiber !== undefined
+        ? { totalFiber: Number(Math.max(0, Number(updates.totalFiber) || 0).toFixed(1)) }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `savedMeals/${mealId}`);
   }
 }
 
@@ -1042,11 +1140,21 @@ export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<str
       carbs,
       fat,
       per100g,
+      // Custom foods and AI estimates can never self-assert verified: true
+      verified: false,
+      reliabilityLabel:
+        input.reliabilityLabel === 'deterministic_estimate' ? 'deterministic_estimate' : 'ai_estimate',
       category: clamp(input.category || 'Custom', 60),
       barcode: clamp(input.barcode, 64),
       isFavorite: Boolean(input.isFavorite),
       createdAt: serverTimestamp(),
     };
+    if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
+      payload.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
+    }
+    if (input.preparationState) {
+      payload.preparationState = input.preparationState;
+    }
     if (input.householdMeasures?.length) {
       payload.householdMeasures = input.householdMeasures.slice(0, 8);
     }
@@ -1134,6 +1242,22 @@ export async function saveWorkoutPlan(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'workoutPlans', existingId) : doc(collection(db, 'workoutPlans'));
   try {
+    const stripUndefined = (obj: unknown): unknown => {
+      if (Array.isArray(obj)) {
+        return obj.map(stripUndefined).filter((item) => item !== undefined);
+      }
+      if (obj && typeof obj === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+          if (v !== undefined) {
+            out[k] = stripUndefined(v);
+          }
+        }
+        return out;
+      }
+      return obj;
+    };
+
     const payload: Record<string, unknown> = {
       ownerId: input.ownerId,
       trainerId: input.trainerId || '',
@@ -1144,12 +1268,34 @@ export async function saveWorkoutPlan(
       weeksCount: Math.max(1, Number(input.weeksCount) || 4),
       folder: clamp(input.folder || 'General', 60),
       isTemplate: Boolean(input.isTemplate),
-      days: input.days.slice(0, 14),
+      days: stripUndefined(input.days.slice(0, 14)) as unknown[],
       status: input.status,
       updatedAt: serverTimestamp(),
     };
     if (input.startDate && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
       payload.startDate = input.startDate;
+    }
+    if (input.versionMeta) {
+      payload.versionMeta = stripUndefined(input.versionMeta);
+    }
+    if (input.intelligenceMeta) {
+      const im = input.intelligenceMeta;
+      const cleanMeta: Record<string, unknown> = {
+        experienceMode: im.experienceMode,
+        equipmentProfile: im.equipmentProfile,
+      };
+      if (im.preferredStyle) cleanMeta.preferredStyle = clamp(im.preferredStyle, 60);
+      if (im.periodizationModel) cleanMeta.periodizationModel = clamp(im.periodizationModel, 140);
+      if (im.coachSummary) cleanMeta.coachSummary = clamp(im.coachSummary, 500);
+      if (im.adaptationNote) cleanMeta.adaptationNote = clamp(im.adaptationNote, 400);
+      if (im.recoveryGuidance) cleanMeta.recoveryGuidance = clamp(im.recoveryGuidance, 300);
+      if (typeof im.deloadRecommended === 'boolean') cleanMeta.deloadRecommended = im.deloadRecommended;
+      if (im.deloadNote) cleanMeta.deloadNote = clamp(im.deloadNote, 260);
+      if (im.naturalLanguagePrompt) cleanMeta.naturalLanguagePrompt = clamp(im.naturalLanguagePrompt, 400);
+      if (Array.isArray(im.availableDays)) cleanMeta.availableDays = im.availableDays.slice(0, 7);
+      if (Array.isArray(im.musclePriorities)) cleanMeta.musclePriorities = im.musclePriorities.slice(0, 8);
+      if (im.qualityReport) cleanMeta.qualityReport = stripUndefined(im.qualityReport);
+      payload.intelligenceMeta = cleanMeta;
     }
     if (existingId) {
       await updateDoc(ref, payload);
@@ -1231,6 +1377,22 @@ export async function saveDietPlan(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'dietPlans', existingId) : doc(collection(db, 'dietPlans'));
   try {
+    const stripUndefined = (obj: unknown): unknown => {
+      if (Array.isArray(obj)) {
+        return obj.map(stripUndefined).filter((item) => item !== undefined);
+      }
+      if (obj && typeof obj === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+          if (v !== undefined) {
+            out[k] = stripUndefined(v);
+          }
+        }
+        return out;
+      }
+      return obj;
+    };
+
     const payload: Record<string, unknown> = {
       ownerId: input.ownerId,
       trainerId: input.trainerId || '',
@@ -1243,12 +1405,39 @@ export async function saveDietPlan(
       isVegetarian: Boolean(input.isVegetarian),
       folder: clamp(input.folder || 'General', 60),
       isTemplate: Boolean(input.isTemplate),
-      days: input.days.slice(0, 14),
+      days: stripUndefined(input.days.slice(0, 14)) as unknown[],
       status: input.status,
       updatedAt: serverTimestamp(),
     };
+    if (input.targetFiberG !== undefined && Number.isFinite(Number(input.targetFiberG))) {
+      payload.targetFiberG = Math.round(Number(input.targetFiberG));
+    }
     if (input.startDate && /^\d{4}-\d{2}-\d{2}$/.test(input.startDate)) {
       payload.startDate = input.startDate;
+    }
+    if (input.versionMeta) {
+      payload.versionMeta = stripUndefined(input.versionMeta);
+    }
+    if (input.trainerPermissions?.clientCanEdit) {
+      payload.trainerPermissions = { clientCanEdit: input.trainerPermissions.clientCanEdit };
+    }
+    if (input.intelligenceMeta) {
+      const im = input.intelligenceMeta;
+      const cleanMeta: Record<string, unknown> = {
+        customizationLevel: im.customizationLevel === 'advanced' ? 'advanced' : 'beginner',
+        dietType: clamp(im.dietType || 'mixed', 40),
+        goal: clamp(im.goal || 'maintain', 40),
+        targetFiberG: Math.round(Number(im.targetFiberG) || 28),
+      };
+      if (im.budgetPreference) cleanMeta.budgetPreference = im.budgetPreference;
+      if (im.dailyFoodBudgetInr !== undefined) cleanMeta.dailyFoodBudgetInr = Math.round(Number(im.dailyFoodBudgetInr));
+      if (Array.isArray(im.foodAllergies)) cleanMeta.foodAllergies = im.foodAllergies.slice(0, 12);
+      if (Array.isArray(im.availableIngredients)) cleanMeta.availableIngredients = im.availableIngredients.slice(0, 25);
+      if (im.coachSummary) cleanMeta.coachSummary = clamp(im.coachSummary, 500);
+      if (im.rawVsCookedNote) cleanMeta.rawVsCookedNote = clamp(im.rawVsCookedNote, 300);
+      if (Array.isArray(im.qualityWarnings)) cleanMeta.qualityWarnings = im.qualityWarnings.slice(0, 10);
+      if (im.verifiedItemRatioPct !== undefined) cleanMeta.verifiedItemRatioPct = Math.round(Number(im.verifiedItemRatioPct));
+      payload.intelligenceMeta = cleanMeta;
     }
     if (existingId) {
       await updateDoc(ref, payload);
@@ -1309,12 +1498,20 @@ export async function copyDietPlanToClient(params: {
     targetProtein: params.sourcePlan.targetProtein,
     targetCarbs: params.sourcePlan.targetCarbs,
     targetFat: params.sourcePlan.targetFat,
+    targetFiberG: params.sourcePlan.targetFiberG,
     isVegetarian: params.sourcePlan.isVegetarian,
     folder: params.sourcePlan.folder,
     startDate: params.startDate || params.sourcePlan.startDate,
     isTemplate: false,
     status: 'active',
     days: params.sourcePlan.days,
+    versionMeta: {
+      version: 1,
+      source: 'trainer',
+      approvalStatus: 'approved',
+      approvedBy: params.trainerId,
+    },
+    trainerPermissions: params.sourcePlan.trainerPermissions || { clientCanEdit: 'swaps_only' },
   });
 }
 
@@ -1978,6 +2175,21 @@ export async function recordAiScanLog(
       estimatedCostInr: Number(input.estimatedCostInr) || 0,
       createdAt: serverTimestamp(),
     };
+    if (input.trainerId) {
+      payload.trainerId = clamp(input.trainerId, 128);
+    }
+    if (typeof input.latencyMs === 'number' && Number.isFinite(input.latencyMs)) {
+      payload.latencyMs = Math.max(0, Math.round(input.latencyMs));
+    }
+    if (input.status === 'success' || input.status === 'failure') {
+      payload.status = input.status;
+    }
+    if (typeof input.quotaConsumed === 'boolean') {
+      payload.quotaConsumed = input.quotaConsumed;
+    }
+    if (typeof input.errorCode === 'number' && Number.isFinite(input.errorCode)) {
+      payload.errorCode = Math.round(input.errorCode);
+    }
     if (input.unmatchedFoods && input.unmatchedFoods.length > 0) {
       payload.unmatchedFoods = input.unmatchedFoods
         .slice(0, 20)
@@ -2104,18 +2316,58 @@ export async function adminBulkVerifyFoods(foods: FoodItem[], verified: boolean)
 
 export async function adminSaveExercise(ex: ExerciseDef): Promise<void> {
   const ref = doc(db, 'exercises', ex.id);
+  const snap = await getDoc(ref);
+  const anatomyVerified = Boolean(ex.anatomyAccurateVerified);
+  const movementVerified = Boolean(ex.movementAccurateVerified);
+  const verificationStatus =
+    ex.verificationStatus === 'verified' && (!anatomyVerified || !movementVerified)
+      ? 'pending_review'
+      : ex.verificationStatus || 'pending_review';
+
   const payload: Record<string, unknown> = {
     ownerId: 'system',
     name: clamp(ex.name, 140),
+    aliases: (ex.aliases || []).slice(0, 12).map((a) => clamp(a, 100)).filter(Boolean),
     muscleGroup: clamp(ex.muscleGroup || 'Full Body', 40),
-    targetMuscles: (ex.targetMuscles || []).slice(0, 8).map((m) => clamp(m, 50)).filter(Boolean),
+    ...(ex.category ? { category: ex.category } : {}),
+    ...(ex.primaryMuscle ? { primaryMuscle: clamp(ex.primaryMuscle, 60) } : {}),
+    targetMuscles: (ex.targetMuscles || []).slice(0, 10).map((m) => clamp(m, 50)).filter(Boolean),
     difficulty: ex.difficulty || 'Intermediate',
     secondaryMuscles: clamp(ex.secondaryMuscles, 120),
+    ...(ex.secondaryMuscleList?.length
+      ? {
+          secondaryMuscleList: ex.secondaryMuscleList
+            .slice(0, 10)
+            .map((m) => clamp(m, 50))
+            .filter(Boolean),
+        }
+      : {}),
     equipment: clamp(ex.equipment || 'Bodyweight', 80),
-    instructions: (ex.instructions || []).slice(0, 12).map((s) => clamp(s, 300)),
-    commonMistakes: (ex.commonMistakes || []).slice(0, 8).map((s) => clamp(s, 200)),
+    ...(ex.movementPattern ? { movementPattern: ex.movementPattern } : {}),
+    ...(ex.startingPosition ? { startingPosition: clamp(ex.startingPosition, 350) } : {}),
+    instructions: (ex.instructions || []).slice(0, 20).map((s) => clamp(s, 300)).filter(Boolean),
+    ...(ex.breathingGuidance ? { breathingGuidance: clamp(ex.breathingGuidance, 240) } : {}),
+    commonMistakes: (ex.commonMistakes || []).slice(0, 15).map((s) => clamp(s, 200)).filter(Boolean),
+    ...(ex.safetyGuidance ? { safetyGuidance: clamp(ex.safetyGuidance, 350) } : {}),
+    ...(ex.alternatives?.length
+      ? { alternatives: ex.alternatives.slice(0, 10).map((id) => clamp(id, 80)).filter(Boolean) }
+      : {}),
     clipId: clamp(ex.clipId, 80),
+    ...(ex.maleVideoRef ? { maleVideoRef: clamp(ex.maleVideoRef, 500) } : {}),
+    ...(ex.femaleVideoRef ? { femaleVideoRef: clamp(ex.femaleVideoRef, 500) } : {}),
+    ...(ex.frontViewRef ? { frontViewRef: clamp(ex.frontViewRef, 500) } : {}),
+    ...(ex.sideViewRef ? { sideViewRef: clamp(ex.sideViewRef, 500) } : {}),
+    ...(ex.trainerVideoUrl ? { trainerVideoUrl: clamp(ex.trainerVideoUrl, 500) } : {}),
+    verificationStatus,
+    anatomyAccurateVerified: anatomyVerified,
+    movementAccurateVerified: movementVerified,
+    ...(ex.reviewedBy ? { reviewedBy: clamp(ex.reviewedBy, 128) } : {}),
+    ...(ex.reviewedAt ? { reviewedAt: clamp(ex.reviewedAt, 64) } : {}),
+    updatedAt: serverTimestamp(),
   };
+  if (!snap.exists()) {
+    payload.createdAt = serverTimestamp();
+  }
   await setDoc(ref, payload, { merge: true });
 }
 
@@ -2126,6 +2378,111 @@ async function commitDeleteDocsInChunks(refs: Array<ReturnType<typeof doc>>): Pr
     refs.slice(i, i + 400).forEach((r) => batch.delete(r));
     await batch.commit();
   }
+}
+
+export async function exportAllUserAccountData(uid: string): Promise<Record<string, unknown>> {
+  const safeQueryDocs = async (colName: string, field: string) => {
+    try {
+      const snap = await getDocs(query(collection(db, colName), where(field, '==', uid)));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch {
+      return [];
+    }
+  };
+
+  const [
+    profileSnap,
+    privateSnap,
+    mealLogs,
+    savedMeals,
+    waterLogs,
+    customFoods,
+    recipes,
+    recipeBookmarks,
+    workoutPlans,
+    dietPlans,
+    workoutSessions,
+    progressLogs,
+    weeklyCheckIns,
+    weeklySummaries,
+    planRevisions,
+    dailyAdherence,
+    notifications,
+    aiScans,
+    clientLinks,
+    trainerLinks,
+    aiThreadsSnap,
+  ] = await Promise.all([
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+    getDoc(doc(db, 'users', uid, 'private', 'pii')).catch(() => null),
+    safeQueryDocs('mealLogs', 'userId'),
+    safeQueryDocs('savedMeals', 'userId'),
+    safeQueryDocs('waterLogs', 'userId'),
+    safeQueryDocs('foods', 'ownerId'),
+    safeQueryDocs('recipes', 'ownerId'),
+    safeQueryDocs('recipeBookmarks', 'userId'),
+    safeQueryDocs('workoutPlans', 'ownerId'),
+    safeQueryDocs('dietPlans', 'ownerId'),
+    safeQueryDocs('workoutSessions', 'userId'),
+    safeQueryDocs('progressLogs', 'userId'),
+    safeQueryDocs('weeklyCheckIns', 'userId'),
+    safeQueryDocs('weeklySummaries', 'userId'),
+    safeQueryDocs('planRevisions', 'userId'),
+    safeQueryDocs('dailyAdherence', 'userId'),
+    safeQueryDocs('notifications', 'userId'),
+    safeQueryDocs('ai_scans', 'userId'),
+    safeQueryDocs('trainerLinks', 'clientId'),
+    safeQueryDocs('trainerLinks', 'trainerId'),
+    getDocs(query(collection(db, 'aiAssistantThreads'), where('userId', '==', uid))).catch(() => null),
+  ]);
+
+  const aiAssistantThreads: Array<Record<string, unknown>> = [];
+  if (aiThreadsSnap && !aiThreadsSnap.empty) {
+    for (const threadDoc of aiThreadsSnap.docs) {
+      const msgsSnap = await getDocs(
+        query(collection(db, 'aiAssistantThreads', threadDoc.id, 'messages'), where('userId', '==', uid))
+      ).catch(() => null);
+      aiAssistantThreads.push({
+        id: threadDoc.id,
+        ...threadDoc.data(),
+        messages: msgsSnap ? msgsSnap.docs.map((m) => ({ id: m.id, ...m.data() })) : [],
+      });
+    }
+  }
+
+  return {
+    exportedAt: new Date().toISOString(),
+    exportFormatVersion: '2026.12-dpdp-full',
+    uid,
+    profile: profileSnap?.exists() ? profileSnap.data() : null,
+    privateInfo: privateSnap?.exists() ? privateSnap.data() : null,
+    counts: {
+      mealLogs: mealLogs.length,
+      workoutSessions: workoutSessions.length,
+      progressLogs: progressLogs.length,
+      weeklyCheckIns: weeklyCheckIns.length,
+      weeklySummaries: weeklySummaries.length,
+      aiAssistantThreads: aiAssistantThreads.length,
+    },
+    mealLogs,
+    savedMeals,
+    waterLogs,
+    customFoods,
+    recipes,
+    recipeBookmarks,
+    workoutPlans,
+    dietPlans,
+    workoutSessions,
+    progressLogs,
+    weeklyCheckIns,
+    weeklySummaries,
+    planRevisions,
+    dailyAdherence,
+    notifications,
+    aiScans,
+    trainerLinks: [...clientLinks, ...trainerLinks],
+    aiAssistantThreads,
+  };
 }
 
 export async function deleteAllUserAccountData(uid: string): Promise<void> {
@@ -2147,6 +2504,9 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
     { name: 'media', field: 'ownerId' },
     { name: 'ai_scans', field: 'userId' },
     { name: 'dailyAdherence', field: 'userId' },
+    { name: 'weeklySummaries', field: 'userId' },
+    { name: 'planRevisions', field: 'userId' },
+    { name: 'weeklyAdaptationJobs', field: 'userId' },
     { name: 'notifications', field: 'userId' },
     { name: 'trainerLinks', field: 'clientId' },
     { name: 'trainerLinks', field: 'trainerId' },
@@ -2187,6 +2547,7 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
       await deleteDoc(doc(db, 'aiAssistantThreads', aiThreadDoc.id)).catch(() => {});
     }
 
+    await deleteDoc(doc(db, 'notificationRateLimits', uid)).catch(() => {});
     await deleteUserStorageMedia(uid).catch(() => {});
     await deleteDoc(doc(db, 'users', uid, 'private', 'pii')).catch(() => {});
     await deleteDoc(doc(db, 'users', uid));
@@ -2194,3 +2555,628 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
   }
 }
+
+// --- Personal AI Fitness Assistant Threads, Messages & Confirmed Draft Activation ---
+function normalizeDraftForFirestore(draft: AiAssistantDraft, statusOverride?: AiAssistantDraftStatus): Record<string, unknown> {
+  return {
+    id: clamp(draft.id, 128) || `draft_${Date.now()}`,
+    draftType: draft.draftType,
+    title: clamp(draft.title, 140) || 'AI Coach Draft',
+    summary: clamp(draft.summary, 400) || 'Review and confirm before applying.',
+    rationale: clamp(draft.rationale, 500) || 'Personalized from your CALOTHRIX data.',
+    requiresConfirmation: true,
+    status: statusOverride || draft.status,
+    payload: draft.payload,
+  };
+}
+
+export async function createAiAssistantThread(params: {
+  userId: string;
+  title: string;
+  topicFocus: AiAssistantTopicFocus;
+  lastMessage?: string;
+}): Promise<string> {
+  const ref = doc(collection(db, 'aiAssistantThreads'));
+  try {
+    await setDoc(ref, {
+      userId: params.userId,
+      title: clamp(params.title, 120) || 'AI Coach Chat',
+      topicFocus: params.topicFocus,
+      lastMessage: clamp(params.lastMessage || '', 500),
+      messageCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `aiAssistantThreads/${ref.id}`);
+  }
+}
+
+export async function updateAiAssistantThreadSummary(params: {
+  threadId: string;
+  title?: string;
+  topicFocus: AiAssistantTopicFocus;
+  lastMessage: string;
+  messageCount: number;
+}): Promise<void> {
+  try {
+    const patch: Record<string, unknown> = {
+      topicFocus: params.topicFocus,
+      lastMessage: clamp(params.lastMessage, 500),
+      messageCount: Math.max(0, Math.min(500, Math.round(params.messageCount))),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.title && params.title.trim()) {
+      patch.title = clamp(params.title, 120);
+    }
+    await updateDoc(doc(db, 'aiAssistantThreads', params.threadId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `aiAssistantThreads/${params.threadId}`);
+  }
+}
+
+export async function saveAiAssistantMessage(params: {
+  threadId: string;
+  userId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  topicFocus?: AiAssistantTopicFocus;
+  knownFactsUsed?: string[];
+  estimatesNote?: string;
+  missingInfoQuestions?: string[];
+  suggestedFollowUps?: string[];
+  draft?: AiAssistantDraft | null;
+  draftStatus?: AiAssistantDraftStatus;
+}): Promise<string> {
+  const ref = doc(collection(db, 'aiAssistantThreads', params.threadId, 'messages'));
+  try {
+    const payload: Record<string, unknown> = {
+      threadId: params.threadId,
+      userId: params.userId,
+      role: params.role,
+      content: clamp(params.content, 6000) || ' ',
+      createdAt: serverTimestamp(),
+    };
+    if (params.topicFocus) payload.topicFocus = params.topicFocus;
+    if (Array.isArray(params.knownFactsUsed)) {
+      payload.knownFactsUsed = params.knownFactsUsed.slice(0, 12).map((s) => clamp(s, 220)).filter(Boolean);
+    }
+    if (params.estimatesNote && params.estimatesNote.trim()) {
+      payload.estimatesNote = clamp(params.estimatesNote, 800);
+    }
+    if (Array.isArray(params.missingInfoQuestions)) {
+      payload.missingInfoQuestions = params.missingInfoQuestions.slice(0, 6).map((s) => clamp(s, 200)).filter(Boolean);
+    }
+    if (Array.isArray(params.suggestedFollowUps)) {
+      payload.suggestedFollowUps = params.suggestedFollowUps.slice(0, 6).map((s) => clamp(s, 140)).filter(Boolean);
+    }
+    if (params.draft) {
+      payload.draft = normalizeDraftForFirestore(params.draft, params.draftStatus);
+      payload.draftStatus = params.draftStatus || params.draft.status;
+    } else if (params.draftStatus) {
+      payload.draftStatus = params.draftStatus;
+    }
+
+    await setDoc(ref, payload);
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `aiAssistantThreads/${params.threadId}/messages/${ref.id}`);
+  }
+}
+
+export async function updateAiAssistantMessageDraft(params: {
+  threadId: string;
+  messageId: string;
+  draft: AiAssistantDraft;
+  draftStatus: AiAssistantDraftStatus;
+}): Promise<void> {
+  const ref = doc(db, 'aiAssistantThreads', params.threadId, 'messages', params.messageId);
+  try {
+    await updateDoc(ref, {
+      draft: normalizeDraftForFirestore(params.draft, params.draftStatus),
+      draftStatus: params.draftStatus,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `aiAssistantThreads/${params.threadId}/messages/${params.messageId}`);
+  }
+}
+
+export function subscribeAiAssistantMessages(
+  threadId: string,
+  userId: string,
+  callback: (messages: AiAssistantMessage[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'aiAssistantThreads', threadId, 'messages'),
+    where('userId', '==', userId),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<AiAssistantMessage, 'id'>) }))
+        .sort((a, b) => {
+          const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? Date.now() / 1000;
+          const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? Date.now() / 1000;
+          return ta - tb;
+        });
+      callback(items);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, `aiAssistantThreads/${threadId}/messages`)
+  );
+}
+
+export async function deleteAiAssistantThread(threadId: string, userId: string): Promise<void> {
+  try {
+    const msgsSnap = await getDocs(
+      query(collection(db, 'aiAssistantThreads', threadId, 'messages'), where('userId', '==', userId))
+    );
+    if (!msgsSnap.empty) {
+      await commitDeleteDocsInChunks(msgsSnap.docs.map((d) => d.ref));
+    }
+    await deleteDoc(doc(db, 'aiAssistantThreads', threadId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `aiAssistantThreads/${threadId}`);
+  }
+}
+
+export async function applyConfirmedAssistantDraft(params: {
+  uid: string;
+  draft: AiAssistantDraft;
+  activeLink?: TrainerLink | null;
+  activeWorkoutPlan?: WorkoutPlan | null;
+  existingWorkoutPlans: WorkoutPlan[];
+  existingDietPlans: DietPlan[];
+  selectedDate: string;
+  timezone?: string;
+  profile?: UserProfile | null;
+}): Promise<string> {
+  const { uid, draft } = params;
+  const todayIso = params.selectedDate || todayDateIso(params.timezone || DEFAULT_TIMEZONE);
+
+  if (draft.draftType === 'meal_suggestion') {
+    const p = draft.payload;
+    await createMealLog({
+      userId: uid,
+      trainerId: params.activeLink?.trainerId || '',
+      sharedWithTrainer: Boolean(params.activeLink?.shareFood),
+      logDate: todayIso,
+      mealSlot: p.slot || 'snack',
+      slotLabel: p.slotLabel || 'Meal',
+      foodName: p.foodName,
+      servingLabel: p.servingLabel || '1 serving',
+      quantity: 1,
+      calories: Math.round(p.calories),
+      protein: Number(p.protein),
+      carbs: Number(p.carbs),
+      fat: Number(p.fat),
+      source: 'manual',
+      status: 'eaten',
+      isEstimate: p.isEstimate,
+    });
+    return `Logged "${p.foodName}" (${Math.round(p.calories)} kcal) to ${todayIso}.`;
+  }
+
+  if (draft.draftType === 'diet_plan') {
+    const p = draft.payload;
+    const hasTrainerActiveDiet = params.existingDietPlans.some(
+      (d) =>
+        !d.isTemplate &&
+        d.status === 'active' &&
+        (d.versionMeta?.source === 'trainer' || (Boolean(d.trainerId) && d.trainerId !== d.ownerId))
+    );
+    if (!hasTrainerActiveDiet) {
+      await Promise.all(
+        params.existingDietPlans
+          .filter((d) => !d.isTemplate && d.ownerId === uid && d.status === 'active')
+          .map((d) => saveDietPlan({ ...d, status: 'draft' }, d.id))
+      );
+    }
+    await saveDietPlan({
+      ownerId: uid,
+      title: p.title,
+      targetKcal: p.targetKcal,
+      targetProtein: p.targetProtein,
+      targetCarbs: p.targetCarbs,
+      targetFat: p.targetFat,
+      isVegetarian: p.isVegetarian,
+      folder: 'AI Coach Plans',
+      startDate: todayDateIso(params.timezone || DEFAULT_TIMEZONE),
+      isTemplate: false,
+      status: hasTrainerActiveDiet ? 'draft' : 'active',
+      days: p.days,
+      versionMeta: {
+        version: 1,
+        source: 'ai_coach',
+        approvalStatus: hasTrainerActiveDiet ? 'pending' : 'auto_applied',
+      },
+    });
+    if (hasTrainerActiveDiet) {
+      return `Saved AI diet plan "${p.title}" as a draft because your trainer-assigned plan remains active.`;
+    }
+    await updateUserProfile(uid, {
+      calorieTarget: Math.round(p.targetKcal),
+      proteinTarget: Math.round(p.targetProtein),
+      carbsTarget: Math.round(p.targetCarbs),
+      fatTarget: Math.round(p.targetFat),
+    });
+    return `Activated diet plan "${p.title}" and updated daily macro targets.`;
+  }
+
+  if (draft.draftType === 'workout_plan') {
+    const p = draft.payload;
+    await Promise.all(
+      params.existingWorkoutPlans
+        .filter((w) => !w.isTemplate && w.ownerId === uid && w.status === 'active')
+        .map((w) => saveWorkoutPlan({ ...w, status: 'draft' }, w.id))
+    );
+    await saveWorkoutPlan({
+      ownerId: uid,
+      title: p.title,
+      goalTag: p.goalTag,
+      level: p.level,
+      weeksCount: p.weeksCount,
+      startDate: todayDateIso(params.timezone || DEFAULT_TIMEZONE),
+      folder: 'AI Coach Plans',
+      isTemplate: false,
+      status: 'active',
+      days: p.days,
+    });
+    return `Activated workout plan "${p.title}".`;
+  }
+
+  if (draft.draftType === 'exercise_substitution') {
+    const p = draft.payload;
+    const chosenIdx = Math.max(
+      0,
+      Math.min(p.alternatives.length - 1, p.selectedAlternativeIndex ?? 0)
+    );
+    const replacement = p.alternatives[chosenIdx] || p.alternatives[0];
+    if (!replacement) {
+      throw new Error('No replacement exercise selected.');
+    }
+
+    const activePlan = params.activeWorkoutPlan;
+    if (!activePlan || !activePlan.days?.length) {
+      await saveWorkoutPlan({
+        ownerId: uid,
+        title: `Custom Plan · ${replacement.name}`,
+        goalTag: 'Custom',
+        level: 'Intermediate',
+        weeksCount: 4,
+        startDate: todayDateIso(params.timezone || DEFAULT_TIMEZONE),
+        folder: 'AI Coach Plans',
+        isTemplate: false,
+        status: 'active',
+        days: [
+          {
+            dayIndex: 0,
+            label: 'Day 1',
+            focus: replacement.muscleGroup || 'Strength',
+            durationMin: 45,
+            exercises: [replacement],
+          },
+        ],
+      });
+      return `Created a new active plan featuring ${replacement.name}.`;
+    }
+
+    const targetLower = p.targetExerciseName.trim().toLowerCase();
+    let replaced = false;
+    const updatedDays = activePlan.days.map((day, idx) => {
+      const shouldCheckDay = idx === p.dayIndex || p.dayIndex < 0 || p.dayIndex >= activePlan.days.length;
+      if (!shouldCheckDay) return day;
+      const nextExercises = day.exercises.map((ex) => {
+        if (!replaced && ex.name.toLowerCase() === targetLower) {
+          replaced = true;
+          return {
+            ...replacement,
+            sets: replacement.sets || ex.sets,
+            reps: replacement.reps || ex.reps,
+            restSec: replacement.restSec || ex.restSec,
+          };
+        }
+        return ex;
+      });
+      return { ...day, exercises: nextExercises };
+    });
+
+    if (!replaced) {
+      const fallbackDays = activePlan.days.map((day) => ({
+        ...day,
+        exercises: day.exercises.map((ex) => {
+          if (!replaced && (ex.name.toLowerCase().includes(targetLower) || targetLower.includes(ex.name.toLowerCase()))) {
+            replaced = true;
+            return replacement;
+          }
+          return ex;
+        }),
+      }));
+      if (!replaced) {
+        const dayTarget = Math.max(0, Math.min(activePlan.days.length - 1, p.dayIndex || 0));
+        fallbackDays[dayTarget] = {
+          ...fallbackDays[dayTarget],
+          exercises: [...fallbackDays[dayTarget].exercises, replacement],
+        };
+      }
+      if (activePlan.ownerId === uid) {
+        await saveWorkoutPlan({ ...activePlan, days: fallbackDays }, activePlan.id);
+      } else {
+        await Promise.all(
+          params.existingWorkoutPlans
+            .filter((w) => !w.isTemplate && w.ownerId === uid && w.status === 'active')
+            .map((w) => saveWorkoutPlan({ ...w, status: 'draft' }, w.id))
+        );
+        await saveWorkoutPlan({
+          ownerId: uid,
+          title: `${activePlan.title} (AI Swap)`,
+          goalTag: activePlan.goalTag,
+          level: activePlan.level,
+          weeksCount: activePlan.weeksCount,
+          startDate: activePlan.startDate,
+          folder: 'AI Coach Plans',
+          isTemplate: false,
+          status: 'active',
+          days: fallbackDays,
+        });
+      }
+      return `Swapped to ${replacement.name} in your active workout plan.`;
+    }
+
+    if (activePlan.ownerId === uid) {
+      await saveWorkoutPlan({ ...activePlan, days: updatedDays }, activePlan.id);
+    } else {
+      await Promise.all(
+        params.existingWorkoutPlans
+          .filter((w) => !w.isTemplate && w.ownerId === uid && w.status === 'active')
+          .map((w) => saveWorkoutPlan({ ...w, status: 'draft' }, w.id))
+      );
+      await saveWorkoutPlan({
+        ownerId: uid,
+        title: `${activePlan.title} (AI Swap)`,
+        goalTag: activePlan.goalTag,
+        level: activePlan.level,
+        weeksCount: activePlan.weeksCount,
+        startDate: activePlan.startDate,
+        folder: 'AI Coach Plans',
+        isTemplate: false,
+        status: 'active',
+        days: updatedDays,
+      });
+    }
+    return `Replaced "${p.targetExerciseName}" with "${replacement.name}".`;
+  }
+
+  if (draft.draftType === 'goal_adjustment') {
+    const p = draft.payload;
+    await updateUserProfile(uid, {
+      goal: p.recommendedGoal,
+      progressRate: p.recommendedRate,
+      ...(typeof p.proposedWeightTargetKg === 'number'
+        ? { targetWeightKg: p.proposedWeightTargetKg }
+        : {}),
+      bmr: p.bmr,
+      tdee: p.tdee,
+      calorieTarget: p.calorieTarget,
+      proteinTarget: p.proteinTarget,
+      carbsTarget: p.carbsTarget,
+      fatTarget: p.fatTarget,
+      fiberTargetG: p.fiberTargetG,
+      calculationVersion: CALCULATION_VERSION,
+    });
+    return `Updated your goal targets to ${p.calorieTarget} kcal (${p.proteinTarget}g protein).`;
+  }
+
+  // weekly_action_plan
+  const wap = draft.payload;
+  await updateUserProfile(uid, {
+    calorieTarget: Math.round(wap.calorieTarget),
+    proteinTarget: Math.round(wap.proteinTargetG),
+    trainingDaysPerWeek: Math.max(1, Math.min(7, Math.round(wap.targetSessions))),
+  });
+  return `Confirmed "${wap.weekLabel}" and synced your weekly targets.`;
+}
+
+// --- Phase 6: Explicit Human Approval & Publish Flow for Trainer Copilot Drafts ---
+
+export async function approveAndPublishTrainerDietDraft(params: {
+  trainerId: string;
+  draft: Extract<TrainerCopilotDraft, { draftType: 'diet_plan' }>;
+  clientIds: string[];
+  startDate?: string;
+  clientPermission?: TrainerEditPermission;
+  verifiedActiveClientIds?: string[];
+}): Promise<{ planIds: string[]; approvedAtIso: string }> {
+  if (params.draft.status === 'rejected') {
+    throw new Error('Rejected drafts cannot be assigned to clients.');
+  }
+  const uniqueIds = Array.from(new Set(params.clientIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new Error('Select at least one active client to assign this diet plan.');
+  }
+  if (params.verifiedActiveClientIds) {
+    const allowed = new Set(params.verifiedActiveClientIds);
+    const unlinked = uniqueIds.filter((id) => !allowed.has(id));
+    if (unlinked.length > 0) {
+      throw new Error('Forbidden: target client does not have an active trainer link.');
+    }
+  }
+
+  const approvedAtIso = new Date().toISOString();
+  const payload: TrainerCopilotDietDraftPayload = params.draft.payload;
+  const planIds = await bulkAssignDietPlan({
+    plan: {
+      ownerId: params.trainerId,
+      trainerId: params.trainerId,
+      title: payload.title,
+      targetKcal: payload.targetKcal,
+      targetProtein: payload.targetProtein,
+      targetCarbs: payload.targetCarbs,
+      targetFat: payload.targetFat,
+      targetFiberG: payload.targetFiberG,
+      isVegetarian: payload.isVegetarian,
+      folder: payload.goal || 'AI Copilot',
+      status: 'active',
+      startDate: params.startDate,
+      days: payload.days,
+      trainerPermissions: {
+        clientCanEdit: params.clientPermission || 'swaps_only',
+      },
+      versionMeta: {
+        version: 1,
+        source: 'trainer',
+        approvalStatus: 'approved',
+        approvedBy: params.trainerId,
+        approvedAt: approvedAtIso,
+      },
+    },
+    clientIds: uniqueIds,
+    startDate: params.startDate,
+  });
+
+  return { planIds, approvedAtIso };
+}
+
+export async function approveAndPublishTrainerWorkoutDraft(params: {
+  trainerId: string;
+  draft: Extract<TrainerCopilotDraft, { draftType: 'workout_plan' }>;
+  clientIds: string[];
+  startDate?: string;
+  verifiedActiveClientIds?: string[];
+}): Promise<{ planIds: string[]; approvedAtIso: string }> {
+  if (params.draft.status === 'rejected') {
+    throw new Error('Rejected drafts cannot be assigned to clients.');
+  }
+  const uniqueIds = Array.from(new Set(params.clientIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw new Error('Select at least one active client to assign this workout plan.');
+  }
+  if (params.verifiedActiveClientIds) {
+    const allowed = new Set(params.verifiedActiveClientIds);
+    const unlinked = uniqueIds.filter((id) => !allowed.has(id));
+    if (unlinked.length > 0) {
+      throw new Error('Forbidden: target client does not have an active trainer link.');
+    }
+  }
+
+  const approvedAtIso = new Date().toISOString();
+  const payload: TrainerCopilotWorkoutDraftPayload = params.draft.payload;
+  const planIds = await bulkAssignWorkoutPlan({
+    plan: {
+      ownerId: params.trainerId,
+      trainerId: params.trainerId,
+      title: payload.title,
+      goalTag: payload.goalTag || 'Strength',
+      level: payload.level || 'Intermediate',
+      weeksCount: Math.max(1, payload.weeksCount || 4),
+      folder: payload.goalTag || 'AI Copilot',
+      status: 'active',
+      startDate: params.startDate,
+      days: payload.days,
+      versionMeta: {
+        version: 1,
+        source: 'trainer',
+        approvalStatus: 'approved',
+        approvedBy: params.trainerId,
+        approvedAt: approvedAtIso,
+      },
+    },
+    clientIds: uniqueIds,
+    startDate: params.startDate,
+  });
+
+  return { planIds, approvedAtIso };
+}
+
+export async function saveTrainerCopilotDraftAsTemplate(params: {
+  trainerId: string;
+  draft: TrainerCopilotDraft;
+  startDate?: string;
+}): Promise<string> {
+  if (params.draft.status === 'rejected') {
+    throw new Error('Rejected drafts cannot be saved as templates.');
+  }
+  const approvedAtIso = new Date().toISOString();
+  if (params.draft.draftType === 'diet_plan') {
+    const p = params.draft.payload;
+    return saveDietPlan({
+      ownerId: params.trainerId,
+      trainerId: params.trainerId,
+      clientId: '',
+      title: p.title,
+      targetKcal: p.targetKcal,
+      targetProtein: p.targetProtein,
+      targetCarbs: p.targetCarbs,
+      targetFat: p.targetFat,
+      targetFiberG: p.targetFiberG,
+      isVegetarian: p.isVegetarian,
+      folder: p.goal || 'AI Copilot',
+      startDate: params.startDate,
+      isTemplate: true,
+      status: 'active',
+      days: p.days,
+      versionMeta: {
+        version: 1,
+        source: 'trainer',
+        approvalStatus: 'approved',
+        approvedBy: params.trainerId,
+        approvedAt: approvedAtIso,
+      },
+    });
+  }
+  if (params.draft.draftType === 'workout_plan') {
+    const p = params.draft.payload;
+    return saveWorkoutPlan({
+      ownerId: params.trainerId,
+      trainerId: params.trainerId,
+      clientId: '',
+      title: p.title,
+      goalTag: p.goalTag || 'Strength',
+      level: p.level || 'Intermediate',
+      weeksCount: Math.max(1, p.weeksCount || 4),
+      folder: p.goalTag || 'AI Copilot',
+      startDate: params.startDate,
+      isTemplate: true,
+      status: 'active',
+      days: p.days,
+      versionMeta: {
+        version: 1,
+        source: 'trainer',
+        approvalStatus: 'approved',
+        approvedBy: params.trainerId,
+        approvedAt: approvedAtIso,
+      },
+    });
+  }
+  throw new Error('Only diet or workout drafts can be saved as templates.');
+}
+
+export async function sendApprovedCopilotMessageDraft(params: {
+  trainerId: string;
+  trainerName: string;
+  clientId: string;
+  clientName: string;
+  messageText: string;
+}): Promise<string> {
+  const clean = clamp(params.messageText, 2000);
+  if (!clean) {
+    throw new Error('Message text cannot be empty.');
+  }
+  const threadId = await ensureChatThread({
+    trainerId: params.trainerId,
+    clientId: params.clientId,
+    trainerName: params.trainerName,
+    clientName: params.clientName,
+  });
+  await sendChatMessage({
+    threadId,
+    trainerId: params.trainerId,
+    clientId: params.clientId,
+    senderId: params.trainerId,
+    content: clean,
+  });
+  return threadId;
+}
+

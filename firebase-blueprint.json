@@ -46,6 +46,10 @@
         "streakDays": { "type": "number" },
         "isPro": { "type": "boolean" },
         "proPlan": { "type": "string", "enum": ["free", "monthly", "yearly"] },
+        "proTrialUsed": { "type": "boolean" },
+        "proTrialExpiresAt": { "type": "string", "format": "date-time" },
+        "proPaymentRef": { "type": "string", "maxLength": 128 },
+        "proPlanSource": { "type": "string", "enum": ["trial", "razorpay", "admin", "trainer_perks"] },
         "coachAlerts": { "type": "boolean" },
         "activeTrainerId": { "type": "string", "maxLength": 128 },
         "mealSlots": { "type": "array" },
@@ -55,6 +59,17 @@
         "notificationPrefs": { "type": "object" },
         "dpdpConsentAt": { "type": "string", "format": "date-time" },
         "dpdpConsentVersion": { "type": "string", "maxLength": 32 },
+        "experienceLevel": { "type": "string", "enum": ["beginner", "intermediate", "advanced", "custom"] },
+        "equipmentProfile": { "type": "string", "enum": ["full_gym", "home_dumbbells", "home_bodyweight", "mixed_equipment"] },
+        "preferredWorkoutDays": { "type": "array", "items": { "type": "string" } },
+        "musclePriorities": { "type": "array", "items": { "type": "string" } },
+        "foodAllergies": { "type": "array", "items": { "type": "string" } },
+        "dislikedFoods": { "type": "array", "items": { "type": "string" } },
+        "availableIngredients": { "type": "array", "items": { "type": "string" } },
+        "budgetPreference": { "type": "string", "enum": ["budget_friendly", "balanced", "flexible"] },
+        "dailyFoodBudgetInr": { "type": "number" },
+        "nutritionExperienceLevel": { "type": "string", "enum": ["beginner", "advanced"] },
+        "mealsPerDayPreference": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -156,11 +171,14 @@
         "protein": { "type": "number" },
         "carbs": { "type": "number" },
         "fat": { "type": "number" },
+        "fiber": { "type": "number" },
         "per100g": { "type": "object" },
         "householdMeasures": { "type": "array" },
         "category": { "type": "string", "maxLength": 60 },
         "barcode": { "type": "string", "maxLength": 64 },
         "verified": { "type": "boolean" },
+        "preparationState": { "type": "string", "enum": ["raw", "cooked", "dry", "ready"] },
+        "reliabilityLabel": { "type": "string", "enum": ["verified_catalog", "deterministic_estimate", "ai_estimate"] },
         "isFavorite": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -185,6 +203,9 @@
         "protein": { "type": "number" },
         "carbs": { "type": "number" },
         "fat": { "type": "number" },
+        "fiber": { "type": "number" },
+        "preparationState": { "type": "string", "enum": ["raw", "cooked", "dry", "ready"] },
+        "reliabilityLabel": { "type": "string", "enum": ["verified_catalog", "deterministic_estimate", "ai_estimate"] },
         "source": { "type": "string", "enum": ["manual", "ai_photo", "coach_plan", "recipe", "saved_meal", "barcode"] },
         "status": { "type": "string", "enum": ["logged", "planned", "eaten", "swapped"] },
         "isEstimate": { "type": "boolean" },
@@ -213,6 +234,7 @@
         "totalProtein": { "type": "number" },
         "totalCarbs": { "type": "number" },
         "totalFat": { "type": "number" },
+        "totalFiber": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -289,6 +311,7 @@
         "days": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "draft", "archived"] },
         "versionMeta": { "type": "object" },
+        "intelligenceMeta": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -307,6 +330,7 @@
         "targetProtein": { "type": "number" },
         "targetCarbs": { "type": "number" },
         "targetFat": { "type": "number" },
+        "targetFiberG": { "type": "number" },
         "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "isVegetarian": { "type": "boolean" },
         "folder": { "type": "string", "maxLength": 60 },
@@ -314,6 +338,8 @@
         "days": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "draft", "archived"] },
         "versionMeta": { "type": "object" },
+        "intelligenceMeta": { "type": "object" },
+        "trainerPermissions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -484,17 +510,36 @@
     },
     "AiScanLog": {
       "title": "AiScanLog",
-      "description": "Per-user AI scan usage and estimated cost record.",
+      "description": "Per-user AI execution usage, latency, success/failure, and estimated cost record.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "scanType": { "type": "string", "enum": ["meal_photo", "import_plan", "weekly_summary", "assistant_chat"] },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "scanType": {
+          "type": "string",
+          "enum": [
+            "meal_photo",
+            "import_plan",
+            "weekly_summary",
+            "weekly_adaptive",
+            "assistant_chat",
+            "diet_plan",
+            "workout_plan",
+            "trainer_client_intelligence",
+            "trainer_copilot",
+            "trainer_bulk_plans"
+          ]
+        },
         "model": { "type": "string", "maxLength": 80 },
         "itemCount": { "type": "number" },
         "promptTokens": { "type": "number" },
         "outputTokens": { "type": "number" },
         "estimatedCostUsd": { "type": "number" },
         "estimatedCostInr": { "type": "number" },
+        "latencyMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["success", "failure"] },
+        "quotaConsumed": { "type": "boolean" },
+        "errorCode": { "type": "number" },
         "unmatchedFoods": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -502,16 +547,38 @@
     },
     "ExerciseDef": {
       "title": "ExerciseDef",
-      "description": "Read-only system exercise catalog item seeded into Firestore.",
+      "description": "System exercise catalog item with standardized Phase 8 metadata, media references, and QC verification state.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string" },
         "name": { "type": "string", "maxLength": 140 },
+        "aliases": { "type": "array" },
         "muscleGroup": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 40 },
+        "primaryMuscle": { "type": "string", "maxLength": 60 },
         "targetMuscles": { "type": "array" },
+        "secondaryMuscles": { "type": "string", "maxLength": 120 },
+        "secondaryMuscleList": { "type": "array" },
         "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
         "equipment": { "type": "string", "maxLength": 80 },
-        "clipId": { "type": "string", "maxLength": 80 }
+        "movementPattern": { "type": "string", "maxLength": 40 },
+        "startingPosition": { "type": "string", "maxLength": 350 },
+        "instructions": { "type": "array" },
+        "breathingGuidance": { "type": "string", "maxLength": 240 },
+        "commonMistakes": { "type": "array" },
+        "safetyGuidance": { "type": "string", "maxLength": 350 },
+        "alternatives": { "type": "array" },
+        "clipId": { "type": "string", "maxLength": 80 },
+        "maleVideoRef": { "type": "string", "maxLength": 500 },
+        "femaleVideoRef": { "type": "string", "maxLength": 500 },
+        "frontViewRef": { "type": "string", "maxLength": 500 },
+        "sideViewRef": { "type": "string", "maxLength": 500 },
+        "trainerVideoUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "pending_review", "rejected"] },
+        "anatomyAccurateVerified": { "type": "boolean" },
+        "movementAccurateVerified": { "type": "boolean" },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["ownerId", "name", "muscleGroup", "targetMuscles", "difficulty", "equipment"]
     },
@@ -609,6 +676,92 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["threadId", "userId", "role", "content", "createdAt"]
+    },
+    "WeeklySummary": {
+      "title": "WeeklySummary",
+      "description": "Weekly adaptive coaching evaluation, current vs prior 7-day metrics, and approval-gated nutrition/workout revision proposals.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "sharedWithTrainer": { "type": "boolean" },
+        "weekKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "periodStart": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "periodEnd": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "previousPeriodStart": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "previousPeriodEnd": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "decision": { "type": "string", "enum": ["working", "more_data_required", "no_change", "nutrition_only", "workout_only", "both_revision"] },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "edited_and_approved", "rejected", "no_action_needed"] },
+        "triggerSource": { "type": "string", "enum": ["scheduled", "manual", "trainer_requested"] },
+        "headline": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "metrics": { "type": "object" },
+        "nutritionAdaptation": { "type": "object" },
+        "workoutAdaptation": { "type": "object" },
+        "proposedDietPlanId": { "type": "string", "maxLength": 128 },
+        "proposedWorkoutPlanId": { "type": "string", "maxLength": 128 },
+        "previousDietPlanId": { "type": "string", "maxLength": 128 },
+        "previousWorkoutPlanId": { "type": "string", "maxLength": 128 },
+        "dataReliability": { "type": "string", "enum": ["high", "moderate", "incomplete", "restricted"] },
+        "incompleteLoggingDays": { "type": "number" },
+        "missingDataNotices": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "aiModel": { "type": "string", "maxLength": 80 },
+        "promptVersion": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "weekKey", "periodStart", "periodEnd", "previousPeriodStart", "previousPeriodEnd", "timezone", "decision", "approvalStatus", "triggerSource", "headline", "summary", "metrics", "nutritionAdaptation", "workoutAdaptation", "createdAt", "updatedAt"]
+    },
+    "PlanRevision": {
+      "title": "PlanRevision",
+      "description": "Immutable plan version history and approval audit record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "planType": { "type": "string", "enum": ["workout", "diet"] },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "previousPlanId": { "type": "string", "maxLength": 128 },
+        "weeklySummaryId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "integer" },
+        "action": { "type": "string", "enum": ["proposed", "approved", "edited_and_approved", "rejected", "archived", "activated"] },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorRole": { "type": "string", "enum": ["client", "trainer", "system"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "changes": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "planType", "planId", "version", "action", "actorId", "actorRole", "summary", "createdAt"]
+    },
+    "WeeklyAdaptationJob": {
+      "title": "WeeklyAdaptationJob",
+      "description": "Idempotent background job status, duplicate-prevention lock, and exponential retry state keyed by {userId}_{weekKey}.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trainerId": { "type": "string", "maxLength": 128 },
+        "weekKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "triggerSource": { "type": "string", "enum": ["scheduled", "manual", "trainer_requested"] },
+        "status": { "type": "string", "enum": ["locked", "running", "completed", "skipped_duplicate", "skipped_quota", "failed"] },
+        "attempts": { "type": "integer" },
+        "maxAttempts": { "type": "integer" },
+        "lockOwner": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lockExpiresAt": { "type": "string", "maxLength": 64 },
+        "nextRetryAt": { "type": "string", "maxLength": 64 },
+        "lastError": { "type": "string", "maxLength": 400 },
+        "summaryId": { "type": "string", "maxLength": 128 },
+        "failureNotified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "userId", "weekKey", "timezone", "triggerSource", "status", "attempts", "maxAttempts", "lockOwner", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -735,6 +888,18 @@
     "/aiAssistantThreads/{threadId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/AiAssistantMessage" },
       "description": "Messages and editable coach drafts inside an AI assistant thread."
+    },
+    "/weeklySummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/WeeklySummary" },
+      "description": "Weekly adaptive coaching evaluation and approval-gated proposals keyed by {userId}_{weekKey}."
+    },
+    "/planRevisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/PlanRevision" },
+      "description": "Immutable plan version history and trainer/user approval log."
+    },
+    "/weeklyAdaptationJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/WeeklyAdaptationJob" },
+      "description": "Scheduled weekly adaptive coaching execution locks, retries, and quota/failure tracking keyed by {userId}_{weekKey}."
     }
   }
 }

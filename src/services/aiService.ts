@@ -3,18 +3,45 @@ import { trackEvent } from '../lib/analytics.ts';
 import { auth } from '../lib/firebase.ts';
 import type {
   AiDetectedFoodItem,
+  AiGeneratedDietPlan,
   AiGeneratedWorkoutPlan,
   AiImportedPlanDraft,
+  DietGenerationRequestPayload,
+  DietPlan,
+  EquipmentProfile,
   FoodItem,
   MealSlot,
+  RecoveryFeedbackInput,
+  TrainerAiClientBrief,
+  TrainerClientIntelligenceReport,
   WeeklyAiSummaryResult,
+  WeeklySummaryRecord,
+  WorkoutExperienceLevel,
+  WorkoutPlan,
   WorkoutProgressContextPayload,
 } from '../types/calotrix.ts';
+import type {
+  AiAssistantChatRequestContract,
+  AiAssistantChatResponseContract,
+  TrainerBulkPlanRequestContract,
+  TrainerBulkPlanResponseContract,
+  TrainerCopilotRequestContract,
+  TrainerCopilotResponseContract,
+  WeeklyCoachingDecideRequestContract,
+  WeeklyCoachingRunRequestContract,
+} from '../shared/contracts/index.ts';
 import {
   analyzeMealPhotoApi,
+  chatWithAssistantApi,
+  decideWeeklyCoachingApi,
+  generateBulkTrainerPlansApi,
+  generateDietPlanApi,
+  generateTrainerClientIntelligenceApi,
   generateWeeklySummaryApi,
   generateWorkoutPlanApi,
   importPlanApi,
+  runTrainerCopilotApi,
+  runWeeklyCoachingApi,
 } from './api/aiApi.ts';
 import { recordAiScanLog } from './firestoreService.ts';
 
@@ -70,6 +97,9 @@ export async function analyzeMealPhotoWithAI(params: {
       outputTokens: payload.usage.outputTokens,
       estimatedCostUsd: payload.usage.estimatedCostUsd,
       estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
     }).catch(() => {});
   }
   trackEvent('ai_scan', { scanType: 'meal_photo', itemCount: enrichedItems.length });
@@ -103,6 +133,9 @@ export async function importPlanWithAI(params: {
       outputTokens: payload.usage.outputTokens,
       estimatedCostUsd: payload.usage.estimatedCostUsd,
       estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
     }).catch(() => {});
   }
   trackEvent('ai_scan', { scanType: 'import_plan', itemCount });
@@ -138,6 +171,9 @@ export async function generateWeeklySummaryWithAI(params: {
       outputTokens: payload.usage.outputTokens,
       estimatedCostUsd: payload.usage.estimatedCostUsd,
       estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
     }).catch(() => {});
   }
   trackEvent('ai_scan', { scanType: 'weekly_summary', itemCount: 1 });
@@ -169,7 +205,16 @@ export async function generateWorkoutPlanWithAI(params: {
   bodyFatPct?: number;
   trainingPlace?: string;
   injuries?: string;
-  experienceLevel?: 'Beginner' | 'Intermediate' | 'Advanced';
+  experienceLevel?: WorkoutExperienceLevel | 'Beginner' | 'Intermediate' | 'Advanced' | 'Custom';
+  equipmentProfile?: EquipmentProfile;
+  availableEquipment?: string[];
+  preferredStyle?: string;
+  availableDays?: string[];
+  musclePriorities?: string[];
+  preferredExercises?: string[];
+  dislikedExercises?: string[];
+  recoveryFeedback?: RecoveryFeedbackInput;
+  naturalLanguagePrompt?: string;
   progressContext?: WorkoutProgressContextPayload;
 }): Promise<AiGeneratedWorkoutPlan> {
   const payload = await generateWorkoutPlanApi(params);
@@ -179,13 +224,16 @@ export async function generateWorkoutPlanWithAI(params: {
   if (uid && payload.usage) {
     recordAiScanLog({
       userId: uid,
-      scanType: 'import_plan',
+      scanType: 'workout_plan',
       model: payload.usage.model,
       itemCount,
       promptTokens: payload.usage.promptTokens,
       outputTokens: payload.usage.outputTokens,
       estimatedCostUsd: payload.usage.estimatedCostUsd,
       estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
     }).catch(() => {});
   }
   trackEvent('ai_scan', { scanType: 'workout_plan', itemCount });
@@ -203,5 +251,207 @@ export async function generateWorkoutPlanWithAI(params: {
     weeksCount: payload.weeksCount || 1,
     coachSummary: payload.coachSummary || '',
     days: Array.isArray(payload.days) ? payload.days : [],
+    ...(payload.intelligenceMeta ? { intelligenceMeta: payload.intelligenceMeta } : {}),
   };
 }
+
+export async function chatWithAssistantAI(
+  params: AiAssistantChatRequestContract
+): Promise<AiAssistantChatResponseContract> {
+  const payload = await chatWithAssistantApi(params);
+
+  const uid = auth.currentUser?.uid;
+  if (uid && payload.usage) {
+    recordAiScanLog({
+      userId: uid,
+      scanType: 'assistant_chat',
+      model: payload.usage.model,
+      itemCount: payload.draft ? 1 : 0,
+      promptTokens: payload.usage.promptTokens,
+      outputTokens: payload.usage.outputTokens,
+      estimatedCostUsd: payload.usage.estimatedCostUsd,
+      estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
+    }).catch(() => {});
+  }
+  trackEvent('ai_scan', { scanType: 'assistant_chat', hasDraft: Boolean(payload.draft) });
+
+  return {
+    isAiGenerated: true,
+    disclaimer: payload.disclaimer || 'AI-generated, not medical advice',
+    reply: payload.reply,
+    knownFactsUsed: Array.isArray(payload.knownFactsUsed) ? payload.knownFactsUsed : [],
+    ...(payload.estimatesNote ? { estimatesNote: payload.estimatesNote } : {}),
+    missingInfoQuestions: Array.isArray(payload.missingInfoQuestions) ? payload.missingInfoQuestions : [],
+    suggestedFollowUps: Array.isArray(payload.suggestedFollowUps) ? payload.suggestedFollowUps : [],
+    draft: payload.draft ?? null,
+    contextSummary: payload.contextSummary,
+  };
+}
+
+export async function generateDietPlanWithAI(
+  params: DietGenerationRequestPayload
+): Promise<AiGeneratedDietPlan> {
+  const payload = await generateDietPlanApi(params);
+
+  const uid = auth.currentUser?.uid;
+  const itemCount = Array.isArray(payload.days)
+    ? payload.days.reduce((sum, d) => sum + (d.meals?.length || 0), 0)
+    : 0;
+  if (uid && payload.usage) {
+    recordAiScanLog({
+      userId: uid,
+      scanType: 'diet_plan',
+      model: payload.usage.model,
+      itemCount,
+      promptTokens: payload.usage.promptTokens,
+      outputTokens: payload.usage.outputTokens,
+      estimatedCostUsd: payload.usage.estimatedCostUsd,
+      estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
+    }).catch(() => {});
+  }
+  trackEvent('ai_scan', { scanType: 'diet_plan', itemCount });
+
+  return {
+    isAiGenerated: true,
+    disclaimer: payload.disclaimer || 'AI-generated, not medical advice',
+    calorieFloorApplied: payload.calorieFloorApplied,
+    isMinor: payload.isMinor,
+    title: payload.title,
+    targetKcal: payload.targetKcal,
+    targetProtein: payload.targetProtein,
+    targetCarbs: payload.targetCarbs,
+    targetFat: payload.targetFat,
+    targetFiberG: payload.targetFiberG,
+    isVegetarian: Boolean(payload.isVegetarian),
+    days: Array.isArray(payload.days) ? payload.days : [],
+    intelligenceMeta: payload.intelligenceMeta,
+  };
+}
+
+export async function generateTrainerClientIntelligenceWithAI(params: {
+  clientId: string;
+  localDate?: string;
+}): Promise<{
+  brief: TrainerAiClientBrief;
+  report: TrainerClientIntelligenceReport;
+}> {
+  const payload = await generateTrainerClientIntelligenceApi(params);
+
+  const uid = auth.currentUser?.uid;
+  if (uid && payload.usage) {
+    recordAiScanLog({
+      userId: uid,
+      trainerId: payload.usage.trainerId || uid,
+      scanType: 'trainer_client_intelligence',
+      model: payload.usage.model,
+      itemCount: payload.brief?.recommendedCoachingMoves?.length || 1,
+      promptTokens: payload.usage.promptTokens,
+      outputTokens: payload.usage.outputTokens,
+      estimatedCostUsd: payload.usage.estimatedCostUsd,
+      estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
+    }).catch(() => {});
+  }
+  trackEvent('ai_scan', { scanType: 'trainer_client_intelligence', itemCount: 1 });
+
+  return {
+    brief: payload.brief,
+    report: payload.report,
+  };
+}
+
+export async function runTrainerCopilotWithAI(
+  params: TrainerCopilotRequestContract
+): Promise<TrainerCopilotResponseContract> {
+  const payload = await runTrainerCopilotApi(params);
+
+  const uid = auth.currentUser?.uid;
+  if (uid && payload.usage) {
+    recordAiScanLog({
+      userId: uid,
+      trainerId: payload.usage.trainerId || uid,
+      scanType: 'trainer_copilot',
+      model: payload.usage.model,
+      itemCount: payload.draft ? 1 : 0,
+      promptTokens: payload.usage.promptTokens,
+      outputTokens: payload.usage.outputTokens,
+      estimatedCostUsd: payload.usage.estimatedCostUsd,
+      estimatedCostInr: payload.usage.estimatedCostInr,
+      latencyMs: payload.usage.latencyMs,
+      status: payload.usage.status || 'success',
+      quotaConsumed: payload.usage.quotaConsumed,
+    }).catch(() => {});
+  }
+  trackEvent('ai_scan', { scanType: 'trainer_copilot', intent: payload.intent });
+
+  return {
+    isAiGenerated: true,
+    advisoryOnly: true,
+    privateNotesExcluded: true,
+    disclaimer: payload.disclaimer,
+    intent: payload.intent,
+    reply: payload.reply,
+    ...(payload.clientId ? { clientId: payload.clientId } : {}),
+    ...(payload.clientName ? { clientName: payload.clientName } : {}),
+    knownFactsUsed: Array.isArray(payload.knownFactsUsed) ? payload.knownFactsUsed : [],
+    ...(payload.hiddenScopesNotice ? { hiddenScopesNotice: payload.hiddenScopesNotice } : {}),
+    suggestedFollowUps: Array.isArray(payload.suggestedFollowUps) ? payload.suggestedFollowUps : [],
+    draft: payload.draft ?? null,
+  };
+}
+
+export async function generateBulkTrainerPlansWithAI(
+  params: TrainerBulkPlanRequestContract
+): Promise<TrainerBulkPlanResponseContract> {
+  const payload = await generateBulkTrainerPlansApi(params);
+  trackEvent('ai_scan', {
+    scanType: 'trainer_bulk_plans',
+    planKind: payload.planKind,
+    count: payload.drafts.length,
+  });
+  return payload;
+}
+
+export async function runWeeklyAdaptiveCoachingWithAI(
+  params: WeeklyCoachingRunRequestContract = {}
+): Promise<{
+  summary: WeeklySummaryRecord;
+  draftDietPlan: DietPlan | null;
+  draftWorkoutPlan: WorkoutPlan | null;
+  idempotentHit: boolean;
+}> {
+  const payload = await runWeeklyCoachingApi(params);
+  trackEvent('ai_scan', {
+    scanType: 'weekly_adaptive',
+    decision: payload.summary.decision,
+    idempotentHit: payload.idempotentHit,
+  });
+  return payload;
+}
+
+export async function decideWeeklyAdaptiveCoachingWithAI(
+  params: WeeklyCoachingDecideRequestContract
+): Promise<{
+  summary: WeeklySummaryRecord;
+  activatedDietPlan: DietPlan | null;
+  activatedWorkoutPlan: WorkoutPlan | null;
+}> {
+  const payload = await decideWeeklyCoachingApi(params);
+  trackEvent('ai_scan', {
+    scanType: 'weekly_adaptive_decision',
+    action: params.action,
+  });
+  return payload;
+}
+
+
+
+

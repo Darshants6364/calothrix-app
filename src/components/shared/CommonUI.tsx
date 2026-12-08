@@ -12,8 +12,12 @@ import {
   setWaterMlLog,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
-import { AppView, FoodItem, MealSlot } from '../../types/calotrix.ts';
+import { AppView, FoodItem, MealSlot, SmartMealRecommendation } from '../../types/calotrix.ts';
 import { todayDateIso } from '../../utils/image.ts';
+import {
+  estimateFoodFiberG,
+  generateSmartMealRecommendations,
+} from '../../utils/nutritionIntelligence.ts';
 import {
   Avatar,
   CALOTRIX_ICON_SRC,
@@ -157,10 +161,34 @@ export const QuickAddSheet: React.FC<{
     profile,
     firebaseUser,
     selectedDate,
+    mealLogs,
+    savedMeals,
+    recipes,
+    allFoods,
+    dietResolution,
     waterLogs,
     clientLinks,
+    mealSlotConfigs,
     showToast,
   } = useApp();
+
+  const hour = new Date().getHours();
+  const defaultSlot: MealSlot =
+    hour < 11 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 19 ? 'snack' : 'dinner';
+  const [slotOverride, setSlotOverride] = useState<MealSlot | null>(null);
+  const activeSlot: MealSlot = slotOverride || defaultSlot;
+
+  useEffect(() => {
+    if (!quickAddOpen) {
+      setSlotOverride(null);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQuickAddOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [quickAddOpen, setQuickAddOpen]);
 
   if (!quickAddOpen) return null;
 
@@ -170,32 +198,89 @@ export const QuickAddSheet: React.FC<{
     profile?.waterGoalMl
   );
 
-  const handleQuickLogRecent = async (foodName: string) => {
+  const todayLogs = mealLogs.filter((l) => l.logDate === selectedDate && l.status !== 'skipped');
+  const eatenKcal = todayLogs.reduce((s, l) => s + l.calories, 0);
+  const eatenProtein = todayLogs.reduce((s, l) => s + l.protein, 0);
+  const eatenCarbs = todayLogs.reduce((s, l) => s + l.carbs, 0);
+  const eatenFat = todayLogs.reduce((s, l) => s + l.fat, 0);
+  const eatenFiber = todayLogs.reduce(
+    (s, l) =>
+      s +
+      (typeof l.fiber === 'number'
+        ? l.fiber
+        : estimateFoodFiberG({
+            name: l.foodName,
+            servingLabel: l.servingLabel,
+            calories: l.calories,
+            protein: l.protein,
+            carbs: l.carbs,
+            fat: l.fat,
+          })),
+    0
+  );
+
+  const targetKcal = profile?.calorieTarget || 2000;
+  const targetProtein = profile?.proteinTarget || 130;
+  const targetCarbs = profile?.carbsTarget || 220;
+  const targetFat = profile?.fatTarget || 65;
+  const targetFiber = profile?.fiberTargetG || 28;
+
+  const remKcal = Math.max(150, targetKcal - eatenKcal);
+  const remProtein = Math.max(0, targetProtein - eatenProtein);
+  const remCarbs = Math.max(0, targetCarbs - eatenCarbs);
+  const remFat = Math.max(0, targetFat - eatenFat);
+  const remFiber = Math.max(0, Math.round(targetFiber - eatenFiber));
+
+  const smartPicks = generateSmartMealRecommendations({
+    remainingCalories: remKcal,
+    remainingProtein: remProtein,
+    remainingCarbs: remCarbs,
+    remainingFat: remFat,
+    remainingFiber: remFiber,
+    slot: activeSlot,
+    catalogFoods: allFoods.length > 0 ? allFoods : VERIFIED_INDIAN_FOODS,
+    savedMeals,
+    recipes,
+    mealHistory: mealLogs,
+    activeDietPlan: dietResolution.activePlan,
+    preferences: {
+      dietType: profile?.dietType || 'Mixed',
+      foodAllergies: profile?.foodAllergies,
+      dislikedFoods: profile?.dislikedFoods,
+      availableIngredients: profile?.availableIngredients,
+      budgetPreference: profile?.budgetPreference,
+      dailyFoodBudgetInr: profile?.dailyFoodBudgetInr,
+    },
+    limit: 4,
+  });
+
+  const handleQuickLogSmartPick = async (rec: SmartMealRecommendation) => {
     if (!firebaseUser) return;
-    const match =
-      VERIFIED_INDIAN_FOODS.find((f) => f.name.toLowerCase().includes(foodName.toLowerCase())) ||
-      VERIFIED_INDIAN_FOODS[0];
-    const hour = new Date().getHours();
-    const slot: MealSlot = hour < 11 ? 'breakfast' : hour < 15 ? 'lunch' : hour < 19 ? 'snack' : 'dinner';
     try {
       await createMealLog({
         userId: firebaseUser.uid,
         trainerId: activeLink?.trainerId || '',
         sharedWithTrainer: Boolean(activeLink?.shareFood),
         logDate: selectedDate,
-        mealSlot: slot,
-        foodName: match.name,
-        servingLabel: match.servingLabel,
+        mealSlot: activeSlot,
+        matchedFoodId: rec.foodId,
+        foodName: rec.name,
+        servingLabel: rec.servingLabel,
         quantity: 1,
-        calories: match.calories,
-        protein: match.protein,
-        carbs: match.carbs,
-        fat: match.fat,
-        source: 'manual',
+        calories: rec.calories,
+        protein: rec.protein,
+        carbs: rec.carbs,
+        fat: rec.fat,
+        fiber: rec.fiber,
+        preparationState: rec.preparationState,
+        reliabilityLabel: rec.reliabilityLabel,
+        isEstimate: rec.isEstimate,
+        source:
+          rec.kind === 'saved_meal' ? 'saved_meal' : rec.kind === 'recipe' ? 'recipe' : 'manual',
         status: 'logged',
       });
       setQuickAddOpen(false);
-      showToast(`Logged ${match.name} (${match.calories} kcal)`, 'success');
+      showToast(`Logged ${rec.name} (${rec.calories} kcal · ${rec.protein}g P)`, 'success');
     } catch {
       showToast('Could not log item.', 'error');
     }
@@ -317,18 +402,48 @@ export const QuickAddSheet: React.FC<{
         </div>
 
         <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
-          <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-            Quick log Indian staples
-          </span>
-          <div className="flex flex-wrap gap-gutter-sm">
-            {['Poha', 'Toor Dal', 'Roti', 'Banana', 'Curd', 'Paneer'].map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => handleQuickLogRecent(chip)}
-                className="min-h-[36px] px-gutter-md py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md hover:border-light-primary dark:hover:border-dark-primary"
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-label-md font-semibold text-light-text-secondary dark:text-dark-text-secondary">
+                Smart picks
+              </span>
+              <select
+                value={activeSlot}
+                onChange={(e) => setSlotOverride(e.target.value as MealSlot)}
+                aria-label="Meal slot for smart picks"
+                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-0.5 text-label-sm font-medium capitalize"
               >
-                + {chip}
+                {mealSlotConfigs.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
+              Rem {Math.max(0, targetKcal - eatenKcal)} kcal · {remProtein}g P · {remFiber}g fib
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-gutter-sm">
+            {smartPicks.map((rec) => (
+              <button
+                key={rec.id}
+                type="button"
+                onClick={() => handleQuickLogSmartPick(rec)}
+                className="text-left p-2.5 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border hover:border-light-primary dark:hover:border-dark-primary flex flex-col gap-0.5"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-label-md font-semibold truncate">{rec.name}</span>
+                  <span className="text-[10px] font-medium text-light-primary-text dark:text-dark-primary-text shrink-0">
+                    + Log
+                  </span>
+                </div>
+                <span className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
+                  {rec.calories} kcal · {rec.protein}g P · {rec.fiber}g fib
+                </span>
+                <span className="text-[10px] text-light-text-muted dark:text-dark-text-muted truncate">
+                  {rec.reasons[0] || rec.servingLabel}
+                </span>
               </button>
             ))}
           </div>
@@ -355,6 +470,15 @@ export const LogWeightModal: React.FC<{ open: boolean; onClose: () => void }> = 
   const [weight, setWeight] = useState(String(profile?.weightKg || 70));
   const [waist, setWaist] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -470,6 +594,15 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
   const [mCarbs, setMCarbs] = useState('');
   const [mFat, setMFat] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -835,6 +968,15 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
   } = useApp();
   const [open, setOpen] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
   const handleMarkAll = async () => {
     if (!firebaseUser) return;
     const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
@@ -849,11 +991,12 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={`Notifications (${unreadNotificationCount} unread)`}
-        className="relative w-10 h-10 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+        aria-expanded={open}
+        className="relative w-11 h-11 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
       >
         <Icon name="notifications" className="text-[20px]" />
         {unreadNotificationCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
             {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
           </span>
         )}
@@ -862,7 +1005,11 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border shadow-xl z-50 flex flex-col overflow-hidden">
+          <div
+            role="dialog"
+            aria-label="Notifications"
+            className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border shadow-xl z-50 flex flex-col overflow-hidden"
+          >
             <div className="px-3.5 py-2.5 border-b border-light-border dark:border-dark-border flex items-center justify-between gap-2">
               <span className="font-headline text-title-md">Notifications</span>
               {unreadNotificationCount > 0 && (
@@ -903,7 +1050,9 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
                         {n.category}
                       </span>
                       {!n.read && (
-                        <span className="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" />
+                        <span className="px-1.5 py-0.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold shrink-0">
+                          New
+                        </span>
                       )}
                     </div>
                     <p className="text-label-md font-semibold">{n.title}</p>
@@ -923,7 +1072,7 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
                     (profile?.activeMode === 'trainer' ? 'trainer_settings' : 'client_settings')
                 );
               }}
-              className="px-3.5 py-2 border-t border-light-border dark:border-dark-border bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-text-secondary dark:text-dark-text-secondary text-center hover:text-light-text dark:hover:text-dark-text"
+              className="px-3.5 py-2.5 border-t border-light-border dark:border-dark-border bg-light-surface-raised dark:bg-dark-surface-raised text-label-sm text-light-text-secondary dark:text-dark-text-secondary text-center hover:text-light-text dark:hover:text-dark-text"
             >
               In-app notifications · Manage categories in Settings
             </button>
@@ -934,3 +1083,153 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
   );
 };
 
+export const ConfirmDialog: React.FC<{
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'danger' | 'primary';
+  busy?: boolean;
+  onConfirm: () => void | Promise<void>;
+  onCancel: () => void;
+}> = ({
+  open,
+  title,
+  description,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'danger',
+  busy = false,
+  onConfirm,
+  onCancel,
+}) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onCancel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, busy, onCancel]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
+        className="w-full max-w-sm rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg shadow-xl flex flex-col gap-3"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h2 id="confirm-dialog-title" className="font-headline text-title-md">
+            {title}
+          </h2>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            aria-label="Close dialog"
+            className="min-w-[44px] min-h-[44px] -mt-2 -mr-2 rounded-md inline-flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised"
+          >
+            <Icon name="close" className="text-[20px]" />
+          </button>
+        </div>
+        <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary">
+          {description}
+        </p>
+        <div className="grid grid-cols-2 gap-2 pt-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="min-h-[44px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold disabled:opacity-50"
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onConfirm()}
+            className={`min-h-[44px] rounded-md text-label-md font-semibold disabled:opacity-50 ${
+              tone === 'danger'
+                ? 'bg-light-error dark:bg-dark-error text-white'
+                : 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+            }`}
+          >
+            {busy ? 'Working...' : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const EmptyState: React.FC<{
+  icon: string;
+  title: string;
+  description: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  secondaryLabel?: string;
+  onSecondaryAction?: () => void;
+}> = ({ icon, title, description, actionLabel, onAction, secondaryLabel, onSecondaryAction }) => (
+  <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg text-center flex flex-col items-center gap-2.5">
+    <div className="w-11 h-11 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center text-light-primary-text dark:text-dark-primary-text">
+      <Icon name={icon} className="text-[22px]" />
+    </div>
+    <h3 className="font-headline text-title-md">{title}</h3>
+    <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary max-w-sm">
+      {description}
+    </p>
+    {(actionLabel || secondaryLabel) && (
+      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+        {actionLabel && onAction && (
+          <button
+            type="button"
+            onClick={onAction}
+            className="min-h-[44px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+          >
+            {actionLabel}
+          </button>
+        )}
+        {secondaryLabel && onSecondaryAction && (
+          <button
+            type="button"
+            onClick={onSecondaryAction}
+            className="min-h-[44px] px-4 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold"
+          >
+            {secondaryLabel}
+          </button>
+        )}
+      </div>
+    )}
+  </div>
+);
+
+export const PageLoadingSkeleton: React.FC<{ label?: string }> = ({
+  label = 'Loading view...',
+}) => (
+  <div
+    role="status"
+    aria-label={label}
+    className="min-h-screen bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text p-gutter-md"
+  >
+    <div className="max-w-3xl mx-auto flex flex-col gap-gutter-md">
+      <div className="h-12 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border" />
+      <div className="h-36 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border" />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+        <div className="h-28 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border" />
+        <div className="h-28 rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border" />
+      </div>
+      <span className="sr-only">{label}</span>
+    </div>
+  </div>
+);

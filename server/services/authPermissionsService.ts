@@ -14,7 +14,9 @@ import {
   parseFirestoreBool,
   parseFirestoreInt,
   parseFirestoreString,
+  parseFirestoreTimestampIso,
 } from '../config/firebaseRest.ts';
+import { evaluateEntitlements } from './billingService.ts';
 
 export { type AuthRequest };
 export const requireAuth = baseRequireAuth;
@@ -74,9 +76,21 @@ export async function readCallerSafetyProfile(
     const doc = await fetchFirestoreDocRest('users', uid, authHeader);
     if (!doc.exists) return defaults;
     const f = doc.fields;
+    const evaluated = evaluateEntitlements({
+      profile: {
+        uid,
+        isPro: parseFirestoreBool(f.isPro) === true,
+        proPlan: (parseFirestoreString(f.proPlan) as 'free' | 'monthly' | 'yearly') || 'free',
+        proTrialUsed: parseFirestoreBool(f.proTrialUsed) === true,
+        proTrialExpiresAt: parseFirestoreTimestampIso(f.proTrialExpiresAt) || undefined,
+        proPaymentRef: parseFirestoreString(f.proPaymentRef) || undefined,
+        proPlanSource: (parseFirestoreString(f.proPlanSource) as 'trial' | 'razorpay' | 'admin' | 'trainer_perks') || undefined,
+        activeTrainerId: parseFirestoreString(f.activeTrainerId) || undefined,
+      },
+    });
     const validated = validateUserFitnessProfile({
       uid,
-      isPro: parseFirestoreBool(f.isPro) === true,
+      isPro: evaluated.isPro,
       sex: parseFirestoreString(f.sex) || 'other',
       birthYear: parseFirestoreInt(f.birthYear),
       calorieTarget: parseFirestoreInt(f.calorieTarget),

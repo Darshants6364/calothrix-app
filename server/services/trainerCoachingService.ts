@@ -1,14 +1,36 @@
+import { Type } from '@google/genai';
 import {
   validateInviteAcceptRequest,
+  validateTrainerAiBriefResponse,
+  validateTrainerClientIntelligenceRequest,
   type InviteValidateRequestContract,
   type ShareScope,
 } from '../../src/shared/contracts/index.ts';
+import type {
+  ChatThread,
+  DailyAdherence,
+  DietPlan,
+  MealLog,
+  ProgressLog,
+  TrainerAiClientBrief,
+  TrainerClientIntelligenceReport,
+  TrainerLink,
+  WeeklyCheckIn,
+  WorkoutPlan,
+  WorkoutSession,
+} from '../../src/types/calotrix.ts';
+import { buildTrainerClientIntelligence } from '../../src/utils/trainerIntelligence.ts';
+import { executeStructuredAiTask } from '../ai/orchestrator.ts';
+import { AI_PROMPT_VERSIONS, buildTrainerClientIntelligencePrompt } from '../ai/prompts.ts';
 import {
   commitFirestoreWritesRest,
+  decodeFirestoreFields,
   fetchFirestoreDocRest,
   firestoreDocResourceName,
   isSafeDocId,
   parseFirestoreString,
+  runFirestoreQueryRest,
+  type FirestoreFields,
 } from '../config/firebaseRest.ts';
 import { checkUserRateLimit } from './aiUsageService.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
@@ -526,3 +548,349 @@ export async function authorizeTrainerClientAccess(params: {
     },
   };
 }
+
+function docNameToId(name?: string): string {
+  if (!name) return '';
+  const idx = name.lastIndexOf('/');
+  return idx >= 0 ? name.slice(idx + 1) : name;
+}
+
+function queryFieldEq(fieldPath: string, value: string | boolean) {
+  return {
+    fieldFilter: {
+      field: { fieldPath },
+      op: 'EQUAL',
+      value: typeof value === 'boolean' ? { booleanValue: value } : { stringValue: value },
+    },
+  };
+}
+
+async function queryTrainerScopedDocs<T>(params: {
+  collectionId: string;
+  filters: Array<Record<string, unknown>>;
+  limit?: number;
+  authHeader: string;
+}): Promise<T[]> {
+  try {
+    const rows = await runFirestoreQueryRest(
+      {
+        from: [{ collectionId: params.collectionId }],
+        where:
+          params.filters.length === 1
+            ? params.filters[0]
+            : { compositeFilter: { op: 'AND', filters: params.filters } },
+        limit: params.limit || 180,
+      },
+      params.authHeader
+    );
+    return rows
+      .filter((r) => Boolean(r.document?.fields))
+      .map((r) => ({
+        id: docNameToId(r.document?.name),
+        ...decodeFirestoreFields(r.document?.fields as FirestoreFields),
+      })) as T[];
+  } catch {
+    return [];
+  }
+}
+
+export function formatTrainerIntelligencePromptInputs(report: TrainerClientIntelligenceReport, chatThread: ChatThread | null) {
+  const s = report.sections;
+  const deterministicSummaryBlock = [
+    `- Current Status (${s.currentStatus.periodLabel}): ${s.currentStatus.summary}`,
+    `- Nutrition Adherence (${s.nutritionAdherence.periodLabel}): ${s.nutritionAdherence.summary}`,
+    `- Workout Adherence (${s.workoutAdherence.periodLabel}): ${s.workoutAdherence.summary}`,
+    `- Weight & Measurements (${s.weightMeasurementTrends.periodLabel}): ${s.weightMeasurementTrends.summary}`,
+    `- Strength Progression (${s.strengthProgression.periodLabel}): ${s.strengthProgression.summary}`,
+    `- Recovery Observations (${s.recoveryObservations.periodLabel}): ${s.recoveryObservations.summary}`,
+    `- Positive Developments: ${s.positiveDevelopments.items.join(' | ') || s.positiveDevelopments.summary}`,
+    `- Potential Problems: ${s.potentialProblems.items.join(' | ') || s.potentialProblems.summary}`,
+  ].join('\n');
+
+  const c = report.comparisons;
+  const comparisonsBlock = [
+    `- This 7d (${c.thisWeekVsLastWeek.periodCurrentLabel}) vs Prior 7d (${c.thisWeekVsLastWeek.periodPreviousLabel}): workouts ${c.thisWeekVsLastWeek.workoutsCurrent ?? 'hidden'} vs ${c.thisWeekVsLastWeek.workoutsPrevious ?? 'hidden'}; volume ${c.thisWeekVsLastWeek.volumeCurrentKg ?? 'hidden'} kg vs ${c.thisWeekVsLastWeek.volumePreviousKg ?? 'hidden'} kg; food days ${c.thisWeekVsLastWeek.foodLoggedDaysCurrent ?? 'hidden'} vs ${c.thisWeekVsLastWeek.foodLoggedDaysPrevious ?? 'hidden'}.`,
+    `- Last 28d (${c.last28VsPrevious28.periodCurrentLabel}) vs Prior 28d (${c.last28VsPrevious28.periodPreviousLabel}): baseline available=${c.last28VsPrevious28.hasPriorBaseline}; workouts ${c.last28VsPrevious28.workoutsCurrent ?? 'hidden'} vs ${c.last28VsPrevious28.workoutsPrevious ?? 'hidden'}.`,
+    `- Workout Plan Comparison: ${c.workoutPlanComparison.summary}`,
+    `- Nutrition vs Targets: ${c.nutritionVsTargets.summary}`,
+    `- Weight & Measurements: ${c.weightAndMeasurements.summary}`,
+  ].join('\n');
+
+  const recentChatSnippet = chatThread
+    ? `${chatThread.unreadForTrainer || 0} unread for trainer${chatThread.lastMessage ? `; lastMessage: "${chatThread.lastMessage.slice(0, 120)}"` : ''}`
+    : undefined;
+
+  return {
+    deterministicSummaryBlock,
+    comparisonsBlock,
+    recentChatSnippet,
+  };
+}
+
+export interface TrainerIntelligenceServiceDeps {
+  verifyAccess?: typeof verifyTrainerClientRelationship;
+  fetchDoc?: typeof fetchFirestoreDocRest;
+  queryDocs?: typeof queryTrainerScopedDocs;
+  executeAi?: typeof executeStructuredAiTask;
+}
+
+export async function generateTrainerClientIntelligence(params: {
+  trainerUid: string;
+  authHeader?: string;
+  body: unknown;
+  deps?: TrainerIntelligenceServiceDeps;
+}) {
+  const reqVal = validateTrainerClientIntelligenceRequest(params.body);
+  if (!reqVal.ok) {
+    return { statusCode: 400, body: { error: reqVal.error } };
+  }
+  if (!params.authHeader) {
+    return { statusCode: 401, body: { error: 'Authentication required.' } };
+  }
+
+  const verifyAccess = params.deps?.verifyAccess || verifyTrainerClientRelationship;
+  const fetchDoc = params.deps?.fetchDoc || fetchFirestoreDocRest;
+  const queryDocs = params.deps?.queryDocs || queryTrainerScopedDocs;
+  const executeAi: typeof executeStructuredAiTask = params.deps?.executeAi || executeStructuredAiTask;
+
+  const clientId = reqVal.data.clientId;
+  const todayIso = reqVal.data.localDate || todayIsoUtc();
+
+  const access = await verifyAccess({
+    trainerId: params.trainerUid,
+    clientId,
+    authHeader: params.authHeader,
+  });
+
+  if (!access.allowed || !access.linkId || !access.sharing) {
+    return {
+      statusCode: 403,
+      body: {
+        error: 'Active trainer-client relationship is required for AI client intelligence.',
+        reason: access.reason || 'not_linked',
+      },
+    };
+  }
+
+  const linkDoc = await fetchDoc('trainerLinks', access.linkId, params.authHeader).catch(() => ({
+    exists: false,
+    fields: {} as FirestoreFields,
+  }));
+  const linkDecoded = linkDoc.exists ? decodeFirestoreFields(linkDoc.fields) : {};
+  const link: TrainerLink = {
+    id: access.linkId,
+    trainerId: params.trainerUid,
+    trainerName: String(linkDecoded.trainerName || 'Trainer'),
+    clientId,
+    clientName: String(linkDecoded.clientName || 'Client'),
+    clientGoal: typeof linkDecoded.clientGoal === 'string' ? linkDecoded.clientGoal : 'General fitness',
+    status: 'active',
+    shareFood: access.sharing.shareFood,
+    shareWorkouts: access.sharing.shareWorkouts,
+    shareWeight: access.sharing.shareWeight,
+    sharePhotos: access.sharing.sharePhotos,
+    dismissedAlerts: Array.isArray(linkDecoded.dismissedAlerts)
+      ? (linkDecoded.dismissedAlerts as string[])
+      : [],
+  };
+
+  // Query ONLY client-shared collections permitted by sharing toggles.
+  // PRIVACY INVARIANT: private trainerNotes are NEVER queried or included in AI prompts.
+  const [meals, workouts, progressLogs, checkIns, adherence, workoutPlans, dietPlans, chatThreads] =
+    await Promise.all([
+      link.shareFood
+        ? queryDocs<MealLog>({
+            collectionId: 'mealLogs',
+            filters: [
+              queryFieldEq('userId', clientId),
+              queryFieldEq('trainerId', params.trainerUid),
+              queryFieldEq('sharedWithTrainer', true),
+            ],
+            limit: 180,
+            authHeader: params.authHeader,
+          })
+        : Promise.resolve([]),
+      link.shareWorkouts
+        ? queryDocs<WorkoutSession>({
+            collectionId: 'workoutSessions',
+            filters: [
+              queryFieldEq('userId', clientId),
+              queryFieldEq('trainerId', params.trainerUid),
+              queryFieldEq('sharedWithTrainer', true),
+            ],
+            limit: 90,
+            authHeader: params.authHeader,
+          })
+        : Promise.resolve([]),
+      link.shareWeight
+        ? queryDocs<ProgressLog>({
+            collectionId: 'progressLogs',
+            filters: [
+              queryFieldEq('userId', clientId),
+              queryFieldEq('trainerId', params.trainerUid),
+              queryFieldEq('sharedWithTrainer', true),
+            ],
+            limit: 90,
+            authHeader: params.authHeader,
+          })
+        : Promise.resolve([]),
+      link.shareWeight || link.sharePhotos
+        ? queryDocs<WeeklyCheckIn>({
+            collectionId: 'weeklyCheckIns',
+            filters: [
+              queryFieldEq('userId', clientId),
+              queryFieldEq('trainerId', params.trainerUid),
+              queryFieldEq('sharedWithTrainer', true),
+            ],
+            limit: 20,
+            authHeader: params.authHeader,
+          })
+        : Promise.resolve([]),
+      link.shareFood || link.shareWorkouts
+        ? queryDocs<DailyAdherence>({
+            collectionId: 'dailyAdherence',
+            filters: [
+              queryFieldEq('userId', clientId),
+              queryFieldEq('trainerId', params.trainerUid),
+              queryFieldEq('sharedWithTrainer', true),
+            ],
+            limit: 60,
+            authHeader: params.authHeader,
+          })
+        : Promise.resolve([]),
+      queryDocs<WorkoutPlan>({
+        collectionId: 'workoutPlans',
+        filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('clientId', clientId)],
+        limit: 15,
+        authHeader: params.authHeader,
+      }),
+      queryDocs<DietPlan>({
+        collectionId: 'dietPlans',
+        filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('clientId', clientId)],
+        limit: 15,
+        authHeader: params.authHeader,
+      }),
+      queryDocs<ChatThread>({
+        collectionId: 'chatThreads',
+        filters: [queryFieldEq('trainerId', params.trainerUid), queryFieldEq('clientId', clientId)],
+        limit: 2,
+        authHeader: params.authHeader,
+      }),
+    ]);
+
+  const report = buildTrainerClientIntelligence({
+    link,
+    meals,
+    workouts,
+    progressLogs,
+    checkIns,
+    adherence,
+    workoutPlans,
+    dietPlans,
+    chatThreads,
+    todayIso,
+  });
+
+  const sharedScopesUsed = [
+    link.shareFood && 'food',
+    link.shareWorkouts && 'workouts',
+    link.shareWeight && 'weight',
+    link.sharePhotos && 'photos',
+  ].filter(Boolean) as string[];
+
+  const promptInputs = formatTrainerIntelligencePromptInputs(report, chatThreads[0] || null);
+  const prompt = buildTrainerClientIntelligencePrompt({
+    clientName: report.clientName,
+    clientGoal: report.clientGoal,
+    todayIso,
+    sharedScopes: sharedScopesUsed,
+    hiddenScopes: report.hiddenScopes,
+    deterministicSummaryBlock: promptInputs.deterministicSummaryBlock,
+    comparisonsBlock: promptInputs.comparisonsBlock,
+    missingDataNotices: report.missingDataSummary,
+    recentChatSnippet: promptInputs.recentChatSnippet,
+  });
+
+  const aiResult = await executeAi({
+    task: 'trainer_client_intelligence',
+    uid: params.trainerUid,
+    trainerId: params.trainerUid,
+    targetUserId: clientId,
+    authHeader: params.authHeader,
+    promptVersion: AI_PROMPT_VERSIONS.trainer_client_intelligence,
+    enforceWeeklyQuota: false,
+    rateLimit: {
+      bucketPrefix: 'trainer_client_intel',
+      maxRequests: 20,
+      windowMs: 60_000,
+      limitMessage: (sec) => `Please wait ${sec}s before generating another client brief.`,
+    },
+    fallbackErrorMessage: 'Could not generate AI Client Intelligence brief right now.',
+    buildRequest: ({ ai, modelName }) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: prompt.text,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.3,
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+              executiveSummary: { type: Type.STRING },
+              keyEvidencePoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+              recommendedCoachingMoves: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    detail: { type: Type.STRING },
+                    periodAndEvidence: { type: Type.STRING },
+                  },
+                  required: ['title', 'detail', 'periodAndEvidence'],
+                },
+              },
+              suggestedFollowUpMessages: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: [
+              'headline',
+              'executiveSummary',
+              'keyEvidencePoints',
+              'recommendedCoachingMoves',
+              'suggestedFollowUpMessages',
+            ],
+          },
+        },
+      }),
+    validateAndTransform: (rawParsed) => validateTrainerAiBriefResponse(rawParsed),
+  });
+
+  const aiBrief: TrainerAiClientBrief = {
+    isAiGenerated: true,
+    advisoryOnly: true,
+    privateNotesExcluded: true,
+    disclaimer:
+      'AI coaching suggestions only — generated exclusively from client-shared data (private trainer notes excluded). Trainer makes all final coaching decisions.',
+    clientId,
+    generatedAt: new Date().toISOString(),
+    headline: aiResult.data.headline,
+    executiveSummary: aiResult.data.executiveSummary,
+    sharedScopesUsed,
+    hiddenScopes: report.hiddenScopes,
+    missingDataNotices: report.missingDataSummary,
+    keyEvidencePoints: aiResult.data.keyEvidencePoints,
+    recommendedCoachingMoves: aiResult.data.recommendedCoachingMoves,
+    suggestedFollowUpMessages: aiResult.data.suggestedFollowUpMessages,
+  };
+
+  return {
+    statusCode: 200,
+    body: {
+      brief: aiBrief,
+      report,
+      usage: aiResult.usage,
+    },
+  };
+}
+

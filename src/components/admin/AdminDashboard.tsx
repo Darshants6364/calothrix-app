@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import { useAdminCatalog } from '../../hooks/index.ts';
 import type { FoodItem } from '../../types/calotrix.ts';
-import { CalotrixLogo, Icon } from '../shared/CommonUI.tsx';
+import { CalotrixLogo, Icon, PageLoadingSkeleton } from '../shared/CommonUI.tsx';
 import {
   AdminExerciseCatalogPanel,
   AdminFoodDbPanel,
@@ -49,6 +49,8 @@ export const AdminDashboard: React.FC = () => {
     trainersSummary,
     aiUsagePerUserDay,
     unmatchedReport,
+    serverTelemetry,
+    systemHealth,
   } = useAdminCatalog();
 
   const navigateHome = () => {
@@ -178,9 +180,7 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {loading ? (
-          <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-8 text-center text-body-md text-light-text-secondary dark:text-dark-text-secondary">
-            Loading admin workspace...
-          </div>
+          <PageLoadingSkeleton label="Loading admin console..." />
         ) : (
           <>
             {tab === 'users' && <AdminUsersPanel users={users} />}
@@ -212,7 +212,12 @@ export const AdminDashboard: React.FC = () => {
               />
             )}
             {tab === 'ai_usage' && (
-              <AdminAiUsagePanel aiScans={aiScans} aiUsagePerUserDay={aiUsagePerUserDay} />
+              <AdminAiUsagePanel
+                aiScans={aiScans}
+                aiUsagePerUserDay={aiUsagePerUserDay}
+                serverTelemetry={serverTelemetry}
+                systemHealth={systemHealth}
+              />
             )}
             {tab === 'unmatched' && (
               <AdminUnmatchedFoodsPanel

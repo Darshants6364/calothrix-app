@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ConfirmationResult,
   createUserWithEmailAndPassword,
@@ -14,7 +22,7 @@ import {
   updateProfile,
   User,
 } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   appleAuthProvider,
   auth,
@@ -25,6 +33,9 @@ import {
 } from '../lib/firebase.ts';
 import { captureError, identifyUser, resetAnalyticsUser, trackEvent } from '../lib/analytics.ts';
 import {
+  AiAssistantLaunchConfig,
+  AiAssistantThread,
+  AiGeneratedDietPlan,
   AiGeneratedWorkoutPlan,
   AppearanceMode,
   AppNotification,
@@ -34,25 +45,42 @@ import {
   DailyAdherence,
   DEFAULT_MEAL_SLOTS,
   DEFAULT_NOTIFICATION_PREFS,
+  DEFAULT_TRAINER_PRIORITY_CONFIG,
+  DietGenerationRequestPayload,
   DietPlan,
   ExerciseDef,
   FoodItem,
   MealLog,
   MealSlotConfig,
   NotificationCategory,
+  NutritionIntelligenceReport,
   PendingInvite,
+  PlanRevisionRecord,
   ProgressLog,
   Recipe,
   SavedMeal,
+  TrainerAttentionSignal,
+  TrainerClientIntelligenceReport,
+  TrainerCopilotDietDraftPayload,
+  TrainerCopilotLaunchConfig,
+  TrainerCopilotWorkoutDraftPayload,
+  TrainerEditPermission,
   TrainerLink,
   TrainerNote,
+  TrainerPriorityConfig,
   UserPrivateInfo,
   UserProfile,
   WaterLog,
+  WeeklyAdaptationJobRecord,
   WeeklyCheckIn,
+  WeeklySummaryRecord,
   WorkoutPlan,
   WorkoutSession,
 } from '../types/calotrix.ts';
+import type {
+  WeeklyCoachingDecideRequestContract,
+  WeeklyCoachingRunRequestContract,
+} from '../shared/contracts/index.ts';
 import {
   acceptDpdpConsent,
   acceptInvitation,
@@ -63,15 +91,25 @@ import {
   deleteAllUserAccountData,
   fetchUserDocuments,
   publishTrainerCode,
+  saveDietPlan,
   saveWorkoutPlan,
   saveWorkoutSession,
   updateUserProfile,
 } from '../services/firestoreService.ts';
-import { generateWorkoutPlanWithAI } from '../services/aiService.ts';
+import {
+  decideWeeklyAdaptiveCoachingWithAI,
+  generateDietPlanWithAI,
+  generateWorkoutPlanWithAI,
+  runWeeklyAdaptiveCoachingWithAI,
+} from '../services/aiService.ts';
 import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
 import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
 import { CALCULATION_VERSION, calculateNutritionPlan } from '../utils/nutritionCalculator.ts';
+import {
+  analyzeNutritionIntelligence,
+  resolveEffectiveDietPlan,
+} from '../utils/nutritionIntelligence.ts';
 import {
   clearOnboardingDraft,
   loadOnboardingDraft,
@@ -83,6 +121,10 @@ import {
   deriveDefaultTrainingPlace,
   getWeeklyWorkoutPlanStatus,
 } from '../utils/workoutProgress.ts';
+import {
+  buildTrainerAttentionQueue,
+  normalizeTrainerPriorityConfig,
+} from '../utils/trainerIntelligence.ts';
 
 interface ToastState {
   id: string;
@@ -113,6 +155,9 @@ interface AppContextValue {
   selectedExercise: ExerciseDef | null;
   setSelectedExercise: (e: ExerciseDef | null) => void;
   activeWorkoutPlan: WorkoutPlan | null;
+  editingWorkoutPlan: WorkoutPlan | null;
+  setEditingWorkoutPlan: (plan: WorkoutPlan | null) => void;
+  openPlanBuilder: (plan?: WorkoutPlan | null) => void;
   selectedPlanDayIndex: number;
   setSelectedPlanDayIndex: (idx: number) => void;
   autoGeneratingWorkoutPlan: boolean;
@@ -128,6 +173,19 @@ interface AppContextValue {
     silent?: boolean;
     checkMode?: 'initial' | 'sunday_check' | 'manual_refresh';
   }) => Promise<AiGeneratedWorkoutPlan | null>;
+  dietResolution: {
+    activePlan: DietPlan | null;
+    isTrainerAssigned: boolean;
+    editPermission: TrainerEditPermission;
+    trainerOverrodeIndividualPlans: boolean;
+    individualPlans: DietPlan[];
+  };
+  nutritionReport: NutritionIntelligenceReport;
+  generatingDietPlan: boolean;
+  lastAiGeneratedDietPlan: AiGeneratedDietPlan | null;
+  generateAndActivateAiDietPlan: (
+    req: DietGenerationRequestPayload
+  ) => Promise<{ plan: AiGeneratedDietPlan; savedAsDraftDueToTrainerLock: boolean } | null>;
   selectedClientLink: TrainerLink | null;
   setSelectedClientLink: (link: TrainerLink | null) => void;
   importedDraftText: string;
@@ -178,11 +236,20 @@ interface AppContextValue {
   chatThreads: ChatThread[];
   pendingInvites: PendingInvite[];
   commissionEntries: CommissionEntry[];
+  aiAssistantThreads: AiAssistantThread[];
+  aiLaunchConfig: AiAssistantLaunchConfig | null;
+  setAiLaunchConfig: (cfg: AiAssistantLaunchConfig | null) => void;
+  openAiAssistant: (config?: AiAssistantLaunchConfig) => void;
   trainerSharedMeals: MealLog[];
   trainerSharedWorkouts: WorkoutSession[];
   trainerSharedProgress: ProgressLog[];
   trainerSharedCheckIns: WeeklyCheckIn[];
   trainerSharedAdherence: DailyAdherence[];
+  trainerPriorityConfig: TrainerPriorityConfig;
+  setTrainerPriorityConfig: (cfg: TrainerPriorityConfig) => void;
+  trainerAttentionQueue: TrainerAttentionSignal[];
+  trainerReportsByClientId: Map<string, TrainerClientIntelligenceReport>;
+  getTrainerClientIntelligence: (clientId: string) => TrainerClientIntelligenceReport | null;
   notifications: AppNotification[];
   unreadNotificationCount: number;
   pendingCoachParam: string;
@@ -192,6 +259,35 @@ interface AppContextValue {
   updateOnboardingDraft: (patch: Partial<OnboardingDraft>) => void;
   resetOnboardingDraft: () => void;
   completeSelfOnboarding: () => Promise<void>;
+  trainerCopilotLaunch: TrainerCopilotLaunchConfig | null;
+  setTrainerCopilotLaunch: (cfg: TrainerCopilotLaunchConfig | null) => void;
+  openTrainerCopilot: (config?: TrainerCopilotLaunchConfig) => void;
+  builderDietPreset: TrainerCopilotDietDraftPayload | null;
+  setBuilderDietPreset: (preset: TrainerCopilotDietDraftPayload | null) => void;
+  builderWorkoutPreset: TrainerCopilotWorkoutDraftPayload | null;
+  setBuilderWorkoutPreset: (preset: TrainerCopilotWorkoutDraftPayload | null) => void;
+  weeklySummaries: WeeklySummaryRecord[];
+  planRevisions: PlanRevisionRecord[];
+  weeklyAdaptationJobs: WeeklyAdaptationJobRecord[];
+  trainerSharedWeeklySummaries: WeeklySummaryRecord[];
+  trainerClientPlanRevisions: PlanRevisionRecord[];
+  weeklyCoachingRunning: boolean;
+  weeklyCoachingDeciding: boolean;
+  runWeeklyCoachingEvaluation: (
+    options?: WeeklyCoachingRunRequestContract & { silent?: boolean }
+  ) => Promise<{
+    summary: WeeklySummaryRecord;
+    draftDietPlan: DietPlan | null;
+    draftWorkoutPlan: WorkoutPlan | null;
+    idempotentHit: boolean;
+  } | null>;
+  decideWeeklyCoachingProposal: (
+    params: WeeklyCoachingDecideRequestContract & { silent?: boolean }
+  ) => Promise<{
+    summary: WeeklySummaryRecord;
+    activatedDietPlan: DietPlan | null;
+    activatedWorkoutPlan: WorkoutPlan | null;
+  } | null>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -288,6 +384,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<ExerciseDef | null>(EXERCISE_LIBRARY[0]);
   const [selectedPlanDayIndex, setSelectedPlanDayIndex] = useState<number>(0);
+  const [editingWorkoutPlan, setEditingWorkoutPlan] = useState<WorkoutPlan | null>(null);
   const [selectedClientLink, setSelectedClientLink] = useState<TrainerLink | null>(null);
   const [importedDraftText, setImportedDraftText] = useState('');
   const [importedPlanDraft, setImportedPlanDraft] =
@@ -326,6 +423,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [bookmarkedRecipeIds, setBookmarkedRecipeIds] = useState<string[]>([]);
   const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([]);
   const [dietPlans, setDietPlans] = useState<DietPlan[]>([]);
+  const [generatingDietPlan, setGeneratingDietPlan] = useState(false);
+  const [lastAiGeneratedDietPlan, setLastAiGeneratedDietPlan] =
+    useState<AiGeneratedDietPlan | null>(null);
   const [workoutSessions, setWorkoutSessions] = useState<WorkoutSession[]>([]);
   const [progressLogs, setProgressLogs] = useState<ProgressLog[]>([]);
   const [weeklyCheckIns, setWeeklyCheckIns] = useState<WeeklyCheckIn[]>([]);
@@ -336,11 +436,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [commissionEntries, setCommissionEntries] = useState<CommissionEntry[]>([]);
+  const [aiAssistantThreads, setAiAssistantThreads] = useState<AiAssistantThread[]>([]);
+  const [aiLaunchConfig, setAiLaunchConfig] = useState<AiAssistantLaunchConfig | null>(null);
   const [trainerSharedMeals, setTrainerSharedMeals] = useState<MealLog[]>([]);
   const [trainerSharedWorkouts, setTrainerSharedWorkouts] = useState<WorkoutSession[]>([]);
   const [trainerSharedProgress, setTrainerSharedProgress] = useState<ProgressLog[]>([]);
   const [trainerSharedCheckIns, setTrainerSharedCheckIns] = useState<WeeklyCheckIn[]>([]);
   const [trainerSharedAdherence, setTrainerSharedAdherence] = useState<DailyAdherence[]>([]);
+  const [trainerPriorityConfig, setTrainerPriorityConfigState] = useState<TrainerPriorityConfig>(
+    () => ({ ...DEFAULT_TRAINER_PRIORITY_CONFIG })
+  );
   const [rawNotifications, setRawNotifications] = useState<AppNotification[]>([]);
   const [ownWorkoutPlansLoaded, setOwnWorkoutPlansLoaded] = useState(false);
   const [autoGeneratingWorkoutPlan, setAutoGeneratingWorkoutPlan] = useState(false);
@@ -354,6 +459,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   } | null>(null);
   const weeklyPlanInFlightRef = useRef<Promise<AiGeneratedWorkoutPlan | null> | null>(null);
   const autoTriggeredWeekRef = useRef<string>('');
+  const [weeklySummaries, setWeeklySummaries] = useState<WeeklySummaryRecord[]>([]);
+  const [planRevisions, setPlanRevisions] = useState<PlanRevisionRecord[]>([]);
+  const [weeklyAdaptationJobs, setWeeklyAdaptationJobs] = useState<WeeklyAdaptationJobRecord[]>([]);
+  const [trainerSharedWeeklySummaries, setTrainerSharedWeeklySummaries] = useState<WeeklySummaryRecord[]>([]);
+  const [trainerClientPlanRevisions, setTrainerClientPlanRevisions] = useState<PlanRevisionRecord[]>([]);
+  const [weeklyCoachingRunning, setWeeklyCoachingRunning] = useState(false);
+  const [weeklyCoachingDeciding, setWeeklyCoachingDeciding] = useState(false);
 
   // Invite link params initialized before auth bootstrap
   const clearPendingInviteContext = () => {
@@ -371,42 +483,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const showToast = (
-    message: string,
-    tone: 'info' | 'success' | 'error' = 'info',
-    undoAction?: () => Promise<void> | void
-  ) => {
-    const id = `${Date.now()}`;
-    setToast({ id, message, tone, undoAction });
-    setTimeout(() => {
-      setToast((prev) => (prev?.id === id ? null : prev));
-    }, undoAction ? 5500 : 3500);
-  };
+  const showToast = useCallback(
+    (
+      message: string,
+      tone: 'info' | 'success' | 'error' = 'info',
+      undoAction?: () => Promise<void> | void
+    ) => {
+      const id = `${Date.now()}`;
+      setToast({ id, message, tone, undoAction });
+      setTimeout(() => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      }, undoAction ? 5500 : 3500);
+    },
+    []
+  );
 
-  const dismissToast = () => setToast(null);
+  const dismissToast = useCallback(() => setToast(null), []);
 
-  // Sync theme to document root
+  // Sync theme to document root (with live OS theme listener in 'system' mode)
   useEffect(() => {
     const mode = profile?.appearance || 'dark';
     const root = document.documentElement;
     if (mode === 'light') {
       root.classList.remove('dark');
-    } else if (mode === 'dark') {
-      root.classList.add('dark');
-    } else {
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('dark', prefersDark);
+      return;
     }
+    if (mode === 'dark') {
+      root.classList.add('dark');
+      return;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => root.classList.toggle('dark', mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
   }, [profile?.appearance]);
 
-  const openLegalView = (view: 'privacy_policy' | 'terms_of_service', returnTo?: AppView) => {
-    setLegalReturnView(returnTo || currentView);
-    setCurrentView(view);
-  };
+  const openLegalView = useCallback(
+    (view: 'privacy_policy' | 'terms_of_service', returnTo?: AppView) => {
+      setLegalReturnView(returnTo || currentView);
+      setCurrentView(view);
+    },
+    [currentView]
+  );
 
-  const closeLegalView = () => {
+  const closeLegalView = useCallback(() => {
     setCurrentView(legalReturnView || (firebaseUser ? 'client_settings' : 'welcome'));
-  };
+  }, [legalReturnView, firebaseUser]);
+
+  const [trainerCopilotLaunch, setTrainerCopilotLaunch] = useState<TrainerCopilotLaunchConfig | null>(
+    null
+  );
+  const [builderDietPreset, setBuilderDietPreset] =
+    useState<TrainerCopilotDietDraftPayload | null>(null);
+  const [builderWorkoutPreset, setBuilderWorkoutPreset] =
+    useState<TrainerCopilotWorkoutDraftPayload | null>(null);
+
+  const openAiAssistant = useCallback((config?: AiAssistantLaunchConfig) => {
+    setAiLaunchConfig(config || { topic: 'general' });
+    setCurrentView('client_ai_assistant');
+  }, []);
+
+  const openTrainerCopilot = useCallback(
+    (config?: TrainerCopilotLaunchConfig) => {
+      if (config?.clientId) {
+        const matched = trainerClientLinks.find(
+          (l) => l.status === 'active' && l.clientId === config.clientId
+        );
+        if (matched) setSelectedClientLink(matched);
+      }
+      setTrainerCopilotLaunch(config || { sourceScreen: 'copilot' });
+      setCurrentView('trainer_copilot');
+    },
+    [trainerClientLinks]
+  );
+
+  const openPlanBuilder = useCallback((plan?: WorkoutPlan | null) => {
+    setEditingWorkoutPlan(plan || null);
+    setCurrentView('client_plan_builder');
+  }, []);
 
   const isAdminPathRequested = (): boolean =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
@@ -542,6 +697,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         progressRate: draft.progressRate,
         activityLevel: draft.activityLevel,
         trainingType: draft.trainingType,
+        experienceLevel: draft.experienceLevel || 'beginner',
         workoutDurationMin: draft.workoutDurationMin,
         ...(draft.dailyStepsAvg ? { dailyStepsAvg: draft.dailyStepsAvg } : {}),
         ...(draft.bodyFatPct ? { bodyFatPct: draft.bodyFatPct } : {}),
@@ -688,6 +844,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setChatThreads([]);
         setPendingInvites([]);
         setCommissionEntries([]);
+        setAiAssistantThreads([]);
+        setAiLaunchConfig(null);
+        setTrainerCopilotLaunch(null);
+        setBuilderDietPreset(null);
+        setBuilderWorkoutPreset(null);
         setTrainerSharedMeals([]);
         setTrainerSharedWorkouts([]);
         setTrainerSharedProgress([]);
@@ -695,8 +856,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTrainerSharedAdherence([]);
         setRawNotifications([]);
         setOwnWorkoutPlansLoaded(false);
+        setEditingWorkoutPlan(null);
         setLastAiGeneratedWorkoutPlan(null);
         setLastWeeklyCheckResult(null);
+        setWeeklySummaries([]);
+        setPlanRevisions([]);
+        setWeeklyAdaptationJobs([]);
+        setTrainerSharedWeeklySummaries([]);
+        setTrainerClientPlanRevisions([]);
         autoTriggeredWeekRef.current = '';
         resetAnalyticsUser();
         const hasInviteParams =
@@ -755,15 +922,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('online', tryFlush);
   }, [firebaseUser, emailVerificationPending, verifiedTick]);
 
+  const isTrainerActive = Boolean(
+    profile?.role === 'trainer' || profile?.role === 'both' || profile?.activeMode === 'trainer'
+  );
+
   // Attach Firestore real-time listeners ONLY when authenticated, verified, AND DPDP consent accepted
   useEffect(() => {
     if (!firebaseUser || emailVerificationPending || !profile?.dpdpConsentAt) return;
     const uid = firebaseUser.uid;
+    let cancelled = false;
     const bySecDesc = (a: { createdAt?: unknown }, b: { createdAt?: unknown }) => {
       const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
       const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
       return tb - ta;
     };
+
+    // Session-cached system catalog fetches (avoid permanent onSnapshot listeners on static catalogs)
+    const winCache = window as unknown as {
+      __calotrixSystemFoods?: FoodItem[];
+      __calotrixSystemExercises?: ExerciseDef[];
+    };
+    if (winCache.__calotrixSystemFoods) {
+      setFirestoreSystemFoods(winCache.__calotrixSystemFoods);
+    } else {
+      getDocs(query(collection(db, 'foods'), where('ownerId', '==', 'system'), limit(500)))
+        .then((snap) => {
+          const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }));
+          winCache.__calotrixSystemFoods = items;
+          if (!cancelled) setFirestoreSystemFoods(items);
+        })
+        .catch(() => {});
+    }
+
+    if (winCache.__calotrixSystemExercises) {
+      setFirestoreSystemExercises(winCache.__calotrixSystemExercises);
+    } else {
+      getDocs(query(collection(db, 'exercises'), where('ownerId', '==', 'system'), limit(500)))
+        .then((snap) => {
+          const items = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ExerciseDef, 'id'>),
+          }));
+          winCache.__calotrixSystemExercises = items;
+          if (!cancelled) setFirestoreSystemExercises(items);
+        })
+        .catch(() => {});
+    }
 
     const unsubs = [
       onSnapshot(
@@ -785,7 +989,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.GET, `users/${uid}/private/pii`)
       ),
       onSnapshot(
-        query(collection(db, 'mealLogs'), where('userId', '==', uid)),
+        query(collection(db, 'mealLogs'), where('userId', '==', uid), limit(250)),
         (snap) =>
           setMealLogs(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MealLog, 'id'>) })).sort(bySecDesc)
@@ -793,7 +997,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
       ),
       onSnapshot(
-        query(collection(db, 'savedMeals'), where('userId', '==', uid)),
+        query(collection(db, 'savedMeals'), where('userId', '==', uid), limit(100)),
         (snap) =>
           setSavedMeals(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SavedMeal, 'id'>) })).sort(bySecDesc)
@@ -801,37 +1005,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'savedMeals')
       ),
       onSnapshot(
-        query(collection(db, 'waterLogs'), where('userId', '==', uid)),
+        query(collection(db, 'waterLogs'), where('userId', '==', uid), limit(180)),
         (snap) => setWaterLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WaterLog, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'waterLogs')
       ),
       onSnapshot(
-        query(collection(db, 'foods'), where('ownerId', '==', uid)),
+        query(collection(db, 'foods'), where('ownerId', '==', uid), limit(200)),
         (snap) => setCustomFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'foods')
       ),
       onSnapshot(
-        query(collection(db, 'foods'), where('ownerId', '==', 'system')),
-        (snap) => setFirestoreSystemFoods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoodItem, 'id'>) }))),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'exercises'), where('ownerId', '==', 'system')),
-        (snap) => setFirestoreSystemExercises(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExerciseDef, 'id'>) }))),
-        () => {}
-      ),
-      onSnapshot(
-        query(collection(db, 'recipes'), where('ownerId', '==', uid)),
+        query(collection(db, 'recipes'), where('ownerId', '==', uid), limit(120)),
         (snap) => setUserRecipes(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Recipe, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'recipes')
       ),
       onSnapshot(
-        query(collection(db, 'recipeBookmarks'), where('userId', '==', uid)),
+        query(collection(db, 'recipeBookmarks'), where('userId', '==', uid), limit(120)),
         (snap) => setBookmarkedRecipeIds(snap.docs.map((d) => String(d.data().recipeId))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'recipeBookmarks')
       ),
       onSnapshot(
-        query(collection(db, 'workoutPlans'), where('ownerId', '==', uid)),
+        query(collection(db, 'workoutPlans'), where('ownerId', '==', uid), limit(60)),
         (snap) => {
           const own = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutPlan, 'id'>) }));
           setWorkoutPlans((prev) => {
@@ -844,7 +1038,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
       ),
       onSnapshot(
-        query(collection(db, 'workoutPlans'), where('clientId', '==', uid)),
+        query(collection(db, 'workoutPlans'), where('clientId', '==', uid), limit(60)),
         (snap) => {
           const assigned = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutPlan, 'id'>) }));
           setWorkoutPlans((prev) => {
@@ -856,7 +1050,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'workoutPlans')
       ),
       onSnapshot(
-        query(collection(db, 'dietPlans'), where('ownerId', '==', uid)),
+        query(collection(db, 'dietPlans'), where('ownerId', '==', uid), limit(60)),
         (snap) => {
           const own = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DietPlan, 'id'>) }));
           setDietPlans((prev) => {
@@ -868,7 +1062,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'dietPlans')
       ),
       onSnapshot(
-        query(collection(db, 'dietPlans'), where('clientId', '==', uid)),
+        query(collection(db, 'dietPlans'), where('clientId', '==', uid), limit(60)),
         (snap) => {
           const assigned = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DietPlan, 'id'>) }));
           setDietPlans((prev) => {
@@ -880,7 +1074,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'dietPlans')
       ),
       onSnapshot(
-        query(collection(db, 'workoutSessions'), where('userId', '==', uid)),
+        query(collection(db, 'workoutSessions'), where('userId', '==', uid), limit(120)),
         (snap) =>
           setWorkoutSessions(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkoutSession, 'id'>) })).sort(bySecDesc)
@@ -888,7 +1082,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
       ),
       onSnapshot(
-        query(collection(db, 'progressLogs'), where('userId', '==', uid)),
+        query(collection(db, 'progressLogs'), where('userId', '==', uid), limit(180)),
         (snap) =>
           setProgressLogs(
             snap.docs
@@ -898,7 +1092,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
       ),
       onSnapshot(
-        query(collection(db, 'weeklyCheckIns'), where('userId', '==', uid)),
+        query(collection(db, 'weeklyCheckIns'), where('userId', '==', uid), limit(60)),
         (snap) =>
           setWeeklyCheckIns(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyCheckIn, 'id'>) })).sort(bySecDesc)
@@ -906,25 +1100,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
       ),
       onSnapshot(
-        query(collection(db, 'trainerLinks'), where('clientId', '==', uid)),
+        query(collection(db, 'trainerLinks'), where('clientId', '==', uid), limit(20)),
         (snap) => setClientLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))),
         (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
       ),
       onSnapshot(
-        query(collection(db, 'trainerLinks'), where('trainerId', '==', uid)),
-        (snap) => setTrainerClientLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
-      ),
-      onSnapshot(
-        query(collection(db, 'trainerNotes'), where('trainerId', '==', uid)),
-        (snap) =>
-          setTrainerNotes(
-            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerNote, 'id'>) })).sort(bySecDesc)
-          ),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'trainerNotes')
-      ),
-      onSnapshot(
-        query(collection(db, 'chatThreads'), where('clientId', '==', uid)),
+        query(collection(db, 'chatThreads'), where('clientId', '==', uid), limit(20)),
         (snap) => {
           const threads = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatThread, 'id'>) }));
           setChatThreads((prev) => {
@@ -936,47 +1117,131 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
       ),
       onSnapshot(
-        query(collection(db, 'chatThreads'), where('trainerId', '==', uid)),
-        (snap) => {
-          const threads = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ChatThread, 'id'>) }));
-          setChatThreads((prev) => {
-            const map = new Map(prev.map((t) => [t.id, t]));
-            threads.forEach((t) => map.set(t.id, t));
-            return Array.from(map.values());
-          });
-        },
-        (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
-      ),
-      onSnapshot(
-        query(collection(db, 'pendingInvites'), where('trainerId', '==', uid)),
-        (snap) => setPendingInvites(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PendingInvite, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'pendingInvites')
-      ),
-      onSnapshot(
-        query(collection(db, 'commissionLedger'), where('trainerId', '==', uid)),
-        (snap) => setCommissionEntries(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommissionEntry, 'id'>) }))),
-        (e) => handleFirestoreError(e, OperationType.LIST, 'commissionLedger')
-      ),
-      onSnapshot(
-        query(collection(db, 'dailyAdherence'), where('userId', '==', uid)),
+        query(collection(db, 'dailyAdherence'), where('userId', '==', uid), limit(120)),
         (snap) => setDailyAdherenceLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))),
         () => {}
       ),
       onSnapshot(
-        query(collection(db, 'notifications'), where('userId', '==', uid)),
+        query(collection(db, 'notifications'), where('userId', '==', uid), limit(60)),
         (snap) =>
           setRawNotifications(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) })).sort(bySecDesc)
           ),
         () => {}
       ),
+      onSnapshot(
+        query(collection(db, 'aiAssistantThreads'), where('userId', '==', uid), limit(30)),
+        (snap) => {
+          const byUpdatedDesc = (a: { updatedAt?: unknown }, b: { updatedAt?: unknown }) => {
+            const ta = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+            const tb = (b.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+            return tb - ta;
+          };
+          setAiAssistantThreads(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<AiAssistantThread, 'id'>) }))
+              .sort(byUpdatedDesc)
+          );
+        },
+        (e) => handleFirestoreError(e, OperationType.LIST, 'aiAssistantThreads')
+      ),
+      onSnapshot(
+        query(collection(db, 'weeklySummaries'), where('userId', '==', uid), limit(40)),
+        (snap) =>
+          setWeeklySummaries(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklySummaryRecord, 'id'>) }))
+              .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+          ),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'planRevisions'), where('userId', '==', uid), limit(60)),
+        (snap) =>
+          setPlanRevisions(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<PlanRevisionRecord, 'id'>) }))
+              .sort(bySecDesc)
+          ),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'weeklyAdaptationJobs'), where('userId', '==', uid), limit(24)),
+        (snap) =>
+          setWeeklyAdaptationJobs(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyAdaptationJobRecord, 'id'>) }))
+              .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+          ),
+        () => {}
+      ),
     ];
 
+    if (isTrainerActive) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'trainerLinks'), where('trainerId', '==', uid), limit(120)),
+          (snap) =>
+            setTrainerClientLinks(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerLink, 'id'>) }))
+            ),
+          (e) => handleFirestoreError(e, OperationType.LIST, 'trainerLinks')
+        ),
+        onSnapshot(
+          query(collection(db, 'trainerNotes'), where('trainerId', '==', uid), limit(200)),
+          (snap) =>
+            setTrainerNotes(
+              snap.docs
+                .map((d) => ({ id: d.id, ...(d.data() as Omit<TrainerNote, 'id'>) }))
+                .sort(bySecDesc)
+            ),
+          (e) => handleFirestoreError(e, OperationType.LIST, 'trainerNotes')
+        ),
+        onSnapshot(
+          query(collection(db, 'chatThreads'), where('trainerId', '==', uid), limit(120)),
+          (snap) => {
+            const threads = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ChatThread, 'id'>),
+            }));
+            setChatThreads((prev) => {
+              const map = new Map(prev.map((t) => [t.id, t]));
+              threads.forEach((t) => map.set(t.id, t));
+              return Array.from(map.values());
+            });
+          },
+          (e) => handleFirestoreError(e, OperationType.LIST, 'chatThreads')
+        ),
+        onSnapshot(
+          query(collection(db, 'pendingInvites'), where('trainerId', '==', uid), limit(80)),
+          (snap) =>
+            setPendingInvites(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PendingInvite, 'id'>) }))
+            ),
+          (e) => handleFirestoreError(e, OperationType.LIST, 'pendingInvites')
+        ),
+        onSnapshot(
+          query(collection(db, 'commissionLedger'), where('trainerId', '==', uid), limit(120)),
+          (snap) =>
+            setCommissionEntries(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CommissionEntry, 'id'>) }))
+            ),
+          (e) => handleFirestoreError(e, OperationType.LIST, 'commissionLedger')
+        )
+      );
+    } else {
+      setTrainerClientLinks([]);
+      setTrainerNotes([]);
+      setPendingInvites([]);
+      setCommissionEntries([]);
+    }
+
     return () => {
+      cancelled = true;
       setOwnWorkoutPlansLoaded(false);
       unsubs.forEach((u) => u());
     };
-  }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt)]);
+  }, [firebaseUser, emailVerificationPending, verifiedTick, Boolean(profile?.dpdpConsentAt), isTrainerActive]);
 
   const activeLinkedClientIds = useMemo(
     () =>
@@ -997,14 +1262,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTrainerSharedProgress([]);
       setTrainerSharedCheckIns([]);
       setTrainerSharedAdherence([]);
+      setTrainerSharedWeeklySummaries([]);
+      setTrainerClientPlanRevisions([]);
       return;
     }
 
     const uid = firebaseUser.uid;
     const activeSet = new Set(activeLinkedClientIds.split(',').filter(Boolean));
+    const byRevDesc = (a: { createdAt?: unknown }, b: { createdAt?: unknown }) => {
+      const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return tb - ta;
+    };
     const unsubs = [
       onSnapshot(
-        query(collection(db, 'mealLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        query(collection(db, 'mealLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(300)),
         (snap) =>
           setTrainerSharedMeals(
             snap.docs
@@ -1014,7 +1286,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'mealLogs')
       ),
       onSnapshot(
-        query(collection(db, 'workoutSessions'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        query(collection(db, 'workoutSessions'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(250)),
         (snap) =>
           setTrainerSharedWorkouts(
             snap.docs
@@ -1024,7 +1296,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'workoutSessions')
       ),
       onSnapshot(
-        query(collection(db, 'progressLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        query(collection(db, 'progressLogs'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(250)),
         (snap) =>
           setTrainerSharedProgress(
             snap.docs
@@ -1034,7 +1306,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'progressLogs')
       ),
       onSnapshot(
-        query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        query(collection(db, 'weeklyCheckIns'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(120)),
         (snap) =>
           setTrainerSharedCheckIns(
             snap.docs
@@ -1044,12 +1316,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (e) => handleFirestoreError(e, OperationType.LIST, 'weeklyCheckIns')
       ),
       onSnapshot(
-        query(collection(db, 'dailyAdherence'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true)),
+        query(collection(db, 'dailyAdherence'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(250)),
         (snap) =>
           setTrainerSharedAdherence(
             snap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<DailyAdherence, 'id'>) }))
               .filter((a) => activeSet.has(a.userId))
+          ),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'weeklySummaries'), where('trainerId', '==', uid), where('sharedWithTrainer', '==', true), limit(120)),
+        (snap) =>
+          setTrainerSharedWeeklySummaries(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklySummaryRecord, 'id'>) }))
+              .filter((w) => activeSet.has(w.userId))
+              .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
+          ),
+        () => {}
+      ),
+      onSnapshot(
+        query(collection(db, 'planRevisions'), where('trainerId', '==', uid), limit(120)),
+        (snap) =>
+          setTrainerClientPlanRevisions(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<PlanRevisionRecord, 'id'>) }))
+              .filter((r) => activeSet.has(r.userId))
+              .sort(byRevDesc)
           ),
         () => {}
       ),
@@ -1345,6 +1639,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [workoutPlans]
   );
 
+  const dietResolution = useMemo(
+    () => resolveEffectiveDietPlan(dietPlans, firebaseUser?.uid),
+    [dietPlans, firebaseUser?.uid]
+  );
+
+  const nutritionReport = useMemo(
+    () =>
+      analyzeNutritionIntelligence({
+        mealLogs,
+        profile: profile || {},
+        activeDietPlan: dietResolution.activePlan,
+      }),
+    [mealLogs, profile, dietResolution.activePlan]
+  );
+
+  useEffect(() => {
+    if (!firebaseUser) return;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(`calotrix_trainer_priority_${firebaseUser.uid}`);
+        if (raw) {
+          setTrainerPriorityConfigState(normalizeTrainerPriorityConfig(JSON.parse(raw)));
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, [firebaseUser]);
+
+  const setTrainerPriorityConfig = (next: TrainerPriorityConfig) => {
+    const normalized = normalizeTrainerPriorityConfig(next);
+    setTrainerPriorityConfigState(normalized);
+    try {
+      if (typeof localStorage !== 'undefined' && firebaseUser) {
+        localStorage.setItem(
+          `calotrix_trainer_priority_${firebaseUser.uid}`,
+          JSON.stringify(normalized)
+        );
+      }
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const trainerAttentionResult = useMemo(() => {
+    const tz = profile?.timezone || DEFAULT_TIMEZONE;
+    const todayIso = todayDateIso(tz);
+    return buildTrainerAttentionQueue({
+      links: trainerClientLinks,
+      meals: trainerSharedMeals,
+      workouts: trainerSharedWorkouts,
+      adherence: trainerSharedAdherence,
+      progressLogs: trainerSharedProgress,
+      checkIns: trainerSharedCheckIns,
+      workoutPlans,
+      dietPlans,
+      chatThreads,
+      priorityConfig: trainerPriorityConfig,
+      todayIso,
+    });
+  }, [
+    profile?.timezone,
+    trainerClientLinks,
+    trainerSharedMeals,
+    trainerSharedWorkouts,
+    trainerSharedAdherence,
+    trainerSharedProgress,
+    trainerSharedCheckIns,
+    workoutPlans,
+    dietPlans,
+    chatThreads,
+    trainerPriorityConfig,
+  ]);
+
+  const getTrainerClientIntelligence = (clientId: string) =>
+    trainerAttentionResult.reportsByClientId.get(clientId) || null;
+
   useEffect(() => {
     if (!firebaseUser) return;
     try {
@@ -1419,10 +1790,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           bodyFatPct: profile.bodyFatPct,
           trainingPlace: resolvedPlace,
           injuries: profile.injuries,
+          experienceLevel: profile.experienceLevel,
+          equipmentProfile: profile.equipmentProfile,
+          availableDays: profile.preferredWorkoutDays,
+          musclePriorities: profile.musclePriorities,
           progressContext,
         });
 
         const weekNum = plan.weekNumber || progressContext.weekNumber;
+        const hasExistingPlan = Boolean(activeWorkoutPlan);
         const shouldContinue =
           resolvedCheckMode === 'sunday_check' &&
           plan.planAction === 'continue' &&
@@ -1430,18 +1806,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           !activeWorkoutPlan?.trainerId &&
           activeWorkoutPlan?.ownerId === firebaseUser.uid;
 
+        let savedAsPendingDraft = false;
         if (shouldContinue && activeWorkoutPlan) {
-          await saveWorkoutPlan(
-            { ...activeWorkoutPlan, startDate: targetStartDate },
-            activeWorkoutPlan.id
-          );
-        } else {
-          await Promise.all(
-            workoutPlans
-              .filter((p) => !p.isTemplate && p.ownerId === firebaseUser.uid && p.status === 'active')
-              .map((p) => saveWorkoutPlan({ ...p, status: 'draft' }, p.id))
-          );
-
+          // Keep current active plan untouched when Sunday evaluation says continue
+        } else if (!hasExistingPlan) {
+          // Initial Week 1 bootstrap with no active plan yet
           await saveWorkoutPlan({
             ownerId: firebaseUser.uid,
             title: plan.title,
@@ -1453,8 +1822,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             isTemplate: false,
             status: 'active',
             days: plan.days,
+            versionMeta: {
+              version: 1,
+              source: 'ai_coach',
+              approvalStatus: 'auto_applied',
+              changeSummary: 'Initial personalized Week 1 workout plan',
+            },
+            ...(plan.intelligenceMeta ? { intelligenceMeta: plan.intelligenceMeta } : {}),
           });
           setSelectedPlanDayIndex(0);
+        } else {
+          // Active plan already exists: save weekly adaptation strictly as draft pending explicit approval
+          savedAsPendingDraft = true;
+          const prevVersion = activeWorkoutPlan?.versionMeta?.version || 1;
+          await saveWorkoutPlan({
+            ownerId: firebaseUser.uid,
+            title: `${plan.title} (Draft)`,
+            goalTag: plan.goalTag,
+            level: plan.level,
+            weeksCount: plan.weeksCount,
+            startDate: targetStartDate,
+            folder: 'AI Plans',
+            isTemplate: false,
+            status: 'draft',
+            days: plan.days,
+            versionMeta: {
+              version: prevVersion + 1,
+              ...(activeWorkoutPlan?.id ? { parentPlanId: activeWorkoutPlan.id } : {}),
+              source: 'weekly_adaptive',
+              approvalStatus: 'pending',
+              changeSummary: plan.adaptationNote || plan.coachSummary || `Week ${weekNum} adaptive draft`,
+            },
+            ...(plan.intelligenceMeta ? { intelligenceMeta: plan.intelligenceMeta } : {}),
+          });
         }
 
         const checkRecord = {
@@ -1495,7 +1895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? plan.adaptationNote ||
                 'Your Mon–Sun progress is steady — continuing your current split for next week.'
               : plan.adaptationNote ||
-                `AI updated your Mon–Sun workout split for Week ${weekNum} based on your progress.`,
+                `Week ${weekNum} workout draft is ready for review. Your current plan stays active until approved.`,
             targetView: 'client_workout',
           }).catch(() => {});
         }
@@ -1503,8 +1903,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!options?.silent) {
           showToast(
             shouldContinue
-              ? `Sunday check complete — continuing your Mon–Sun split`
-              : `Week ${weekNum} AI workout plan updated!`,
+              ? `Sunday check complete — continuing your current workout split`
+              : savedAsPendingDraft
+                ? `Saved Week ${weekNum} draft for review — your active plan stays active until approved.`
+                : `Week ${weekNum} AI workout plan ready!`,
             'success'
           );
         }
@@ -1525,7 +1927,140 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return run;
   };
 
-  // Mon-Sun cycle: prepare Week 1 after onboarding and automatically run Sunday 1-week progress check every weekend
+  const generateAndActivateAiDietPlan = async (
+    req: DietGenerationRequestPayload
+  ): Promise<{ plan: AiGeneratedDietPlan; savedAsDraftDueToTrainerLock: boolean } | null> => {
+    if (!firebaseUser || !profile) return null;
+    setGeneratingDietPlan(true);
+    try {
+      const plan = await generateDietPlanWithAI(req);
+      setLastAiGeneratedDietPlan(plan);
+
+      const hasTrainerActive = dietResolution.isTrainerAssigned;
+      if (!hasTrainerActive) {
+        await Promise.all(
+          dietPlans
+            .filter((d) => !d.isTemplate && d.ownerId === firebaseUser.uid && d.status === 'active')
+            .map((d) => saveDietPlan({ ...d, status: 'draft' }, d.id))
+        );
+      }
+
+      await saveDietPlan({
+        ownerId: firebaseUser.uid,
+        title: plan.title,
+        targetKcal: plan.targetKcal,
+        targetProtein: plan.targetProtein,
+        targetCarbs: plan.targetCarbs,
+        targetFat: plan.targetFat,
+        targetFiberG: plan.targetFiberG,
+        isVegetarian: plan.isVegetarian,
+        folder: 'AI Nutrition',
+        startDate: selectedDate,
+        isTemplate: false,
+        status: hasTrainerActive ? 'draft' : 'active',
+        days: plan.days,
+        versionMeta: {
+          version: 1,
+          source: 'ai_coach',
+          approvalStatus: hasTrainerActive ? 'pending' : 'auto_applied',
+        },
+        intelligenceMeta: plan.intelligenceMeta,
+      });
+
+      if (!hasTrainerActive) {
+        await updateUserProfile(firebaseUser.uid, {
+          calorieTarget: plan.targetKcal,
+          proteinTarget: plan.targetProtein,
+          carbsTarget: plan.targetCarbs,
+          fatTarget: plan.targetFat,
+          fiberTargetG: plan.targetFiberG,
+          ...(req.dietType ? { dietType: req.dietType } : {}),
+          ...(req.foodAllergies ? { foodAllergies: req.foodAllergies } : {}),
+          ...(req.dislikedFoods ? { dislikedFoods: req.dislikedFoods } : {}),
+          ...(req.availableIngredients ? { availableIngredients: req.availableIngredients } : {}),
+          ...(req.budgetPreference ? { budgetPreference: req.budgetPreference } : {}),
+          ...(req.dailyFoodBudgetInr !== undefined
+            ? { dailyFoodBudgetInr: req.dailyFoodBudgetInr }
+            : {}),
+        }).catch(() => {});
+        showToast(`AI diet plan activated (${plan.targetKcal} kcal/day)`, 'success');
+      } else {
+        showToast(
+          'Trainer plan stays active — saved AI diet plan as a draft to share with your coach.',
+          'info'
+        );
+      }
+
+      return { plan, savedAsDraftDueToTrainerLock: hasTrainerActive };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not generate AI diet plan.';
+      showToast(msg, 'error');
+      throw err;
+    } finally {
+      setGeneratingDietPlan(false);
+    }
+  };
+
+  const runWeeklyCoachingEvaluation = async (
+    options?: WeeklyCoachingRunRequestContract & { silent?: boolean }
+  ) => {
+    if (!firebaseUser) return null;
+    setWeeklyCoachingRunning(true);
+    try {
+      const { silent, ...reqPayload } = options || {};
+      const res = await runWeeklyAdaptiveCoachingWithAI({
+        timezone: reqPayload.timezone || profile?.timezone || DEFAULT_TIMEZONE,
+        ...reqPayload,
+      });
+      if (!silent) {
+        if (res.summary.approvalStatus === 'pending') {
+          showToast('Weekly adaptive review saved as a draft for review.', 'success');
+        } else if (res.summary.decision === 'more_data_required') {
+          showToast('More logged days needed before adjusting targets.', 'info');
+        } else {
+          showToast('Weekly adaptive review complete — staying on your current plan.', 'success');
+        }
+      }
+      return res;
+    } catch (err) {
+      if (!options?.silent) {
+        showToast(err instanceof Error ? err.message : 'Could not run weekly review.', 'error');
+      }
+      throw err;
+    } finally {
+      setWeeklyCoachingRunning(false);
+    }
+  };
+
+  const decideWeeklyCoachingProposal = async (
+    params: WeeklyCoachingDecideRequestContract & { silent?: boolean }
+  ) => {
+    if (!firebaseUser) return null;
+    setWeeklyCoachingDeciding(true);
+    try {
+      const { silent, ...reqPayload } = params;
+      const res = await decideWeeklyAdaptiveCoachingWithAI(reqPayload);
+      if (!silent) {
+        if (params.action === 'reject') {
+          showToast('Proposal rejected — existing active plan kept unchanged.', 'info');
+        } else if (params.action === 'edit') {
+          showToast('Edits saved & adaptive update activated!', 'success');
+        } else {
+          showToast('Weekly adaptive update approved & activated!', 'success');
+        }
+      }
+      return res;
+    } catch (err) {
+      if (!params.silent) {
+        showToast(err instanceof Error ? err.message : 'Could not apply decision.', 'error');
+      }
+      throw err;
+    } finally {
+      setWeeklyCoachingDeciding(false);
+    }
+  };
+
+  // Mon-Sun cycle: prepare Week 1 after onboarding and trigger non-destructive Sunday adaptive coaching review
   useEffect(() => {
     if (
       !firebaseUser ||
@@ -1568,11 +2103,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const timer = setTimeout(() => {
       if (weeklyPlanInFlightRef.current || autoTriggeredWeekRef.current === attemptKey) return;
       autoTriggeredWeekRef.current = attemptKey;
-      generateAndActivateWeeklyAiPlan({
-        forceNextWeek: false,
-        silent: true,
-        checkMode: needsInitialPlan ? 'initial' : 'sunday_check',
-      }).catch(() => {});
+      if (needsInitialPlan) {
+        generateAndActivateWeeklyAiPlan({
+          forceNextWeek: false,
+          silent: true,
+          checkMode: 'initial',
+        }).catch(() => {});
+      } else {
+        runWeeklyCoachingEvaluation({
+          triggerSource: 'scheduled',
+          timezone: userTz,
+          silent: true,
+        }).catch(() => {});
+      }
     }, 700);
 
     return () => clearTimeout(timer);
@@ -1589,97 +2132,215 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     activeWorkoutPlan,
   ]);
 
-  const value: AppContextValue = {
-    firebaseUser,
-    authLoading,
-    emailVerificationPending,
-    profile,
-    privateInfo,
-    isAdmin,
-    currentView,
-    setCurrentView,
-    openLegalView,
-    closeLegalView,
-    selectedDate,
-    setSelectedDate,
-    selectedMealSlot,
-    setSelectedMealSlot,
-    mealSwapContext,
-    setMealSwapContext,
-    selectedRecipe,
-    setSelectedRecipe,
-    selectedExercise,
-    setSelectedExercise,
-    activeWorkoutPlan,
-    selectedPlanDayIndex,
-    setSelectedPlanDayIndex,
-    autoGeneratingWorkoutPlan,
-    lastAiGeneratedWorkoutPlan,
-    lastWeeklyCheckResult,
-    generateAndActivateWeeklyAiPlan,
-    selectedClientLink,
-    setSelectedClientLink,
-    importedDraftText,
-    setImportedDraftText,
-    importedPlanDraft,
-    setImportedPlanDraft,
-    quickAddOpen,
-    setQuickAddOpen,
-    toast,
-    showToast,
-    dismissToast,
-    preAuthConsentAccepted,
-    setPreAuthConsentAccepted,
-    signInWithGoogle,
-    signInWithApple,
-    signInWithEmail,
-    signUpWithEmail,
-    sendPasswordReset,
-    resendEmailVerification,
-    reloadFirebaseUser,
-    startPhoneOtp,
-    confirmPhoneOtp,
-    acceptConsent,
-    signOutUser,
-    deleteAccount,
-    setAppearance,
-    switchWorkspaceMode,
-    mealLogs,
-    savedMeals,
-    mealSlotConfigs,
-    waterLogs,
-    customFoods,
-    allFoods,
-    allExercises,
-    recipes,
-    bookmarkedRecipeIds,
-    workoutPlans,
-    dietPlans,
-    workoutSessions,
-    progressLogs,
-    weeklyCheckIns,
-    dailyAdherenceLogs,
-    clientLinks,
-    trainerClientLinks,
-    trainerNotes,
-    chatThreads,
-    pendingInvites,
-    commissionEntries,
-    trainerSharedMeals,
-    trainerSharedWorkouts,
-    trainerSharedProgress,
-    trainerSharedCheckIns,
-    trainerSharedAdherence,
-    notifications,
-    unreadNotificationCount,
-    pendingCoachParam,
-    pendingInviteId,
-    clearPendingInviteContext,
-    onboardingDraft,
-    updateOnboardingDraft,
-    resetOnboardingDraft,
-    completeSelfOnboarding,
-  };
+  const value: AppContextValue = useMemo(
+    () => ({
+      firebaseUser,
+      authLoading,
+      emailVerificationPending,
+      profile,
+      privateInfo,
+      isAdmin,
+      currentView,
+      setCurrentView,
+      openLegalView,
+      closeLegalView,
+      selectedDate,
+      setSelectedDate,
+      selectedMealSlot,
+      setSelectedMealSlot,
+      mealSwapContext,
+      setMealSwapContext,
+      selectedRecipe,
+      setSelectedRecipe,
+      selectedExercise,
+      setSelectedExercise,
+      activeWorkoutPlan,
+      editingWorkoutPlan,
+      setEditingWorkoutPlan,
+      openPlanBuilder,
+      selectedPlanDayIndex,
+      setSelectedPlanDayIndex,
+      autoGeneratingWorkoutPlan,
+      lastAiGeneratedWorkoutPlan,
+      lastWeeklyCheckResult,
+      generateAndActivateWeeklyAiPlan,
+      dietResolution,
+      nutritionReport,
+      generatingDietPlan,
+      lastAiGeneratedDietPlan,
+      generateAndActivateAiDietPlan,
+      selectedClientLink,
+      setSelectedClientLink,
+      importedDraftText,
+      setImportedDraftText,
+      importedPlanDraft,
+      setImportedPlanDraft,
+      quickAddOpen,
+      setQuickAddOpen,
+      toast,
+      showToast,
+      dismissToast,
+      preAuthConsentAccepted,
+      setPreAuthConsentAccepted,
+      signInWithGoogle,
+      signInWithApple,
+      signInWithEmail,
+      signUpWithEmail,
+      sendPasswordReset,
+      resendEmailVerification,
+      reloadFirebaseUser,
+      startPhoneOtp,
+      confirmPhoneOtp,
+      acceptConsent,
+      signOutUser,
+      deleteAccount,
+      setAppearance,
+      switchWorkspaceMode,
+      mealLogs,
+      savedMeals,
+      mealSlotConfigs,
+      waterLogs,
+      customFoods,
+      allFoods,
+      allExercises,
+      recipes,
+      bookmarkedRecipeIds,
+      workoutPlans,
+      dietPlans,
+      workoutSessions,
+      progressLogs,
+      weeklyCheckIns,
+      dailyAdherenceLogs,
+      clientLinks,
+      trainerClientLinks,
+      trainerNotes,
+      chatThreads,
+      pendingInvites,
+      commissionEntries,
+      aiAssistantThreads,
+      aiLaunchConfig,
+      setAiLaunchConfig,
+      openAiAssistant,
+      trainerSharedMeals,
+      trainerSharedWorkouts,
+      trainerSharedProgress,
+      trainerSharedCheckIns,
+      trainerSharedAdherence,
+      trainerPriorityConfig,
+      setTrainerPriorityConfig,
+      trainerAttentionQueue: trainerAttentionResult.queue,
+      trainerReportsByClientId: trainerAttentionResult.reportsByClientId,
+      getTrainerClientIntelligence,
+      notifications,
+      unreadNotificationCount,
+      pendingCoachParam,
+      pendingInviteId,
+      clearPendingInviteContext,
+      onboardingDraft,
+      updateOnboardingDraft,
+      resetOnboardingDraft,
+      completeSelfOnboarding,
+      trainerCopilotLaunch,
+      setTrainerCopilotLaunch,
+      openTrainerCopilot,
+      builderDietPreset,
+      setBuilderDietPreset,
+      builderWorkoutPreset,
+      setBuilderWorkoutPreset,
+      weeklySummaries,
+      planRevisions,
+      weeklyAdaptationJobs,
+      trainerSharedWeeklySummaries,
+      trainerClientPlanRevisions,
+      weeklyCoachingRunning,
+      weeklyCoachingDeciding,
+      runWeeklyCoachingEvaluation,
+      decideWeeklyCoachingProposal,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      firebaseUser,
+      authLoading,
+      emailVerificationPending,
+      profile,
+      privateInfo,
+      isAdmin,
+      currentView,
+      openLegalView,
+      closeLegalView,
+      selectedDate,
+      selectedMealSlot,
+      mealSwapContext,
+      selectedRecipe,
+      selectedExercise,
+      activeWorkoutPlan,
+      editingWorkoutPlan,
+      openPlanBuilder,
+      selectedPlanDayIndex,
+      autoGeneratingWorkoutPlan,
+      lastAiGeneratedWorkoutPlan,
+      lastWeeklyCheckResult,
+      dietResolution,
+      nutritionReport,
+      generatingDietPlan,
+      lastAiGeneratedDietPlan,
+      selectedClientLink,
+      importedDraftText,
+      importedPlanDraft,
+      quickAddOpen,
+      toast,
+      showToast,
+      dismissToast,
+      preAuthConsentAccepted,
+      mealLogs,
+      savedMeals,
+      mealSlotConfigs,
+      waterLogs,
+      customFoods,
+      allFoods,
+      allExercises,
+      recipes,
+      bookmarkedRecipeIds,
+      workoutPlans,
+      dietPlans,
+      workoutSessions,
+      progressLogs,
+      weeklyCheckIns,
+      dailyAdherenceLogs,
+      clientLinks,
+      trainerClientLinks,
+      trainerNotes,
+      chatThreads,
+      pendingInvites,
+      commissionEntries,
+      aiAssistantThreads,
+      aiLaunchConfig,
+      openAiAssistant,
+      trainerSharedMeals,
+      trainerSharedWorkouts,
+      trainerSharedProgress,
+      trainerSharedCheckIns,
+      trainerSharedAdherence,
+      trainerPriorityConfig,
+      trainerAttentionResult,
+      notifications,
+      unreadNotificationCount,
+      pendingCoachParam,
+      pendingInviteId,
+      onboardingDraft,
+      trainerCopilotLaunch,
+      openTrainerCopilot,
+      builderDietPreset,
+      builderWorkoutPreset,
+      weeklySummaries,
+      planRevisions,
+      weeklyAdaptationJobs,
+      trainerSharedWeeklySummaries,
+      trainerClientPlanRevisions,
+      weeklyCoachingRunning,
+      weeklyCoachingDeciding,
+    ]
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

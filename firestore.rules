@@ -90,15 +90,78 @@ service cloud.firestore {
         data.versionMeta is map
         && data.versionMeta.keys().hasAll(['version', 'source', 'approvalStatus'])
         && data.versionMeta.keys().hasOnly([
-          'version', 'parentPlanId', 'source', 'approvalStatus', 'approvedBy', 'approvedAt', 'changeSummary'
+          'version', 'parentPlanId', 'source', 'approvalStatus', 'approvedBy', 'approvedAt',
+          'rejectedBy', 'rejectedAt', 'rejectionReason', 'weeklySummaryId', 'changeSummary'
         ])
         && data.versionMeta.version is int && data.versionMeta.version >= 1
-        && data.versionMeta.source in ['ai_coach', 'trainer', 'client_custom', 'imported']
-        && data.versionMeta.approvalStatus in ['pending', 'approved', 'needs_revision', 'auto_applied']
+        && data.versionMeta.source in ['ai_coach', 'trainer', 'client_custom', 'imported', 'weekly_adaptive']
+        && data.versionMeta.approvalStatus in ['pending', 'approved', 'needs_revision', 'auto_applied', 'rejected']
         && isOptionalBoundedString(data.versionMeta, 'parentPlanId', 128)
         && isOptionalBoundedString(data.versionMeta, 'approvedBy', 128)
         && isOptionalBoundedString(data.versionMeta, 'approvedAt', 64)
+        && isOptionalBoundedString(data.versionMeta, 'rejectedBy', 128)
+        && isOptionalBoundedString(data.versionMeta, 'rejectedAt', 64)
+        && isOptionalBoundedString(data.versionMeta, 'rejectionReason', 300)
+        && isOptionalBoundedString(data.versionMeta, 'weeklySummaryId', 128)
         && isOptionalBoundedString(data.versionMeta, 'changeSummary', 300)
+      );
+    }
+
+    function isOptionalIntelligenceMeta(data) {
+      return !('intelligenceMeta' in data) || (
+        data.intelligenceMeta is map
+        && data.intelligenceMeta.keys().hasAll(['experienceMode', 'equipmentProfile'])
+        && data.intelligenceMeta.keys().hasOnly([
+          'experienceMode', 'equipmentProfile', 'preferredStyle', 'periodizationModel',
+          'coachSummary', 'adaptationNote', 'recoveryGuidance', 'deloadRecommended',
+          'deloadNote', 'naturalLanguagePrompt', 'availableDays', 'musclePriorities', 'qualityReport'
+        ])
+        && data.intelligenceMeta.experienceMode in ['beginner', 'intermediate', 'advanced', 'custom']
+        && data.intelligenceMeta.equipmentProfile in ['full_gym', 'home_dumbbells', 'home_bodyweight', 'mixed_equipment']
+        && isOptionalBoundedString(data.intelligenceMeta, 'preferredStyle', 60)
+        && isOptionalBoundedString(data.intelligenceMeta, 'periodizationModel', 140)
+        && isOptionalBoundedString(data.intelligenceMeta, 'coachSummary', 500)
+        && isOptionalBoundedString(data.intelligenceMeta, 'adaptationNote', 400)
+        && isOptionalBoundedString(data.intelligenceMeta, 'recoveryGuidance', 300)
+        && isOptionalBool(data.intelligenceMeta, 'deloadRecommended')
+        && isOptionalBoundedString(data.intelligenceMeta, 'deloadNote', 260)
+        && isOptionalBoundedString(data.intelligenceMeta, 'naturalLanguagePrompt', 400)
+        && (!('availableDays' in data.intelligenceMeta) || (data.intelligenceMeta.availableDays is list && data.intelligenceMeta.availableDays.size() <= 7))
+        && (!('musclePriorities' in data.intelligenceMeta) || (data.intelligenceMeta.musclePriorities is list && data.intelligenceMeta.musclePriorities.size() <= 8))
+        && (!('qualityReport' in data.intelligenceMeta) || data.intelligenceMeta.qualityReport is map)
+      );
+    }
+
+    function isOptionalDietIntelligenceMeta(data) {
+      return !('intelligenceMeta' in data) || (
+        data.intelligenceMeta is map
+        && data.intelligenceMeta.keys().hasAll(['customizationLevel', 'dietType', 'goal', 'targetFiberG'])
+        && data.intelligenceMeta.keys().hasOnly([
+          'customizationLevel', 'dietType', 'goal', 'targetFiberG', 'budgetPreference',
+          'dailyFoodBudgetInr', 'foodAllergies', 'availableIngredients', 'coachSummary',
+          'rawVsCookedNote', 'qualityWarnings', 'verifiedItemRatioPct'
+        ])
+        && data.intelligenceMeta.customizationLevel in ['beginner', 'advanced']
+        && isBoundedString(data.intelligenceMeta.dietType, 1, 40)
+        && isBoundedString(data.intelligenceMeta.goal, 1, 40)
+        && (data.intelligenceMeta.targetFiberG is int || data.intelligenceMeta.targetFiberG is float)
+        && (!('budgetPreference' in data.intelligenceMeta) || data.intelligenceMeta.budgetPreference in ['budget_friendly', 'balanced', 'flexible'])
+        && isOptionalNumber(data.intelligenceMeta, 'dailyFoodBudgetInr')
+        && (!('foodAllergies' in data.intelligenceMeta) || (data.intelligenceMeta.foodAllergies is list && data.intelligenceMeta.foodAllergies.size() <= 12))
+        && (!('availableIngredients' in data.intelligenceMeta) || (data.intelligenceMeta.availableIngredients is list && data.intelligenceMeta.availableIngredients.size() <= 25))
+        && isOptionalBoundedString(data.intelligenceMeta, 'coachSummary', 500)
+        && isOptionalBoundedString(data.intelligenceMeta, 'rawVsCookedNote', 300)
+        && (!('qualityWarnings' in data.intelligenceMeta) || (data.intelligenceMeta.qualityWarnings is list && data.intelligenceMeta.qualityWarnings.size() <= 10))
+        && isOptionalNumber(data.intelligenceMeta, 'verifiedItemRatioPct')
+      );
+    }
+
+    function isOptionalTrainerPermissions(data) {
+      return !('trainerPermissions' in data) || (
+        data.trainerPermissions is map
+        && data.trainerPermissions.keys().hasAll(['clientCanEdit'])
+        && data.trainerPermissions.keys().hasOnly(['clientCanEdit'])
+        && data.trainerPermissions.clientCanEdit in ['locked', 'swaps_only', 'editable']
       );
     }
 
@@ -121,9 +184,14 @@ service cloud.firestore {
           'bodyFatPct', 'birthYear', 'sex', 'weightKg', 'targetWeightKg', 'heightCm', 'dietType',
           'trainingPlace', 'trainingDaysPerWeek', 'injuries', 'bmr', 'tdee', 'calorieTarget',
           'proteinTarget', 'carbsTarget', 'fatTarget', 'fiberTargetG', 'calculationVersion',
-          'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'coachAlerts',
+          'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'proTrialUsed',
+          'proTrialExpiresAt', 'proPaymentRef', 'proPlanSource', 'coachAlerts',
           'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted', 'timezone',
-          'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'createdAt', 'updatedAt'
+          'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'experienceLevel',
+          'equipmentProfile', 'preferredWorkoutDays', 'musclePriorities',
+          'foodAllergies', 'dislikedFoods', 'availableIngredients', 'budgetPreference',
+          'dailyFoodBudgetInr', 'nutritionExperienceLevel', 'mealsPerDayPreference',
+          'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && isValidId(data.uid)
@@ -168,6 +236,10 @@ service cloud.firestore {
         && isOptionalNumber(data, 'streakDays')
         && isOptionalBool(data, 'isPro')
         && (!('proPlan' in data) || data.proPlan in ['free', 'monthly', 'yearly'])
+        && isOptionalBool(data, 'proTrialUsed')
+        && (!('proTrialExpiresAt' in data) || data.proTrialExpiresAt is timestamp)
+        && isOptionalBoundedString(data, 'proPaymentRef', 128)
+        && (!('proPlanSource' in data) || data.proPlanSource in ['trial', 'razorpay', 'admin', 'trainer_perks'])
         && isOptionalBool(data, 'coachAlerts')
         && isOptionalBoundedString(data, 'activeTrainerId', 128)
         && (!('mealSlots' in data) || (data.mealSlots is list && data.mealSlots.size() <= 12 && (data.mealSlots.size() == 0 || data.mealSlots[0] is map)))
@@ -177,8 +249,43 @@ service cloud.firestore {
         && (!('notificationPrefs' in data) || data.notificationPrefs is map)
         && (!('dpdpConsentAt' in data) || data.dpdpConsentAt is timestamp)
         && isOptionalBoundedString(data, 'dpdpConsentVersion', 32)
+        && (!('experienceLevel' in data) || data.experienceLevel in ['beginner', 'intermediate', 'advanced', 'custom'])
+        && (!('equipmentProfile' in data) || data.equipmentProfile in ['full_gym', 'home_dumbbells', 'home_bodyweight', 'mixed_equipment'])
+        && (!('preferredWorkoutDays' in data) || (data.preferredWorkoutDays is list && data.preferredWorkoutDays.size() <= 7))
+        && (!('musclePriorities' in data) || (data.musclePriorities is list && data.musclePriorities.size() <= 8))
+        && (!('foodAllergies' in data) || (data.foodAllergies is list && data.foodAllergies.size() <= 15))
+        && (!('dislikedFoods' in data) || (data.dislikedFoods is list && data.dislikedFoods.size() <= 25))
+        && (!('availableIngredients' in data) || (data.availableIngredients is list && data.availableIngredients.size() <= 30))
+        && (!('budgetPreference' in data) || data.budgetPreference in ['budget_friendly', 'balanced', 'flexible'])
+        && (!('dailyFoodBudgetInr' in data) || ((data.dailyFoodBudgetInr is int || data.dailyFoodBudgetInr is float) && data.dailyFoodBudgetInr >= 50 && data.dailyFoodBudgetInr <= 5000))
+        && (!('nutritionExperienceLevel' in data) || data.nutritionExperienceLevel in ['beginner', 'advanced'])
+        && (!('mealsPerDayPreference' in data) || (data.mealsPerDayPreference is int && data.mealsPerDayPreference >= 2 && data.mealsPerDayPreference <= 7))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isSafeSubscriptionUpdate(inData, exData) {
+      return isAdmin()
+        || (
+          inData.get('isPro', false) == exData.get('isPro', false)
+          && inData.get('proPlan', 'free') == exData.get('proPlan', 'free')
+          && inData.get('proTrialUsed', false) == exData.get('proTrialUsed', false)
+          && inData.get('proPaymentRef', '') == exData.get('proPaymentRef', '')
+          && inData.get('proPlanSource', '') == exData.get('proPlanSource', '')
+          && inData.get('proTrialExpiresAt', null) == exData.get('proTrialExpiresAt', null)
+        )
+        || (
+          exData.get('proTrialUsed', false) == false
+          && exData.get('isPro', false) == false
+          && inData.isPro == true
+          && inData.proTrialUsed == true
+          && inData.proPlan in ['monthly', 'yearly']
+          && inData.proPlanSource == 'trial'
+          && !('proPaymentRef' in inData)
+          && inData.proTrialExpiresAt is timestamp
+          && inData.proTrialExpiresAt > request.time
+          && inData.proTrialExpiresAt <= request.time + duration.value(7, 'd') + duration.value(5, 'm')
+        );
     }
 
     match /admins/{uid} {
@@ -191,10 +298,15 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isVerified() && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        && (!('isPro' in incoming()) || incoming().isPro == false)
+        && (!('proPlan' in incoming()) || incoming().proPlan == 'free')
+        && (!('proTrialUsed' in incoming()) || incoming().proTrialUsed == false)
+        && !('proPaymentRef' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(userId) && isVerified() && isOwner(userId)
+      allow update: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin())
         && isValidUserProfile(incoming(), userId)
+        && isSafeSubscriptionUpdate(incoming(), existing())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -205,9 +317,13 @@ service cloud.firestore {
           'bodyFatPct', 'birthYear', 'sex', 'weightKg', 'targetWeightKg', 'heightCm', 'dietType',
           'trainingPlace', 'trainingDaysPerWeek', 'injuries', 'bmr', 'tdee', 'calorieTarget',
           'proteinTarget', 'carbsTarget', 'fatTarget', 'fiberTargetG', 'calculationVersion',
-          'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'coachAlerts',
+          'acceptedInviteId', 'trainerAcceptedAt', 'streakDays', 'isPro', 'proPlan', 'proTrialUsed',
+          'proTrialExpiresAt', 'proPaymentRef', 'proPlanSource', 'coachAlerts',
           'activeTrainerId', 'mealSlots', 'waterGoalMl', 'restTimerMuted', 'timezone',
-          'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'updatedAt'
+          'notificationPrefs', 'dpdpConsentAt', 'dpdpConsentVersion', 'experienceLevel',
+          'equipmentProfile', 'preferredWorkoutDays', 'musclePriorities',
+          'foodAllergies', 'dislikedFoods', 'availableIngredients', 'budgetPreference',
+          'dailyFoodBudgetInr', 'nutritionExperienceLevel', 'mealsPerDayPreference', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerified() && isOwner(userId);
 
@@ -397,8 +513,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'name', 'servingLabel', 'calories', 'protein', 'carbs', 'fat', 'createdAt'])
         && data.keys().hasOnly([
           'ownerId', 'name', 'brand', 'servingLabel', 'servingGrams',
-          'calories', 'protein', 'carbs', 'fat', 'per100g', 'householdMeasures',
-          'verified', 'category', 'barcode', 'isFavorite', 'createdAt'
+          'calories', 'protein', 'carbs', 'fat', 'fiber', 'per100g', 'householdMeasures',
+          'verified', 'preparationState', 'reliabilityLabel', 'category', 'barcode', 'isFavorite', 'createdAt'
         ])
         && isBoundedString(data.name, 1, 120)
         && isOptionalBoundedString(data, 'brand', 100)
@@ -408,8 +524,11 @@ service cloud.firestore {
         && (data.protein is int || data.protein is float)
         && (data.carbs is int || data.carbs is float)
         && (data.fat is int || data.fat is float)
+        && isOptionalNumber(data, 'fiber')
         && (!('per100g' in data) || data.per100g is map)
         && (!('householdMeasures' in data) || (data.householdMeasures is list && data.householdMeasures.size() <= 10 && (data.householdMeasures.size() == 0 || data.householdMeasures[0] is map)))
+        && (!('preparationState' in data) || data.preparationState in ['raw', 'cooked', 'dry', 'ready'])
+        && (!('reliabilityLabel' in data) || data.reliabilityLabel in ['verified_catalog', 'deterministic_estimate', 'ai_estimate'])
         && isOptionalBoundedString(data, 'category', 60)
         && isOptionalBoundedString(data, 'barcode', 64)
         && isOptionalBool(data, 'isFavorite')
@@ -444,38 +563,73 @@ service cloud.firestore {
           (existing().ownerId == request.auth.uid
             && isValidFood(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat',
-              'per100g', 'householdMeasures', 'verified', 'category', 'barcode', 'isFavorite'
+              'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat', 'fiber',
+              'per100g', 'householdMeasures', 'verified', 'preparationState', 'reliabilityLabel', 'category', 'barcode', 'isFavorite'
             ])) ||
           (isAdmin()
             && isValidAdminFood(incoming())
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat',
-              'per100g', 'householdMeasures', 'verified', 'category', 'barcode', 'isFavorite'
+              'name', 'brand', 'servingLabel', 'servingGrams', 'calories', 'protein', 'carbs', 'fat', 'fiber',
+              'per100g', 'householdMeasures', 'verified', 'preparationState', 'reliabilityLabel', 'category', 'barcode', 'isFavorite'
             ]))
         );
       allow delete: if isValidId(foodId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // 8b. Exercises Catalog (System Read-Only for users, Admin-Editable)
+    // 8b. Exercises Catalog (System Read-Only for users, Admin-Editable with QC Verification Gate)
     function isValidExercise(data) {
       return data.keys().hasAll(['ownerId', 'name', 'muscleGroup', 'targetMuscles', 'difficulty', 'equipment'])
         && data.keys().hasOnly([
-          'ownerId', 'name', 'muscleGroup', 'targetMuscles', 'difficulty',
-          'secondaryMuscles', 'equipment', 'instructions', 'commonMistakes', 'clipId',
+          'ownerId', 'name', 'aliases', 'muscleGroup', 'category', 'primaryMuscle',
+          'targetMuscles', 'difficulty', 'secondaryMuscles', 'secondaryMuscleList',
+          'equipment', 'movementPattern', 'startingPosition', 'instructions',
+          'breathingGuidance', 'commonMistakes', 'safetyGuidance', 'alternatives',
+          'clipId', 'maleVideoRef', 'femaleVideoRef', 'frontViewRef', 'sideViewRef',
+          'trainerVideoUrl', 'verificationStatus', 'anatomyAccurateVerified',
+          'movementAccurateVerified', 'reviewedBy', 'reviewedAt',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId == 'system'
         && isBoundedString(data.name, 1, 140)
+        && (!('aliases' in data) || (data.aliases is list && data.aliases.size() <= 12 && (data.aliases.size() == 0 || data.aliases[0] is string)))
         && isBoundedString(data.muscleGroup, 1, 40)
+        && (!('category' in data) || data.category in [
+          'Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Forearms',
+          'Quadriceps', 'Hamstrings', 'Glutes', 'Calves', 'Abs and core',
+          'Full body', 'Cardio', 'Mobility and stretching'
+        ])
+        && isOptionalBoundedString(data, 'primaryMuscle', 60)
         && data.targetMuscles is list && data.targetMuscles.size() <= 10
         && (data.targetMuscles.size() == 0 || data.targetMuscles[0] is string)
         && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
         && isOptionalBoundedString(data, 'secondaryMuscles', 120)
+        && (!('secondaryMuscleList' in data) || (data.secondaryMuscleList is list && data.secondaryMuscleList.size() <= 10 && (data.secondaryMuscleList.size() == 0 || data.secondaryMuscleList[0] is string)))
         && isBoundedString(data.equipment, 1, 80)
+        && (!('movementPattern' in data) || data.movementPattern in [
+          'horizontal_push', 'vertical_push', 'horizontal_pull', 'vertical_pull',
+          'squat', 'hinge', 'lunge', 'carry', 'core', 'isolation_arm',
+          'isolation_leg', 'conditioning', 'mobility', 'full_body'
+        ])
+        && isOptionalBoundedString(data, 'startingPosition', 350)
         && (!('instructions' in data) || (data.instructions is list && data.instructions.size() <= 20))
+        && isOptionalBoundedString(data, 'breathingGuidance', 240)
         && (!('commonMistakes' in data) || (data.commonMistakes is list && data.commonMistakes.size() <= 15))
+        && isOptionalBoundedString(data, 'safetyGuidance', 350)
+        && (!('alternatives' in data) || (data.alternatives is list && data.alternatives.size() <= 10 && (data.alternatives.size() == 0 || data.alternatives[0] is string)))
         && isOptionalBoundedString(data, 'clipId', 80)
+        && isOptionalBoundedString(data, 'maleVideoRef', 500)
+        && isOptionalBoundedString(data, 'femaleVideoRef', 500)
+        && isOptionalBoundedString(data, 'frontViewRef', 500)
+        && isOptionalBoundedString(data, 'sideViewRef', 500)
+        && isOptionalBoundedString(data, 'trainerVideoUrl', 500)
+        && isOptionalBool(data, 'anatomyAccurateVerified')
+        && isOptionalBool(data, 'movementAccurateVerified')
+        && (!('verificationStatus' in data) || (
+          data.verificationStatus in ['verified', 'pending_review', 'rejected'] &&
+          (data.verificationStatus != 'verified' || (data.anatomyAccurateVerified == true && data.movementAccurateVerified == true))
+        ))
+        && isOptionalBoundedString(data, 'reviewedBy', 128)
+        && isOptionalBoundedString(data, 'reviewedAt', 64)
         && (!('createdAt' in data) || data.createdAt is timestamp)
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -492,7 +646,8 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'logDate', 'mealSlot', 'foodName', 'calories', 'protein', 'carbs', 'fat', 'source', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'userId', 'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
-          'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
+          'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat', 'fiber',
+          'preparationState', 'reliabilityLabel',
           'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
           'photoUrl', 'coachNote', 'trainerComment', 'trainerCommentAt', 'trainerCommentBy',
           'createdAt', 'updatedAt'
@@ -511,6 +666,9 @@ service cloud.firestore {
         && (data.protein is int || data.protein is float)
         && (data.carbs is int || data.carbs is float)
         && (data.fat is int || data.fat is float)
+        && isOptionalNumber(data, 'fiber')
+        && (!('preparationState' in data) || data.preparationState in ['raw', 'cooked', 'dry', 'ready'])
+        && (!('reliabilityLabel' in data) || data.reliabilityLabel in ['verified_catalog', 'deterministic_estimate', 'ai_estimate'])
         && data.source in ['manual', 'ai_photo', 'coach_plan', 'recipe', 'saved_meal', 'barcode']
         && data.status in ['logged', 'planned', 'eaten', 'swapped']
         && isOptionalBool(data, 'isEstimate')
@@ -544,8 +702,8 @@ service cloud.firestore {
           (existing().userId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'trainerId', 'sharedWithTrainer', 'logDate', 'mealSlot', 'slotLabel', 'mealTime',
-              'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat',
-              'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
+              'foodName', 'servingLabel', 'quantity', 'calories', 'protein', 'carbs', 'fat', 'fiber',
+              'preparationState', 'reliabilityLabel', 'source', 'status', 'isEstimate', 'matchedFoodId', 'replacedPlannedFood',
               'photoUrl', 'coachNote', 'updatedAt'
             ])) ||
           (existing().trainerId == request.auth.uid
@@ -570,7 +728,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'name', 'defaultSlot', 'items',
-          'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat',
+          'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat', 'totalFiber',
           'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
@@ -582,6 +740,7 @@ service cloud.firestore {
         && (data.totalProtein is int || data.totalProtein is float) && data.totalProtein >= 0
         && (data.totalCarbs is int || data.totalCarbs is float) && data.totalCarbs >= 0
         && (data.totalFat is int || data.totalFat is float) && data.totalFat >= 0
+        && isOptionalNumber(data, 'totalFiber')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -600,7 +759,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'defaultSlot', 'items', 'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat', 'updatedAt'
+          'name', 'defaultSlot', 'items', 'totalCalories', 'totalProtein', 'totalCarbs', 'totalFat', 'totalFiber', 'updatedAt'
         ]);
       allow delete: if isValidId(mealId) && isVerified() && existing().userId == request.auth.uid;
     }
@@ -701,7 +860,7 @@ service cloud.firestore {
     // 12. Workout Plans & Diet Plans
     function isValidWorkoutPlan(data) {
       return data.keys().hasAll(['ownerId', 'title', 'weeksCount', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'intelligenceMeta', 'createdAt', 'updatedAt'])
         && data.ownerId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBoundedString(data, 'clientId', 128)
@@ -716,6 +875,7 @@ service cloud.firestore {
         && (data.days.size() == 0 || data.days[0] is map)
         && data.status in ['active', 'draft', 'archived']
         && isOptionalVersionMeta(data)
+        && isOptionalIntelligenceMeta(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -741,13 +901,17 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'goalTag', 'level', 'weeksCount', 'startDate', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'intelligenceMeta', 'updatedAt']);
       allow delete: if isValidId(planId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
     function isValidDietPlan(data) {
       return data.keys().hasAll(['ownerId', 'title', 'targetKcal', 'isTemplate', 'days', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs',
+          'targetFat', 'targetFiberG', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days',
+          'status', 'versionMeta', 'intelligenceMeta', 'trainerPermissions', 'createdAt', 'updatedAt'
+        ])
         && data.ownerId == request.auth.uid
         && isOptionalBoundedString(data, 'trainerId', 128)
         && isOptionalBoundedString(data, 'clientId', 128)
@@ -756,6 +920,7 @@ service cloud.firestore {
         && isOptionalNumber(data, 'targetProtein')
         && isOptionalNumber(data, 'targetCarbs')
         && isOptionalNumber(data, 'targetFat')
+        && isOptionalNumber(data, 'targetFiberG')
         && (!('startDate' in data) || (data.startDate is string && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && isOptionalBool(data, 'isVegetarian')
         && isOptionalBoundedString(data, 'folder', 60)
@@ -764,6 +929,8 @@ service cloud.firestore {
         && (data.days.size() == 0 || data.days[0] is map)
         && data.status in ['active', 'draft', 'archived']
         && isOptionalVersionMeta(data)
+        && isOptionalDietIntelligenceMeta(data)
+        && isOptionalTrainerPermissions(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -789,7 +956,11 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status', 'versionMeta', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trainerId', 'clientId', 'title', 'targetKcal', 'targetProtein', 'targetCarbs', 'targetFat',
+          'targetFiberG', 'startDate', 'isVegetarian', 'folder', 'isTemplate', 'days', 'status',
+          'versionMeta', 'intelligenceMeta', 'trainerPermissions', 'updatedAt'
+        ]);
       allow delete: if isValidId(planId) && isVerified() && existing().ownerId == request.auth.uid;
     }
 
@@ -1041,8 +1212,8 @@ service cloud.firestore {
 
     // 17. Commission Ledger
     match /commissionLedger/{entryId} {
-      allow get: if isValidId(entryId) && isSignedIn() && existing().trainerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().trainerId == request.auth.uid;
+      allow get: if isValidId(entryId) && isSignedIn() && (existing().trainerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().trainerId == request.auth.uid || isAdmin());
       allow create: if isValidId(entryId) && isVerified()
         && incoming().keys().hasAll(['trainerId', 'clientName', 'planName', 'amountInr', 'commissionInr', 'status', 'createdAt'])
         && incoming().keys().hasOnly(['trainerId', 'clientName', 'joinedLabel', 'planName', 'amountInr', 'commissionInr', 'status', 'monthLabel', 'createdAt'])
@@ -1051,11 +1222,18 @@ service cloud.firestore {
         && isOptionalBoundedString(incoming(), 'joinedLabel', 30)
         && isBoundedString(incoming().planName, 1, 60)
         && (incoming().amountInr is int || incoming().amountInr is float)
+        && incoming().amountInr >= 0 && incoming().amountInr <= 500000
         && (incoming().commissionInr is int || incoming().commissionInr is float)
-        && incoming().status in ['Paid', 'Active']
+        && incoming().commissionInr >= 0 && incoming().commissionInr <= incoming().amountInr
+        && incoming().status == 'Active'
         && isOptionalBoundedString(incoming(), 'monthLabel', 20)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(entryId) && isVerified() && existing().trainerId == request.auth.uid;
+      allow update: if isValidId(entryId) && isVerified() && isAdmin()
+        && incoming().trainerId == existing().trainerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['Paid', 'Active']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(entryId) && isVerified() && existing().trainerId == request.auth.uid && existing().status == 'Active';
     }
 
     // 18. Media Assets (Compressed image payloads)
@@ -1095,9 +1273,19 @@ service cloud.firestore {
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow create: if isValidId(scanId) && isVerified()
         && incoming().keys().hasAll(['userId', 'scanType', 'model', 'itemCount', 'estimatedCostUsd', 'estimatedCostInr', 'createdAt'])
-        && incoming().keys().hasOnly(['userId', 'scanType', 'model', 'itemCount', 'promptTokens', 'outputTokens', 'estimatedCostUsd', 'estimatedCostInr', 'unmatchedFoods', 'createdAt'])
+        && incoming().keys().hasOnly([
+          'userId', 'trainerId', 'scanType', 'model', 'itemCount',
+          'promptTokens', 'outputTokens', 'estimatedCostUsd', 'estimatedCostInr',
+          'latencyMs', 'status', 'quotaConsumed', 'errorCode',
+          'unmatchedFoods', 'createdAt'
+        ])
         && incoming().userId == request.auth.uid
-        && incoming().scanType in ['meal_photo', 'import_plan', 'weekly_summary', 'assistant_chat']
+        && isOptionalBoundedString(incoming(), 'trainerId', 128)
+        && incoming().scanType in [
+          'meal_photo', 'import_plan', 'weekly_summary', 'weekly_adaptive',
+          'assistant_chat', 'diet_plan', 'workout_plan',
+          'trainer_client_intelligence', 'trainer_copilot', 'trainer_bulk_plans'
+        ]
         && isBoundedString(incoming().model, 2, 80)
         && (incoming().itemCount is int && incoming().itemCount >= 0 && incoming().itemCount <= 100)
         && isOptionalNumber(incoming(), 'promptTokens')
@@ -1106,6 +1294,10 @@ service cloud.firestore {
         && incoming().estimatedCostUsd >= 0
         && (incoming().estimatedCostInr is int || incoming().estimatedCostInr is float)
         && incoming().estimatedCostInr >= 0
+        && isOptionalNumber(incoming(), 'latencyMs')
+        && (!('status' in incoming()) || incoming().status in ['success', 'failure'])
+        && isOptionalBool(incoming(), 'quotaConsumed')
+        && isOptionalNumber(incoming(), 'errorCode')
         && (!('unmatchedFoods' in incoming()) || (incoming().unmatchedFoods is list && incoming().unmatchedFoods.size() <= 20 && (incoming().unmatchedFoods.size() == 0 || incoming().unmatchedFoods[0] is string)))
         && incoming().createdAt == request.time;
       allow update: if false;
@@ -1337,6 +1529,223 @@ service cloud.firestore {
           && existing().userId == request.auth.uid
           && isAssistantThreadOwner(threadId);
       }
+    }
+
+    // 24. Phase 7 Weekly Adaptive Coaching Summaries, Plan Revisions & Scheduled Jobs
+    function isValidWeeklySummary(data) {
+      return data.keys().hasAll([
+          'userId', 'weekKey', 'periodStart', 'periodEnd', 'previousPeriodStart', 'previousPeriodEnd',
+          'timezone', 'decision', 'approvalStatus', 'triggerSource', 'headline', 'summary',
+          'metrics', 'nutritionAdaptation', 'workoutAdaptation', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'trainerId', 'sharedWithTrainer', 'weekKey', 'periodStart', 'periodEnd',
+          'previousPeriodStart', 'previousPeriodEnd', 'timezone', 'decision', 'approvalStatus',
+          'triggerSource', 'headline', 'summary', 'metrics', 'nutritionAdaptation', 'workoutAdaptation',
+          'proposedDietPlanId', 'proposedWorkoutPlanId', 'previousDietPlanId', 'previousWorkoutPlanId',
+          'dataReliability', 'incompleteLoggingDays', 'missingDataNotices', 'warnings',
+          'reviewedBy', 'reviewedAt', 'rejectionReason', 'aiModel', 'promptVersion',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && isOptionalBoundedString(data, 'trainerId', 128)
+        && isOptionalBool(data, 'sharedWithTrainer')
+        && data.weekKey is string && data.weekKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.periodStart is string && data.periodStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.periodEnd is string && data.periodEnd.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.previousPeriodStart is string && data.previousPeriodStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.previousPeriodEnd is string && data.previousPeriodEnd.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isBoundedString(data.timezone, 1, 64)
+        && data.decision in ['working', 'more_data_required', 'no_change', 'nutrition_only', 'workout_only', 'both_revision']
+        && data.approvalStatus in ['pending', 'approved', 'edited_and_approved', 'rejected', 'no_action_needed']
+        && data.triggerSource in ['scheduled', 'manual', 'trainer_requested']
+        && isBoundedString(data.headline, 1, 200)
+        && isBoundedString(data.summary, 1, 2000)
+        && data.metrics is map
+        && data.nutritionAdaptation is map
+        && data.workoutAdaptation is map
+        && isOptionalBoundedString(data, 'proposedDietPlanId', 128)
+        && isOptionalBoundedString(data, 'proposedWorkoutPlanId', 128)
+        && isOptionalBoundedString(data, 'previousDietPlanId', 128)
+        && isOptionalBoundedString(data, 'previousWorkoutPlanId', 128)
+        && (!('dataReliability' in data) || data.dataReliability in ['high', 'moderate', 'incomplete', 'restricted'])
+        && isOptionalNumber(data, 'incompleteLoggingDays')
+        && (!('missingDataNotices' in data) || (data.missingDataNotices is list && data.missingDataNotices.size() <= 15 && (data.missingDataNotices.size() == 0 || data.missingDataNotices[0] is string)))
+        && (!('warnings' in data) || (data.warnings is list && data.warnings.size() <= 15 && (data.warnings.size() == 0 || data.warnings[0] is string)))
+        && isOptionalBoundedString(data, 'reviewedBy', 128)
+        && isOptionalBoundedString(data, 'reviewedAt', 64)
+        && isOptionalBoundedString(data, 'rejectionReason', 300)
+        && isOptionalBoundedString(data, 'aiModel', 80)
+        && isOptionalBoundedString(data, 'promptVersion', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /weeklySummaries/{summaryId} {
+      allow get: if isValidId(summaryId) && isSignedIn()
+        && (
+          existing().userId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId))
+        );
+      allow list: if isSignedIn()
+        && (
+          existing().userId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true)
+        );
+      allow create: if isValidId(summaryId) && isVerified()
+        && summaryId == (incoming().userId + '_' + incoming().weekKey)
+        && isValidWeeklySummary(incoming())
+        && (
+          incoming().userId == request.auth.uid ||
+          (incoming().trainerId == request.auth.uid && hasActiveTrainerLink(request.auth.uid, incoming().userId))
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(summaryId) && isVerified()
+        && (
+          existing().userId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && existing().sharedWithTrainer == true && hasActiveTrainerLink(request.auth.uid, existing().userId))
+        )
+        && isValidWeeklySummary(incoming())
+        && incoming().userId == existing().userId
+        && incoming().weekKey == existing().weekKey
+        && incoming().periodStart == existing().periodStart
+        && incoming().periodEnd == existing().periodEnd
+        && incoming().previousPeriodStart == existing().previousPeriodStart
+        && incoming().previousPeriodEnd == existing().previousPeriodEnd
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trainerId', 'sharedWithTrainer', 'timezone', 'decision', 'approvalStatus', 'triggerSource',
+          'headline', 'summary', 'metrics', 'nutritionAdaptation', 'workoutAdaptation',
+          'proposedDietPlanId', 'proposedWorkoutPlanId', 'previousDietPlanId', 'previousWorkoutPlanId',
+          'dataReliability', 'incompleteLoggingDays', 'missingDataNotices', 'warnings',
+          'reviewedBy', 'reviewedAt', 'rejectionReason', 'aiModel', 'promptVersion', 'updatedAt'
+        ]);
+      allow delete: if isValidId(summaryId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    function isValidPlanRevision(data) {
+      return data.keys().hasAll(['userId', 'planType', 'planId', 'version', 'action', 'actorId', 'actorRole', 'summary', 'createdAt'])
+        && data.keys().hasOnly([
+          'userId', 'trainerId', 'planType', 'planId', 'previousPlanId', 'weeklySummaryId',
+          'version', 'action', 'actorId', 'actorRole', 'summary', 'changes', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && isOptionalBoundedString(data, 'trainerId', 128)
+        && data.planType in ['workout', 'diet']
+        && isValidId(data.planId)
+        && isOptionalBoundedString(data, 'previousPlanId', 128)
+        && isOptionalBoundedString(data, 'weeklySummaryId', 128)
+        && data.version is int && data.version >= 1
+        && data.action in ['proposed', 'approved', 'edited_and_approved', 'rejected', 'archived', 'activated']
+        && isValidId(data.actorId)
+        && data.actorRole in ['client', 'trainer', 'system']
+        && isBoundedString(data.summary, 1, 400)
+        && (!('changes' in data) || (data.changes is list && data.changes.size() <= 20 && (data.changes.size() == 0 || data.changes[0] is string)))
+        && data.createdAt is timestamp;
+    }
+
+    match /planRevisions/{revisionId} {
+      allow get: if isValidId(revisionId) && isSignedIn()
+        && (
+          existing().userId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && hasActiveTrainerLink(request.auth.uid, existing().userId))
+        );
+      allow list: if isSignedIn()
+        && (
+          existing().userId == request.auth.uid ||
+          existing().trainerId == request.auth.uid
+        );
+      allow create: if isValidId(revisionId) && isVerified()
+        && isValidPlanRevision(incoming())
+        && incoming().actorId == request.auth.uid
+        && (
+          incoming().userId == request.auth.uid ||
+          (incoming().trainerId == request.auth.uid && hasActiveTrainerLink(request.auth.uid, incoming().userId))
+        )
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(revisionId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    function isValidWeeklyAdaptationJob(data, jobId) {
+      return data.keys().hasAll(['jobId', 'userId', 'weekKey', 'timezone', 'triggerSource', 'status', 'attempts', 'maxAttempts', 'lockOwner', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'jobId', 'userId', 'trainerId', 'weekKey', 'timezone', 'triggerSource',
+          'status', 'attempts', 'maxAttempts', 'lockOwner', 'lockExpiresAt',
+          'nextRetryAt', 'lastError', 'summaryId', 'failureNotified', 'createdAt', 'updatedAt'
+        ])
+        && data.jobId == jobId
+        && isValidId(data.userId)
+        && isOptionalBoundedString(data, 'trainerId', 128)
+        && data.weekKey is string && data.weekKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && jobId == (data.userId + '_' + data.weekKey)
+        && isBoundedString(data.timezone, 1, 64)
+        && data.triggerSource in ['scheduled', 'manual', 'trainer_requested']
+        && data.status in ['locked', 'running', 'completed', 'skipped_duplicate', 'skipped_quota', 'failed']
+        && data.attempts is int && data.attempts >= 1 && data.attempts <= 10
+        && data.maxAttempts is int && data.maxAttempts >= 1 && data.maxAttempts <= 10
+        && isBoundedString(data.lockOwner, 1, 128)
+        && isOptionalBoundedString(data, 'lockExpiresAt', 64)
+        && isOptionalBoundedString(data, 'nextRetryAt', 64)
+        && isOptionalBoundedString(data, 'lastError', 400)
+        && isOptionalBoundedString(data, 'summaryId', 128)
+        && isOptionalBool(data, 'failureNotified')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /weeklyAdaptationJobs/{jobId} {
+      allow get: if isValidId(jobId) && isSignedIn()
+        && (
+          existing().userId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && hasActiveTrainerLink(request.auth.uid, existing().userId)) ||
+          isAdmin()
+        );
+      allow list: if isSignedIn()
+        && (
+          existing().userId == request.auth.uid ||
+          existing().trainerId == request.auth.uid ||
+          isAdmin()
+        );
+      allow create: if isValidId(jobId) && isVerified()
+        && isValidWeeklyAdaptationJob(incoming(), jobId)
+        && (
+          incoming().userId == request.auth.uid ||
+          (incoming().trainerId == request.auth.uid && hasActiveTrainerLink(request.auth.uid, incoming().userId))
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(jobId) && isVerified()
+        && (
+          existing().userId == request.auth.uid ||
+          (existing().trainerId == request.auth.uid && hasActiveTrainerLink(request.auth.uid, incoming().userId))
+        )
+        && isValidWeeklyAdaptationJob(incoming(), jobId)
+        && incoming().jobId == existing().jobId
+        && incoming().userId == existing().userId
+        && incoming().weekKey == existing().weekKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'trainerId', 'timezone', 'triggerSource', 'status', 'attempts', 'maxAttempts',
+          'lockOwner', 'lockExpiresAt', 'nextRetryAt', 'lastError', 'summaryId', 'failureNotified', 'updatedAt'
+        ]);
+      allow delete: if isValidId(jobId) && isVerified() && existing().userId == request.auth.uid;
+    }
+
+    // 25. Verified Billing Subscriptions & Payment Transactions (Server/Admin written only)
+    match /billingSubscriptions/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    match /paymentTransactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow write: if false;
     }
   }
 }

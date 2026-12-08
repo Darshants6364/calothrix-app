@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "vitest run src/utils/adherence.test.ts src/utils/nutritionCalculator.test.ts",
+    "test": "vitest run src/utils/adherence.test.ts src/utils/nutritionCalculator.test.ts server/securityAndAi.test.ts server/workoutIntelligencePhase3.test.ts server/nutritionIntelligencePhase4.test.ts server/trainerIntelligencePhase5.test.ts server/trainerCopilotPhase6.test.ts server/weeklyAdaptivePhase7.test.ts server/exerciseLibraryPhase8.test.ts server/phase9UxWorkflows.test.ts server/aiQualityEvalPhase10.test.ts server/productionReadinessPhase10.test.ts",
     "test:rules": "vitest run firestore.rules.test.ts storage.rules.test.ts",
     "firebase:deploy": "bash scripts/deploy-firebase.sh",
     "firestore:export": "node scripts/firestore-export-import.mjs --mode=export",

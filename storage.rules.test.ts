@@ -128,4 +128,29 @@ describe.skipIf(!HAS_STORAGE_EMULATOR)('Calotrix Firebase Storage Security Rules
     await assertSucceeds(getBytes(ref(client.storage(), chatPhotoPath)));
     await assertFails(getBytes(ref(stranger.storage(), chatPhotoPath)));
   });
+
+  it('5. Allows compressed MP4 exercise_video uploads and denies executable/HTML uploads', async () => {
+    const trainer = testEnv.authenticatedContext('trainer_1', { email_verified: true });
+    const client = testEnv.authenticatedContext('client_1', { email_verified: true });
+    const videoPath = 'users/trainer_1/media/exercise_video/bench_side.mp4';
+
+    await assertSucceeds(
+      uploadBytes(ref(trainer.storage(), videoPath), new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]), {
+        contentType: 'video/mp4',
+        customMetadata: {
+          ownerId: 'trainer_1',
+          sharedWithClient: 'true',
+        },
+      })
+    );
+
+    await assertSucceeds(getBytes(ref(client.storage(), videoPath)));
+
+    const badPath = 'users/trainer_1/media/exercise_video/bad.html';
+    await assertFails(
+      uploadBytes(ref(trainer.storage(), badPath), new Uint8Array([60, 104, 116, 109, 108, 62]), {
+        contentType: 'text/html',
+      })
+    );
+  });
 });

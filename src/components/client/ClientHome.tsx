@@ -8,6 +8,7 @@ import {
 import { createMealLog, getWaterLogStats, setWaterMlLog, updateMealLogStatus } from '../../services/firestoreService.ts';
 import { MealLog, MealSlot } from '../../types/calotrix.ts';
 import { formatReadableDate } from '../../utils/image.ts';
+import { EXPERIENCE_PROGRAMMING_PROFILES } from '../../utils/workoutIntelligence.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
 import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
 
@@ -18,6 +19,7 @@ export const ClientHome: React.FC = () => {
     waterLogs,
     setSelectedMealSlot,
     setCurrentView,
+    openAiAssistant,
     showToast,
   } = useApp();
 
@@ -113,7 +115,8 @@ export const ClientHome: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentView('client_progress')}
-              className="min-h-[36px] px-2.5 py-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md inline-flex items-center gap-1"
+              aria-label={`${profile?.streakDays ?? 1} day streak — view progress`}
+              className="min-h-[44px] px-2.5 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md inline-flex items-center gap-1"
             >
               <Icon
                 name="local_fire_department"
@@ -128,12 +131,14 @@ export const ClientHome: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentView('client_coach_chat')}
-              aria-label="Coach messages"
-              className="relative w-10 h-10 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+              aria-label={`Coach messages${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+              className="relative w-11 h-11 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
             >
               <Icon name="chat_bubble_outline" className="text-[20px]" />
               {unreadCount > 0 && (
-                <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-light-primary dark:bg-dark-primary ring-2 ring-light-surface-raised dark:ring-dark-surface-raised" />
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
               )}
             </button>
 
@@ -305,8 +310,10 @@ export const ClientHome: React.FC = () => {
                 {autoGeneratingWorkoutPlan
                   ? 'Adapting from your onboarding & progress'
                   : activeWorkoutPlan && todayWorkoutDay
-                    ? `${todayWorkoutDay.focus} · ${todayWorkoutDay.durationMin} min`
-                    : `${trainingDays}×/wk · ${sessionMinutes} min · Mon–Sun`}
+                    ? `${todayWorkoutDay.focus} · ${todayWorkoutDay.durationMin} min · ${
+                        EXPERIENCE_PROGRAMMING_PROFILES[profile?.experienceLevel || 'beginner'].label
+                      }`
+                    : `${EXPERIENCE_PROGRAMMING_PROFILES[profile?.experienceLevel || 'beginner'].label} · ${trainingDays}×/wk · ${sessionMinutes} min`}
               </p>
             </div>
           </button>
@@ -341,7 +348,7 @@ export const ClientHome: React.FC = () => {
             <button
               type="button"
               onClick={() => setCurrentView(assignedDiet ? 'client_coach_meals' : 'client_nutrition')}
-              className="px-2.5 py-1 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary"
+              className="min-h-[36px] px-3 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium text-light-text-secondary dark:text-dark-text-secondary"
             >
               {assignedDiet ? 'Coach plan' : 'View log'}
             </button>
@@ -402,7 +409,29 @@ export const ClientHome: React.FC = () => {
           </ul>
         </section>
 
-        {/* Card 4: Message from Trainer */}
+        {/* Card 4: AI Fitness Coach */}
+        <article className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary/35 dark:border-dark-primary/35 p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-md min-w-0">
+            <div className="w-12 h-12 rounded-md bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center shrink-0">
+              <Icon name="psychology" className="text-[24px]" />
+            </div>
+            <div className="flex flex-col gap-0.5 min-w-0">
+              <span className="text-label-md font-semibold">AI Fitness Coach</span>
+              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
+                Ask what to eat, swap exercises, or review your week.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => openAiAssistant({ topic: 'general' })}
+            className="min-h-[44px] px-gutter-md py-2.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md shrink-0"
+          >
+            Ask AI
+          </button>
+        </article>
+
+        {/* Card 5: Message from Trainer */}
         <article className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-lg flex items-center justify-between gap-gutter-md">
           <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center gap-gutter-sm">

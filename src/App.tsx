@@ -3,65 +3,187 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { AppErrorBoundary, AppProvider, useApp } from './context/AppContext.tsx';
 import { ClientHome } from './components/client/ClientHome.tsx';
-import { ClientWaterView } from './components/client/WaterView.tsx';
-import {
-  ClientAiMealPhotoView,
-  ClientCoachMealsView,
-  ClientCreateRecipeView,
-  ClientFoodSearchView,
-  ClientNutritionView,
-  ClientRecipeDetailView,
-} from './components/client/NutritionViews.tsx';
-import {
-  ClientCoachChatView,
-  ClientPaywallView,
-  ClientProgressView,
-  ClientSettingsView,
-  ClientWeeklyCheckInView,
-} from './components/client/ProgressAndProfileViews.tsx';
-import {
-  ClientExerciseDetailView,
-  ClientPlanBuilderView,
-  ClientWorkoutPlayerView,
-  ClientWorkoutView,
-} from './components/client/WorkoutViews.tsx';
-import { OnboardingFlow } from './components/onboarding/OnboardingFlow.tsx';
 import {
   BarcodeScannerModal,
   CalotrixLogo,
   LogWeightModal,
+  PageLoadingSkeleton,
   QuickAddSheet,
   ToastBanner,
 } from './components/shared/CommonUI.tsx';
-import {
-  DpdpConsentView,
-  PrivacyPolicyView,
-  TermsOfServiceView,
-} from './components/shared/LegalViews.tsx';
-import {
-  TrainerDietBuilderView,
-  TrainerImportPlanView,
-  TrainerImportReviewView,
-  TrainerRecipesView,
-  TrainerTemplatesView,
-  TrainerWorkoutBuilderView,
-} from './components/trainer/TrainerBuilders.tsx';
-import {
-  TrainerEarningsView,
-  TrainerInviteClientView,
-  TrainerMessagesView,
-  TrainerSettingsView,
-} from './components/trainer/TrainerCommsAndOps.tsx';
-import {
-  TrainerClientDetailView,
-  TrainerClientsView,
-  TrainerTodayView,
-} from './components/trainer/TrainerDashboardAndClients.tsx';
-import { AdminDashboard } from './components/admin/AdminDashboard.tsx';
 import { OfflineIndicator, PWAInstallBanner } from './components/shared/PWAComponents.tsx';
+
+const OnboardingFlow = React.lazy(() =>
+  import('./components/onboarding/OnboardingFlow.tsx').then((m) => ({ default: m.OnboardingFlow }))
+);
+const ClientAiAssistantView = React.lazy(() =>
+  import('./components/client/AiAssistantView.tsx').then((m) => ({
+    default: m.ClientAiAssistantView,
+  }))
+);
+const ClientWaterView = React.lazy(() =>
+  import('./components/client/WaterView.tsx').then((m) => ({ default: m.ClientWaterView }))
+);
+const ClientAiMealPhotoView = React.lazy(() =>
+  import('./components/client/NutritionViews.tsx').then((m) => ({
+    default: m.ClientAiMealPhotoView,
+  }))
+);
+const ClientCoachMealsView = React.lazy(() =>
+  import('./components/client/NutritionViews.tsx').then((m) => ({
+    default: m.ClientCoachMealsView,
+  }))
+);
+const ClientCreateRecipeView = React.lazy(() =>
+  import('./components/client/NutritionViews.tsx').then((m) => ({
+    default: m.ClientCreateRecipeView,
+  }))
+);
+const ClientFoodSearchView = React.lazy(() =>
+  import('./components/client/NutritionViews.tsx').then((m) => ({
+    default: m.ClientFoodSearchView,
+  }))
+);
+const ClientNutritionView = React.lazy(() =>
+  import('./components/client/NutritionViews.tsx').then((m) => ({
+    default: m.ClientNutritionView,
+  }))
+);
+const ClientRecipeDetailView = React.lazy(() =>
+  import('./components/client/NutritionViews.tsx').then((m) => ({
+    default: m.ClientRecipeDetailView,
+  }))
+);
+const ClientCoachChatView = React.lazy(() =>
+  import('./components/client/ProgressAndProfileViews.tsx').then((m) => ({
+    default: m.ClientCoachChatView,
+  }))
+);
+const ClientPaywallView = React.lazy(() =>
+  import('./components/client/ProgressAndProfileViews.tsx').then((m) => ({
+    default: m.ClientPaywallView,
+  }))
+);
+const ClientProgressView = React.lazy(() =>
+  import('./components/client/ProgressAndProfileViews.tsx').then((m) => ({
+    default: m.ClientProgressView,
+  }))
+);
+const ClientSettingsView = React.lazy(() =>
+  import('./components/client/ProgressAndProfileViews.tsx').then((m) => ({
+    default: m.ClientSettingsView,
+  }))
+);
+const ClientWeeklyCheckInView = React.lazy(() =>
+  import('./components/client/ProgressAndProfileViews.tsx').then((m) => ({
+    default: m.ClientWeeklyCheckInView,
+  }))
+);
+const ClientExerciseDetailView = React.lazy(() =>
+  import('./components/client/WorkoutViews.tsx').then((m) => ({
+    default: m.ClientExerciseDetailView,
+  }))
+);
+const ClientPlanBuilderView = React.lazy(() =>
+  import('./components/client/WorkoutViews.tsx').then((m) => ({
+    default: m.ClientPlanBuilderView,
+  }))
+);
+const ClientWorkoutPlayerView = React.lazy(() =>
+  import('./components/client/WorkoutViews.tsx').then((m) => ({
+    default: m.ClientWorkoutPlayerView,
+  }))
+);
+const ClientWorkoutView = React.lazy(() =>
+  import('./components/client/WorkoutViews.tsx').then((m) => ({
+    default: m.ClientWorkoutView,
+  }))
+);
+const DpdpConsentView = React.lazy(() =>
+  import('./components/shared/LegalViews.tsx').then((m) => ({ default: m.DpdpConsentView }))
+);
+const PrivacyPolicyView = React.lazy(() =>
+  import('./components/shared/LegalViews.tsx').then((m) => ({ default: m.PrivacyPolicyView }))
+);
+const TermsOfServiceView = React.lazy(() =>
+  import('./components/shared/LegalViews.tsx').then((m) => ({ default: m.TermsOfServiceView }))
+);
+const TrainerDietBuilderView = React.lazy(() =>
+  import('./components/trainer/TrainerBuilders.tsx').then((m) => ({
+    default: m.TrainerDietBuilderView,
+  }))
+);
+const TrainerImportPlanView = React.lazy(() =>
+  import('./components/trainer/TrainerBuilders.tsx').then((m) => ({
+    default: m.TrainerImportPlanView,
+  }))
+);
+const TrainerImportReviewView = React.lazy(() =>
+  import('./components/trainer/TrainerBuilders.tsx').then((m) => ({
+    default: m.TrainerImportReviewView,
+  }))
+);
+const TrainerRecipesView = React.lazy(() =>
+  import('./components/trainer/TrainerBuilders.tsx').then((m) => ({
+    default: m.TrainerRecipesView,
+  }))
+);
+const TrainerTemplatesView = React.lazy(() =>
+  import('./components/trainer/TrainerBuilders.tsx').then((m) => ({
+    default: m.TrainerTemplatesView,
+  }))
+);
+const TrainerWorkoutBuilderView = React.lazy(() =>
+  import('./components/trainer/TrainerBuilders.tsx').then((m) => ({
+    default: m.TrainerWorkoutBuilderView,
+  }))
+);
+const TrainerEarningsView = React.lazy(() =>
+  import('./components/trainer/TrainerCommsAndOps.tsx').then((m) => ({
+    default: m.TrainerEarningsView,
+  }))
+);
+const TrainerInviteClientView = React.lazy(() =>
+  import('./components/trainer/TrainerCommsAndOps.tsx').then((m) => ({
+    default: m.TrainerInviteClientView,
+  }))
+);
+const TrainerMessagesView = React.lazy(() =>
+  import('./components/trainer/TrainerCommsAndOps.tsx').then((m) => ({
+    default: m.TrainerMessagesView,
+  }))
+);
+const TrainerSettingsView = React.lazy(() =>
+  import('./components/trainer/TrainerCommsAndOps.tsx').then((m) => ({
+    default: m.TrainerSettingsView,
+  }))
+);
+const TrainerClientDetailView = React.lazy(() =>
+  import('./components/trainer/TrainerDashboardAndClients.tsx').then((m) => ({
+    default: m.TrainerClientDetailView,
+  }))
+);
+const TrainerClientsView = React.lazy(() =>
+  import('./components/trainer/TrainerDashboardAndClients.tsx').then((m) => ({
+    default: m.TrainerClientsView,
+  }))
+);
+const TrainerTodayView = React.lazy(() =>
+  import('./components/trainer/TrainerDashboardAndClients.tsx').then((m) => ({
+    default: m.TrainerTodayView,
+  }))
+);
+const TrainerCopilotView = React.lazy(() =>
+  import('./components/trainer/TrainerCopilotView.tsx').then((m) => ({
+    default: m.TrainerCopilotView,
+  }))
+);
+const AdminDashboard = React.lazy(() =>
+  import('./components/admin/AdminDashboard.tsx').then((m) => ({ default: m.AdminDashboard }))
+);
 
 const AppRouter: React.FC = () => {
   const { authLoading, currentView, setCurrentView, profile } = useApp();
@@ -81,9 +203,16 @@ const AppRouter: React.FC = () => {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen w-full bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-4">
-        <CalotrixLogo variant="icon" className="w-16 h-16 animate-pulse" />
+      <div
+        role="status"
+        aria-label="Loading Calotrix"
+        className="min-h-screen w-full bg-light-background dark:bg-dark-background text-light-text dark:text-dark-text flex flex-col items-center justify-center gap-4 px-4"
+      >
+        <CalotrixLogo variant="icon" className="w-16 h-16" />
         <CalotrixLogo variant="lockup" className="h-6" />
+        <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+          Preparing your workspace...
+        </p>
       </div>
     );
   }
@@ -153,6 +282,8 @@ const AppRouter: React.FC = () => {
         return <ClientWeeklyCheckInView />;
       case 'client_coach_chat':
         return <ClientCoachChatView />;
+      case 'client_ai_assistant':
+        return <ClientAiAssistantView />;
       case 'client_settings':
         return <ClientSettingsView />;
       case 'client_paywall':
@@ -164,6 +295,8 @@ const AppRouter: React.FC = () => {
         return <TrainerClientsView />;
       case 'trainer_client_detail':
         return <TrainerClientDetailView />;
+      case 'trainer_copilot':
+        return <TrainerCopilotView />;
       case 'trainer_workout_builder':
         return <TrainerWorkoutBuilderView />;
       case 'trainer_diet_builder':
@@ -224,7 +357,9 @@ const AppRouter: React.FC = () => {
       <OfflineIndicator />
       <ToastBanner />
       {currentView !== 'admin_dashboard' && !isOnboardingScreen && <PWAInstallBanner />}
-      {renderScreen()}
+      <Suspense fallback={<PageLoadingSkeleton label="Loading screen..." />}>
+        {renderScreen()}
+      </Suspense>
       <QuickAddSheet
         onOpenWeightModal={() => setWeightModalOpen(true)}
         onOpenBarcodeModal={() => setBarcodeModalOpen(true)}

@@ -1,9 +1,30 @@
 import type {
+  AiAssistantChatRequestContract,
+  AiAssistantChatResponseContract,
+  TrainerBulkPlanRequestContract,
+  TrainerBulkPlanResponseContract,
+  TrainerCopilotRequestContract,
+  TrainerCopilotResponseContract,
+  WeeklyCoachingDecideRequestContract,
+  WeeklyCoachingRunRequestContract,
+} from '../../shared/contracts/index.ts';
+import type {
   AiDetectedFoodItem,
+  AiGeneratedDietPlan,
   AiGeneratedWorkoutPlan,
   AiImportedPlanDraft,
+  DietGenerationRequestPayload,
+  DietPlan,
+  EquipmentProfile,
   MealSlot,
+  RecoveryFeedbackInput,
+  TrainerAiClientBrief,
+  TrainerClientIntelligenceReport,
+  WeeklyAdaptationJobRecord,
   WeeklyAiSummaryResult,
+  WeeklySummaryRecord,
+  WorkoutExperienceLevel,
+  WorkoutPlan,
   WorkoutProgressContextPayload,
 } from '../../types/calotrix.ts';
 import { apiRequest } from './apiClient.ts';
@@ -16,6 +37,9 @@ export interface AiUsageInfo {
   estimatedCostUsd: number;
   estimatedCostInr: number;
   latencyMs?: number;
+  trainerId?: string;
+  status?: 'success' | 'failure';
+  quotaConsumed?: boolean;
 }
 
 export async function analyzeMealPhotoApi(params: {
@@ -83,7 +107,16 @@ export async function generateWorkoutPlanApi(params: {
   bodyFatPct?: number;
   trainingPlace?: string;
   injuries?: string;
-  experienceLevel?: 'Beginner' | 'Intermediate' | 'Advanced';
+  experienceLevel?: WorkoutExperienceLevel | 'Beginner' | 'Intermediate' | 'Advanced' | 'Custom';
+  equipmentProfile?: EquipmentProfile;
+  availableEquipment?: string[];
+  preferredStyle?: string;
+  availableDays?: string[];
+  musclePriorities?: string[];
+  preferredExercises?: string[];
+  dislikedExercises?: string[];
+  recoveryFeedback?: RecoveryFeedbackInput;
+  naturalLanguagePrompt?: string;
   progressContext?: WorkoutProgressContextPayload;
 }): Promise<AiGeneratedWorkoutPlan & { usage?: AiUsageInfo }> {
   return apiRequest('/api/ai/generate-workout-plan', {
@@ -92,3 +125,103 @@ export async function generateWorkoutPlanApi(params: {
     fallbackError: 'Could not generate AI workout plan.',
   });
 }
+
+export async function chatWithAssistantApi(
+  params: AiAssistantChatRequestContract
+): Promise<AiAssistantChatResponseContract & { usage?: AiUsageInfo }> {
+  return apiRequest('/api/ai/assistant', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'AI Fitness Coach could not respond right now.',
+  });
+}
+
+export async function generateDietPlanApi(
+  params: DietGenerationRequestPayload
+): Promise<AiGeneratedDietPlan & { usage?: AiUsageInfo }> {
+  return apiRequest('/api/ai/generate-diet-plan', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Could not generate AI diet plan.',
+  });
+}
+
+export async function generateTrainerClientIntelligenceApi(params: {
+  clientId: string;
+  localDate?: string;
+}): Promise<{
+  brief: TrainerAiClientBrief;
+  report: TrainerClientIntelligenceReport;
+  usage?: AiUsageInfo;
+}> {
+  return apiRequest('/api/ai/trainer-client-intelligence', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Could not generate AI client intelligence brief.',
+  });
+}
+
+export async function runTrainerCopilotApi(
+  params: TrainerCopilotRequestContract
+): Promise<TrainerCopilotResponseContract & { usage?: AiUsageInfo }> {
+  return apiRequest('/api/ai/trainer-copilot', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Trainer AI Copilot could not respond right now.',
+  });
+}
+
+export async function generateBulkTrainerPlansApi(
+  params: TrainerBulkPlanRequestContract
+): Promise<TrainerBulkPlanResponseContract> {
+  return apiRequest('/api/ai/trainer-bulk-plans', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Could not generate bulk personalized client plans.',
+  });
+}
+
+export async function runWeeklyCoachingApi(
+  params: WeeklyCoachingRunRequestContract = {}
+): Promise<{
+  summary: WeeklySummaryRecord;
+  draftDietPlan: DietPlan | null;
+  draftWorkoutPlan: WorkoutPlan | null;
+  idempotentHit: boolean;
+}> {
+  return apiRequest('/api/weekly-coaching/run', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Could not run weekly adaptive coaching review.',
+  });
+}
+
+export async function decideWeeklyCoachingApi(
+  params: WeeklyCoachingDecideRequestContract
+): Promise<{
+  summary: WeeklySummaryRecord;
+  activatedDietPlan: DietPlan | null;
+  activatedWorkoutPlan: WorkoutPlan | null;
+}> {
+  return apiRequest('/api/weekly-coaching/decide', {
+    method: 'POST',
+    body: params,
+    fallbackError: 'Could not save your weekly coaching decision.',
+  });
+}
+
+export async function fetchWeeklyCoachingJobStatusApi(userId?: string): Promise<{
+  ok: boolean;
+  userId: string;
+  jobs: WeeklyAdaptationJobRecord[];
+}> {
+  const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  return apiRequest(`/api/jobs/weekly-coaching/status${qs}`, {
+    method: 'GET',
+    fallbackError: 'Could not load weekly adaptive schedule status.',
+  });
+}
+
+
+
+
