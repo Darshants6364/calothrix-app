@@ -3,6 +3,7 @@ import type { ProgressLog } from '../types/calotrix.ts';
 import {
   aggregateWeightSeries,
   build7DayWeightSlots,
+  buildContiguous7DayRuns,
   clampWeightKg,
   computeWeightInsights,
   deduplicateWeightEntries,
@@ -71,25 +72,57 @@ describe('weightIntelligence', () => {
     expect(insights.targetDistanceLabel).toBe('2.5 kg above target');
   });
 
-  it('omits 7-day change when fewer than 2 entries exist inside the 7-day window', () => {
-    const logs: ProgressLog[] = [
-      makeWeightLog({ logDate: '2026-11-20', weightKg: 74.0 }),
-      makeWeightLog({ logDate: '2026-12-10', weightKg: 73.2 }),
-    ];
+  it('hides comparisons that lack enough historical data', () => {
+    const singleEntryInsights = computeWeightInsights({
+      logs: [makeWeightLog({ logDate: '2026-12-10', weightKg: 73.2 })],
+      todayIso: '2026-12-10',
+    });
 
-    const insights = computeWeightInsights({
-      logs,
+    expect(singleEntryInsights.changeSincePrevKg).toBeNull();
+    expect(singleEntryInsights.changeLast7DaysKg).toBeNull();
+    expect(singleEntryInsights.changeFromStartKg).toBeNull();
+
+    const sparseInsights = computeWeightInsights({
+      logs: [
+        makeWeightLog({ logDate: '2026-11-20', weightKg: 74.0 }),
+        makeWeightLog({ logDate: '2026-12-10', weightKg: 73.2 }),
+      ],
       todayIso: '2026-12-10',
       targetWeightKg: 75.0,
     });
 
-    expect(insights.changeSincePrevKg).toBe(-0.8);
-    expect(insights.changeLast7DaysKg).toBeNull();
-    expect(insights.changeLast7DaysLabel).toBeNull();
-    expect(insights.targetDistanceLabel).toBe('1.8 kg below target');
+    expect(sparseInsights.changeSincePrevKg).toBe(-0.8);
+    expect(sparseInsights.changeLast7DaysKg).toBeNull();
+    expect(sparseInsights.changeLast7DaysLabel).toBeNull();
+    expect(sparseInsights.changeFromStartKg).toBe(-0.8);
+    expect(sparseInsights.targetDistanceLabel).toBe('1.8 kg below target');
   });
 
-  it('builds 7-day slots and aggregates daily, weekly, and monthly trends accurately', () => {
+  it('builds 7-day slots with dayShort/isToday and splits missing dates into separate contiguous runs', () => {
+    const logs: ProgressLog[] = [
+      makeWeightLog({ logDate: '2026-12-04', weightKg: 73.4 }),
+      makeWeightLog({ logDate: '2026-12-05', weightKg: 73.2 }),
+      // 2026-12-06 missing!
+      makeWeightLog({ logDate: '2026-12-07', weightKg: 73.0 }),
+      // 2026-12-08, 2026-12-09 missing!
+      makeWeightLog({ logDate: '2026-12-10', weightKg: 72.4 }),
+    ];
+
+    const slots = build7DayWeightSlots(logs, '2026-12-10');
+    expect(slots).toHaveLength(7);
+    expect(slots[0].dayShort).toBe('Fri');
+    expect(slots[0].isToday).toBe(false);
+    expect(slots[6].dayShort).toBe('Thu');
+    expect(slots[6].isToday).toBe(true);
+
+    const runs = buildContiguous7DayRuns(slots);
+    expect(runs).toHaveLength(3);
+    expect(runs[0].map((p) => p.slotIndex)).toEqual([0, 1]);
+    expect(runs[1].map((p) => p.slotIndex)).toEqual([3]);
+    expect(runs[2].map((p) => p.slotIndex)).toEqual([6]);
+  });
+
+  it('aggregates daily, weekly, and monthly trends accurately', () => {
     const logs: ProgressLog[] = [
       makeWeightLog({ logDate: '2026-11-18', weightKg: 74.2 }),
       makeWeightLog({ logDate: '2026-11-22', weightKg: 73.8 }),
