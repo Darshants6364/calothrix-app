@@ -12,6 +12,7 @@ import { DEFAULT_TIMEZONE, formatReadableDate, todayDateIso } from '../../utils/
 import {
   aggregateWeightSeries,
   build7DayWeightSlots,
+  buildContiguous7DayRuns,
   clampWeightKg,
   computeWeightInsights,
   deduplicateWeightEntries,
@@ -22,164 +23,280 @@ import {
   roundWeight1,
   stepWeightKg,
   WEIGHT_STEP_KG,
+  type Weight7DayRunPoint,
   type WeightHistoryPoint,
   type WeightTrendRange,
 } from '../../utils/weightIntelligence.ts';
 import { Icon } from '../shared/CommonUI.tsx';
 
 /**
- * Calibrated scale micro-ruler motif unique to Weight tracking.
- * Shifts tick spacing softly with the fractional decimal part (0.0 – 0.9 kg).
+ * Functional fine-tuning weight slider centered around a stable anchor (+/- 5.0 kg in 0.1 kg steps).
  */
-const ScaleTickRuler: React.FC<{ weightKg: number }> = ({ weightKg }) => {
-  const frac = ((weightKg * 10) % 10 + 10) % 10;
-  const shiftPx = (frac - 5) * -3.5;
+const WeightRangeSlider: React.FC<{
+  valueKg: number;
+  anchorKg: number;
+  disabled?: boolean;
+  onChange: (nextKg: number) => void;
+}> = ({ valueKg, anchorKg, disabled, onChange }) => {
+  const minKg = Math.max(MIN_WEIGHT_KG, roundWeight1(anchorKg - 5));
+  const maxKg = Math.min(MAX_WEIGHT_KG, roundWeight1(anchorKg + 5));
+  const clampedValue = Math.max(minKg, Math.min(maxKg, roundWeight1(valueKg)));
 
   return (
-    <div
-      aria-hidden="true"
-      className="relative w-full max-w-[164px] h-3.5 overflow-hidden select-none flex items-end justify-center"
-    >
-      <div
-        className="flex items-end gap-[7px] transition-transform duration-150 ease-out"
-        style={{ transform: `translateX(${shiftPx}px)` }}
-      >
-        {Array.from({ length: 19 }, (_, idx) => {
-          const isMajor = idx % 5 === 4;
-          return (
-            <span
-              key={idx}
-              className={`block w-[1.5px] rounded-full ${
-                isMajor
-                  ? 'h-2.5 bg-light-text-secondary/55 dark:bg-dark-text-secondary/55'
-                  : 'h-1.5 bg-light-border dark:bg-dark-border'
-              }`}
-            />
-          );
-        })}
-      </div>
-      {/* Center indicator needle */}
-      <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-[2px] h-3 rounded-full bg-light-primary-text dark:bg-dark-primary" />
+    <div className="w-full max-w-[236px] mx-auto pt-0.5 flex flex-col items-center">
+      <input
+        type="range"
+        min={minKg}
+        max={maxKg}
+        step={WEIGHT_STEP_KG}
+        disabled={disabled}
+        value={clampedValue}
+        onChange={(e) => {
+          const parsed = clampWeightKg(parseFloat(e.target.value));
+          if (parsed !== null) onChange(parsed);
+        }}
+        aria-label={`Adjust weight between ${minKg.toFixed(1)} and ${maxKg.toFixed(1)} kilograms`}
+        className="w-full calotrix-slider bg-light-surface-raised dark:bg-dark-surface-raised disabled:opacity-45"
+      />
     </div>
   );
 };
 
+interface SvgPoint {
+  x: number;
+  y: number;
+  slotIndex: number;
+  weightKg: number;
+}
+
 /**
- * Compact 7-day SVG sparkline with recorded dots & neutral baseline.
+ * Builds a smooth cubic Bezier path passing directly through each point of a contiguous run,
+ * clamping control-point Y values inside [minY, maxY] to prevent overshoot.
+ */
+function buildSmoothRunPath(pts: SvgPoint[], minY: number, maxY: number): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+  if (pts.length === 2) {
+    return `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y}`;
+  }
+
+  const clampY = (y: number) => Number(Math.max(minY, Math.min(maxY, y)).toFixed(1));
+  const parts: string[] = [`M ${pts[0].x} ${pts[0].y}`];
+  const tension = 0.22;
+
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+
+    const cp1x = Number((p1.x + (p2.x - p0.x) * tension).toFixed(1));
+    const cp1y = clampY(p1.y + (p2.y - p0.y) * tension);
+    const cp2x = Number((p2.x - (p3.x - p1.x) * tension).toFixed(1));
+    const cp2y = clampY(p2.y - (p3.y - p1.y) * tension);
+
+    parts.push(`C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`);
+  }
+  return parts.join(' ');
+}
+
+/**
+ * Full-width 7-day trend visualization plotting ONLY actual recorded dates.
+ * Contiguous logged streaks use smooth curves + soft area fill; unlogged gaps remain disconnected.
  */
 const MiniWeightSparkline: React.FC<{
   slots: ReturnType<typeof build7DayWeightSlots>;
 }> = ({ slots }) => {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const recorded = slots
-    .map((s, idx) => (s.weightKg !== null ? { idx, weightKg: s.weightKg } : null))
-    .filter((v): v is { idx: number; weightKg: number } => v !== null);
 
-  const width = 132;
-  const height = 40;
-  const padX = 8;
-  const padY = 6;
-  const usableW = width - padX * 2;
-  const usableH = height - padY * 2;
+  // Width 350 divides evenly into 7 columns of 50px (center of column i is i * 50 + 25).
+  const width = 350;
+  const height = 74;
+  const topY = 20;
+  const bottomY = 58;
+  const baseFillY = 68;
+  const usableH = bottomY - topY;
 
-  const coords = useMemo(() => {
-    if (recorded.length === 0) return [];
-    const values = recorded.map((r) => r.weightKg);
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const span = Math.max(0.4, max - min);
+  const { runCoords, allDots, latestDot } = useMemo(() => {
+    const recordedValues = slots
+      .map((s) => s.weightKg)
+      .filter((v): v is number => v !== null);
 
-    return recorded.map((r) => {
-      const x = padX + (r.idx / 6) * usableW;
-      const normY = (r.weightKg - min) / span;
-      const y =
-        recorded.length === 1 || max - min < 0.05
-          ? height / 2
-          : padY + usableH - normY * usableH;
-      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), weightKg: r.weightKg };
-    });
-  }, [recorded, usableW, usableH]);
+    if (recordedValues.length === 0) {
+      return { runCoords: [] as SvgPoint[][], allDots: [] as SvgPoint[], latestDot: null as SvgPoint | null };
+    }
 
-  const polylinePoints = coords.map((c) => `${c.x},${c.y}`).join(' ');
-  const areaPath =
-    coords.length >= 2
-      ? `M ${coords[0].x} ${height} L ${coords.map((c) => `${c.x} ${c.y}`).join(' L ')} L ${coords[coords.length - 1].x} ${height} Z`
-      : '';
+    const minVal = Math.min(...recordedValues);
+    const maxVal = Math.max(...recordedValues);
+    const span = Math.max(0.6, maxVal - minVal);
+    const flatSeries = maxVal - minVal < 0.05;
+
+    const toSvgPoint = (pt: Weight7DayRunPoint): SvgPoint => {
+      const x = pt.slotIndex * 50 + 25;
+      const y = flatSeries
+        ? (topY + bottomY) / 2
+        : bottomY - ((pt.weightKg - minVal) / span) * usableH;
+      return {
+        x: Number(x.toFixed(1)),
+        y: Number(y.toFixed(1)),
+        slotIndex: pt.slotIndex,
+        weightKg: pt.weightKg,
+      };
+    };
+
+    const runs = buildContiguous7DayRuns(slots);
+    const mappedRuns = runs.map((run) => run.map(toSvgPoint));
+    const flatDots = mappedRuns.flat();
+    const latest = flatDots.length > 0 ? flatDots[flatDots.length - 1] : null;
+
+    return { runCoords: mappedRuns, allDots: flatDots, latestDot: latest };
+  }, [slots, usableH]);
+
+  const latestLabelAnchor = latestDot
+    ? latestDot.slotIndex >= 5
+      ? 'end'
+      : latestDot.slotIndex <= 1
+      ? 'start'
+      : 'middle'
+    : 'middle';
+
+  const latestLabelX = latestDot
+    ? latestDot.slotIndex >= 5
+      ? Math.min(width - 4, latestDot.x + 12)
+      : latestDot.slotIndex <= 1
+      ? Math.max(4, latestDot.x - 12)
+      : latestDot.x
+    : 0;
 
   return (
-    <div className="flex flex-col gap-1">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-[132px] h-[40px] overflow-visible"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id={`wt-mini-grad-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.20" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0.0" />
-          </linearGradient>
-        </defs>
+    <div className="w-full flex flex-col gap-1">
+      <div className="relative w-full">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-auto block overflow-visible"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={`wt-mini-grad-${uid}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.20" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
 
-        {/* Subtle reference baseline */}
-        <line
-          x1={padX}
-          y1={height / 2}
-          x2={width - padX}
-          y2={height / 2}
-          strokeWidth="1"
-          strokeDasharray="2 3"
-          className="stroke-light-border dark:stroke-dark-border"
-        />
+          {/* Subtle today column wash + vertical day hairlines */}
+          {slots.map((slot, idx) => {
+            const cx = idx * 50 + 25;
+            return (
+              <g key={slot.date}>
+                {slot.isToday && (
+                  <rect
+                    x={idx * 50 + 4}
+                    y={4}
+                    width={42}
+                    height={baseFillY - 2}
+                    rx={8}
+                    className="fill-light-surface-raised/70 dark:fill-dark-surface-raised/55"
+                  />
+                )}
+                <line
+                  x1={cx}
+                  y1={8}
+                  x2={cx}
+                  y2={baseFillY}
+                  strokeWidth="1"
+                  strokeDasharray="2 3"
+                  className="stroke-light-border/75 dark:stroke-dark-border/75"
+                />
+              </g>
+            );
+          })}
 
-        {coords.length >= 2 && (
-          <>
-            <path
-              d={areaPath}
-              fill={`url(#wt-mini-grad-${uid})`}
-              className="text-light-primary-text dark:text-dark-primary"
+          {/* Baseline guide when no entries exist in the 7-day window */}
+          {allDots.length === 0 && (
+            <line
+              x1={25}
+              y1={(topY + bottomY) / 2}
+              x2={width - 25}
+              y2={(topY + bottomY) / 2}
+              strokeWidth="1"
+              strokeDasharray="3 4"
+              className="stroke-light-border dark:stroke-dark-border"
             />
-            <polyline
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              points={polylinePoints}
-              className="text-light-primary-text dark:text-dark-primary"
-            />
-          </>
+          )}
+
+          {/* Smooth curves + gradient areas strictly per contiguous logged streak */}
+          {runCoords.map((run, rIdx) => {
+            if (run.length < 2) return null;
+            const curvePath = buildSmoothRunPath(run, topY - 2, bottomY + 2);
+            const areaPath = `${curvePath} L ${run[run.length - 1].x} ${baseFillY} L ${run[0].x} ${baseFillY} Z`;
+            return (
+              <g key={`run-${rIdx}`} className="text-light-success dark:text-dark-success">
+                <path d={areaPath} fill={`url(#wt-mini-grad-${uid})`} />
+                <path
+                  d={curvePath}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </g>
+            );
+          })}
+
+          {/* Dots strictly on actual recorded dates */}
+          {allDots.map((pt) => {
+            const isLatest = latestDot?.slotIndex === pt.slotIndex;
+            return (
+              <circle
+                key={`dot-${pt.slotIndex}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={isLatest ? 4.2 : 3}
+                className={
+                  isLatest
+                    ? 'fill-light-success dark:fill-dark-success stroke-light-surface dark:stroke-dark-surface'
+                    : 'fill-light-surface dark:fill-dark-surface stroke-light-success dark:stroke-dark-success'
+                }
+                strokeWidth={isLatest ? 2 : 1.75}
+              />
+            );
+          })}
+
+          {/* Clean unboxed latest weight readout near latest recorded dot */}
+          {latestDot && (
+            <text
+              x={latestLabelX}
+              y={Math.max(11, latestDot.y - 9)}
+              textAnchor={latestLabelAnchor}
+              className="fill-light-success dark:fill-dark-success text-[11px] font-bold tabular-nums"
+            >
+              {latestDot.weightKg.toFixed(1)} kg
+            </text>
+          )}
+        </svg>
+
+        {allDots.length === 0 && (
+          <p className="text-center text-label-sm text-light-text-secondary dark:text-dark-text-secondary -mt-1 pb-1">
+            No weights recorded in the last 7 days
+          </p>
         )}
+      </div>
 
-        {coords.map((c, idx) => {
-          const isLast = idx === coords.length - 1;
-          return (
-            <circle
-              key={`${c.x}-${idx}`}
-              cx={c.x}
-              cy={c.y}
-              r={isLast ? 3.2 : 2.1}
-              className={
-                isLast
-                  ? 'fill-light-primary dark:fill-dark-primary stroke-light-surface dark:stroke-dark-surface'
-                  : 'fill-light-surface dark:fill-dark-surface stroke-light-primary-text dark:stroke-dark-primary'
-              }
-              strokeWidth={isLast ? 1.5 : 1.4}
-            />
-          );
-        })}
-      </svg>
-
-      <div className="w-[132px] grid grid-cols-7 px-[4px]">
+      {/* Clear 7-day labels aligned directly beneath each column */}
+      <div className="w-full grid grid-cols-7">
         {slots.map((slot) => (
           <span
             key={slot.date}
-            className={`text-[9.5px] text-center tabular-nums leading-none ${
-              slot.weightKg !== null
+            className={`text-[11px] text-center tabular-nums leading-tight ${
+              slot.isToday
+                ? 'font-bold text-light-success dark:text-dark-success'
+                : slot.weightKg !== null
                 ? 'font-semibold text-light-text dark:text-dark-text'
-                : 'text-light-text-secondary/60 dark:text-dark-text-secondary/60'
+                : 'text-light-text-secondary/70 dark:text-dark-text-secondary/70'
             }`}
           >
-            {slot.dayLetter}
+            {slot.dayShort}
           </span>
         ))}
       </div>
@@ -225,18 +342,21 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
 
   const baseDisplayWeight = insights.latestWeightKg ?? 70.0;
   const [draftWeight, setDraftWeight] = useState<number>(baseDisplayWeight);
+  const [sliderAnchorKg, setSliderAnchorKg] = useState<number>(baseDisplayWeight);
   const [editingManual, setEditingManual] = useState(false);
+  const [isEditingToday, setIsEditingToday] = useState(false);
   const [manualText, setManualText] = useState<string>(baseDisplayWeight.toFixed(1));
   const [saving, setSaving] = useState(false);
   const [pulseKey, setPulseKey] = useState(0);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync draft when server logs or profile baseline loads/updates while user isn't typing
+  // Sync draft and slider anchor when server logs/profile update while not actively editing
   useEffect(() => {
-    if (editingManual) return;
+    if (editingManual || isEditingToday) return;
     setDraftWeight(baseDisplayWeight);
+    setSliderAnchorKg(baseDisplayWeight);
     setManualText(baseDisplayWeight.toFixed(1));
-  }, [baseDisplayWeight, editingManual]);
+  }, [baseDisplayWeight, editingManual, isEditingToday]);
 
   useEffect(() => {
     if (editingManual) {
@@ -250,11 +370,23 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
   const handleStep = (delta: number) => {
     if (saving) return;
     setEditingManual(false);
+    if (recordedTodayEntry) setIsEditingToday(true);
     const next = stepWeightKg(draftWeight, delta);
     setDraftWeight(next);
     setManualText(next.toFixed(1));
+    if (next < sliderAnchorKg - 5 || next > sliderAnchorKg + 5) {
+      setSliderAnchorKg(next);
+    }
     setPulseKey((k) => k + 1);
     hapticImpact('light').catch(() => {});
+  };
+
+  const handleSliderChange = (nextKg: number) => {
+    if (saving) return;
+    setEditingManual(false);
+    if (recordedTodayEntry) setIsEditingToday(true);
+    setDraftWeight(nextKg);
+    setManualText(nextKg.toFixed(1));
   };
 
   const commitManualEntry = (): number | null => {
@@ -267,9 +399,21 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
     }
     setDraftWeight(parsed);
     setManualText(parsed.toFixed(1));
+    if (parsed < sliderAnchorKg - 5 || parsed > sliderAnchorKg + 5) {
+      setSliderAnchorKg(parsed);
+    }
     setEditingManual(false);
     setPulseKey((k) => k + 1);
     return parsed;
+  };
+
+  const handleCancelEdit = () => {
+    if (saving || !recordedTodayEntry) return;
+    setEditingManual(false);
+    setIsEditingToday(false);
+    setDraftWeight(recordedTodayEntry.weightKg);
+    setSliderAnchorKg(recordedTodayEntry.weightKg);
+    setManualText(recordedTodayEntry.weightKg.toFixed(1));
   };
 
   const handleSaveWeight = async () => {
@@ -299,6 +443,8 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
         unit: 'kg',
       });
 
+      setIsEditingToday(false);
+      setSliderAnchorKg(safeWeight);
       hapticSuccess().catch(() => {});
       const actionVerb = result.isUpdate ? 'Updated' : 'Saved';
       showToast(
@@ -333,89 +479,132 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
   const hasUnsavedTodayChange =
     recordedTodayEntry !== null && Math.abs(draftWeight - recordedTodayEntry.weightKg) >= 0.05;
 
-  const buttonLabel = saving
-    ? 'Saving...'
-    : recordedTodayEntry
-    ? hasUnsavedTodayChange
-      ? 'Update Weight'
-      : 'Saved Today'
-    : 'Save Weight';
+  const isSavedIdleState =
+    recordedTodayEntry !== null && !isEditingToday && !hasUnsavedTodayChange && !editingManual;
 
-  const neutralInsightItems = useMemo(() => {
-    const items: Array<{ label: string; value: string }> = [];
-    if (insights.changeSincePrevLabel) {
+  const organizedInsights = useMemo(() => {
+    const items: Array<{
+      key: string;
+      icon: string;
+      iconTone: string;
+      value: string;
+      label: string;
+    }> = [];
+
+    if (insights.changeSincePrevKg !== null) {
       items.push({
-        label: 'Previous',
-        value:
-          insights.changeSincePrevKg !== null
-            ? formatSignedWeightDeltaKg(insights.changeSincePrevKg)
-            : '0.0 kg',
+        key: 'previous',
+        icon: 'trending_up',
+        iconTone: 'text-light-fat dark:text-dark-fat',
+        value: formatSignedWeightDeltaKg(insights.changeSincePrevKg),
+        label: 'vs previous',
       });
     }
     if (insights.changeLast7DaysKg !== null) {
       items.push({
-        label: '7-day',
+        key: 'seven_day',
+        icon: 'calendar_today',
+        iconTone: 'text-light-success dark:text-dark-success',
         value: formatSignedWeightDeltaKg(insights.changeLast7DaysKg),
+        label: '7-day change',
       });
     }
     if (insights.changeFromStartKg !== null) {
       items.push({
-        label: 'From start',
+        key: 'starting',
+        icon: 'flag',
+        iconTone: 'text-light-carbs dark:text-dark-carbs',
         value: formatSignedWeightDeltaKg(insights.changeFromStartKg),
+        label: 'vs starting',
       });
     }
-    if (insights.targetDistanceLabel) {
-      items.push({
-        label: 'Target',
-        value: insights.targetDistanceLabel,
-      });
-    }
+
     return items;
-  }, [insights]);
+  }, [insights.changeSincePrevKg, insights.changeLast7DaysKg, insights.changeFromStartKg]);
+
+  const headerSubtitle = insights.latestDateIso
+    ? `Last entry: ${insights.latestDateLabel}`
+    : 'Track your progress, stay on track!';
 
   return (
     <section
       aria-label="Today's Weight tracker"
-      className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-md flex flex-col gap-3"
+      className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-md flex flex-col gap-3.5"
     >
-      {/* Card Header */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex flex-col gap-0.5">
-          <div className="flex items-center gap-1.5">
+      {/* Card Header: Title + Subtitle (no duplicate comparison) + Saved Status / Action */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="min-w-0 flex items-center gap-2.5">
+          <div
+            aria-hidden="true"
+            className="w-10 h-10 rounded-md bg-light-success/12 dark:bg-dark-success/15 flex items-center justify-center shrink-0"
+          >
             <Icon
               name="monitor_weight"
-              className="text-[18px] text-light-primary-text dark:text-dark-primary-text shrink-0"
+              className="text-[20px] text-light-success dark:text-dark-success"
             />
-            <h2 className="font-headline text-title-md leading-tight">Today&apos;s Weight</h2>
           </div>
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums flex items-center gap-1.5 flex-wrap">
-            <span>
-              {insights.latestDateIso
-                ? `Last entry: ${insights.latestDateLabel}`
-                : insights.latestDateLabel}
-            </span>
-            {insights.changeSincePrevLabel && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{insights.changeSincePrevLabel}</span>
-              </>
-            )}
-          </p>
+          <div className="min-w-0">
+            <h2 className="font-headline text-title-md leading-tight truncate">
+              Today&apos;s Weight
+            </h2>
+            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate mt-0.5">
+              {headerSubtitle}
+            </p>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenHistory}
-          className="min-h-[36px] px-2.5 py-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border hover:border-light-primary/60 dark:hover:border-dark-primary/60 text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary hover:text-light-text dark:hover:text-dark-text inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
-        >
-          <span>View Progress</span>
-          <Icon name="chevron_right" className="text-[15px]" />
-        </button>
+        {/* Status indicator (non-button) with small Edit button OR primary Save/Update CTA */}
+        <div className="shrink-0 flex items-center gap-1.5">
+          {isSavedIdleState ? (
+            <div className="flex items-center gap-1.5">
+              <div
+                aria-label="Today's weight is saved"
+                className="inline-flex items-center gap-1 text-label-sm sm:text-label-md font-semibold text-light-success dark:text-dark-success select-none"
+              >
+                <Icon name="check_circle" className="text-[17px]" />
+                <span>Saved Today</span>
+              </div>
+              <span aria-hidden="true" className="h-4 w-px bg-light-border dark:bg-dark-border" />
+              <button
+                type="button"
+                onClick={() => setIsEditingToday(true)}
+                aria-label="Edit today's weight"
+                className="w-9 h-9 rounded-sm hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised text-light-text-secondary dark:text-dark-text-secondary hover:text-light-text dark:hover:text-dark-text inline-flex items-center justify-center transition-colors"
+              >
+                <Icon name="edit" className="text-[17px]" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              {recordedTodayEntry && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleCancelEdit}
+                  className="min-h-[38px] px-2.5 rounded-md text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary hover:text-light-text dark:hover:text-dark-text hover:bg-light-surface-raised dark:hover:bg-dark-surface-raised transition-colors disabled:opacity-45"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSaveWeight}
+                className="min-h-[38px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-sm sm:text-label-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.97] transition-transform duration-150 disabled:opacity-50"
+              >
+                <Icon name="save" className="text-[15px]" />
+                <span>
+                  {saving ? 'Saving...' : recordedTodayEntry ? 'Update Weight' : 'Save Weight'}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Interactive Quick Stepper + Primary Save CTA */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Central Stepper Row + Functional Weight Slider */}
+      <div className="flex flex-col items-center gap-2.5 pt-0.5">
+        <div className="w-full max-w-[296px] flex items-center justify-between gap-3">
           <button
             type="button"
             disabled={saving || draftWeight <= MIN_WEIGHT_KG}
@@ -426,9 +615,9 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
             <Icon name="remove" className="text-[20px]" />
           </button>
 
-          <div className="flex flex-col items-center min-w-[104px]">
+          <div className="flex-1 flex items-center justify-center min-w-[126px]">
             {editingManual ? (
-              <div className="flex items-baseline justify-center gap-1">
+              <div className="flex items-baseline justify-center gap-1.5">
                 <input
                   ref={manualInputRef}
                   type="number"
@@ -449,9 +638,9 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
                       setEditingManual(false);
                     }
                   }}
-                  className="w-[82px] text-center font-display text-[28px] leading-none font-bold tabular-nums rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary py-1 px-1.5 focus:outline-none"
+                  className="w-[104px] text-center font-display text-[32px] leading-none font-bold tabular-nums rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary py-1.5 px-2 focus:outline-none"
                 />
-                <span className="text-label-md font-semibold text-light-text-secondary dark:text-dark-text-secondary">
+                <span className="text-body-md font-semibold text-light-text-secondary dark:text-dark-text-secondary">
                   kg
                 </span>
               </div>
@@ -460,23 +649,21 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
                 type="button"
                 onClick={() => {
                   setManualText(draftWeight.toFixed(1));
+                  if (recordedTodayEntry) setIsEditingToday(true);
                   setEditingManual(true);
                 }}
-                aria-label={`Current weight ${draftWeight.toFixed(1)} kilograms, tap to type manually`}
-                className="min-h-[40px] px-2 rounded-md hover:bg-light-surface-raised/70 dark:hover:bg-dark-surface-raised/70 transition-colors flex flex-col items-center justify-center group"
+                aria-label={`Current weight ${draftWeight.toFixed(1)} kilograms, tap to edit`}
+                className="min-h-[44px] px-3 py-1 rounded-md hover:bg-light-surface-raised/70 dark:hover:bg-dark-surface-raised/70 transition-colors flex items-baseline justify-center gap-1.5 group"
               >
-                <div
+                <span
                   key={pulseKey}
-                  className="flex items-baseline justify-center gap-1 transition-transform duration-150 group-active:scale-95"
+                  className="font-display text-[34px] leading-none font-bold tabular-nums tracking-tight group-active:scale-95 transition-transform duration-150"
                 >
-                  <span className="font-display text-[30px] leading-none font-bold tabular-nums tracking-tight">
-                    {draftWeight.toFixed(1)}
-                  </span>
-                  <span className="text-label-md font-semibold text-light-text-secondary dark:text-dark-text-secondary">
-                    kg
-                  </span>
-                </div>
-                <ScaleTickRuler weightKg={draftWeight} />
+                  {draftWeight.toFixed(1)}
+                </span>
+                <span className="text-body-md font-semibold text-light-text-secondary dark:text-dark-text-secondary">
+                  kg
+                </span>
               </button>
             )}
           </div>
@@ -492,72 +679,78 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
           </button>
         </div>
 
-        <button
-          type="button"
+        <WeightRangeSlider
+          valueKg={draftWeight}
+          anchorKg={sliderAnchorKg}
           disabled={saving}
-          onClick={handleSaveWeight}
-          className={`min-h-[44px] px-3.5 rounded-md font-semibold text-label-md inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap active:scale-[0.97] transition-all duration-150 disabled:opacity-50 ${
-            recordedTodayEntry && !hasUnsavedTodayChange
-              ? 'bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-light-text dark:text-dark-text hover:border-light-primary/60 dark:hover:border-dark-primary/60'
-              : 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-          }`}
-        >
-          <Icon
-            name={recordedTodayEntry && !hasUnsavedTodayChange ? 'check' : 'save'}
-            className="text-[16px]"
-          />
-          <span>{buttonLabel}</span>
-        </button>
+          onChange={handleSliderChange}
+        />
       </div>
 
-      {/* Tap-to-Inspect 7-Day Trend + Neutral Weight Insights */}
-      <button
-        type="button"
-        onClick={onOpenHistory}
-        aria-label="Open weight trend and history"
-        className="w-full pt-2.5 border-t border-light-border dark:border-dark-border flex items-center justify-between gap-3 text-left group rounded-b-sm focus:outline-none"
-      >
-        <div className="shrink-0">
-          <MiniWeightSparkline slots={sevenDaySlots} />
-        </div>
+      {/* Smooth 7-Day Actual-Data Graph */}
+      <div className="w-full pt-1">
+        <MiniWeightSparkline slots={sevenDaySlots} />
+      </div>
 
-        <div className="flex-1 min-w-0 flex flex-col items-end text-right gap-1">
-          {neutralInsightItems.length > 0 ? (
-            <>
-              <div className="flex flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5 text-label-sm tabular-nums">
-                {neutralInsightItems.slice(0, 3).map((item, idx) => (
-                  <span
-                    key={item.label}
-                    className="inline-flex items-center gap-1 text-light-text-secondary dark:text-dark-text-secondary"
-                  >
-                    {idx > 0 && (
-                      <span aria-hidden="true" className="opacity-50">
-                        ·
-                      </span>
-                    )}
-                    <span>{item.label}:</span>
-                    <strong className="font-semibold text-light-text dark:text-dark-text">
-                      {item.value}
-                    </strong>
+      {/* Organized 3 Weight Insights (hidden when unavailable) + View Progress */}
+      <div className="w-full rounded-md bg-light-surface-raised/65 dark:bg-dark-surface-raised/60 border border-light-border/80 dark:border-dark-border/80 px-2.5 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        {organizedInsights.length > 0 ? (
+          <div
+            className={`flex-1 min-w-0 grid gap-2 ${
+              organizedInsights.length === 3
+                ? 'grid-cols-3'
+                : organizedInsights.length === 2
+                ? 'grid-cols-2'
+                : 'grid-cols-1'
+            }`}
+          >
+            {organizedInsights.map((item, idx) => (
+              <div
+                key={item.key}
+                className={`min-w-0 flex items-center gap-1.5 ${
+                  idx > 0
+                    ? 'border-l border-light-border/75 dark:border-dark-border/75 pl-2'
+                    : ''
+                }`}
+              >
+                <Icon
+                  name={item.icon}
+                  className={`text-[14px] shrink-0 ${item.iconTone}`}
+                />
+                <div className="min-w-0 flex flex-col">
+                  <span className="font-display text-[13px] font-bold leading-tight tabular-nums text-light-text dark:text-dark-text truncate">
+                    {item.value}
                   </span>
-                ))}
+                  <span className="text-[10.5px] leading-tight text-light-text-secondary dark:text-dark-text-secondary truncate">
+                    {item.label}
+                  </span>
+                </div>
               </div>
-              {neutralInsightItems[3] && (
-                <span className="text-label-sm tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
-                  {neutralInsightItems[3].label}:{' '}
-                  <strong className="font-semibold text-light-text dark:text-dark-text">
-                    {neutralInsightItems[3].value}
-                  </strong>
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-              Tap weight to type · Save daily to build your 7-day trend
-            </span>
-          )}
+            ))}
+          </div>
+        ) : (
+          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+            Tap the number to type · Log across multiple days for comparisons
+          </p>
+        )}
+
+        <div
+          className={`${
+            organizedInsights.length > 0
+              ? 'border-t sm:border-t-0 sm:border-l border-light-border/75 dark:border-dark-border/75 pt-2 sm:pt-0 sm:pl-2.5 flex justify-end'
+              : 'flex justify-end shrink-0'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="min-h-[34px] px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-light-primary/60 dark:hover:border-dark-primary/60 text-label-sm font-semibold text-light-text dark:text-dark-text inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+          >
+            <span>View Progress</span>
+            <Icon name="chevron_right" className="text-[15px]" />
+          </button>
         </div>
-      </button>
+      </div>
     </section>
   );
 };

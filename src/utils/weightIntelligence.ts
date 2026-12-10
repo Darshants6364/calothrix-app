@@ -20,7 +20,16 @@ export interface WeightHistoryPoint {
 export interface Weight7DaySlot {
   date: string;
   dayLetter: string;
+  dayShort: string;
+  isToday: boolean;
   weightKg: number | null;
+}
+
+export interface Weight7DayRunPoint {
+  slotIndex: number;
+  date: string;
+  dayShort: string;
+  weightKg: number;
 }
 
 export interface SmartWeightInsights {
@@ -247,13 +256,46 @@ export function build7DayWeightSlots(logs: ProgressLog[], todayIso: string): Wei
     const dayLetter = Number.isNaN(dt.getTime())
       ? ''
       : dt.toLocaleDateString('en-IN', { weekday: 'narrow', timeZone: 'UTC' });
+    const dayShort = Number.isNaN(dt.getTime())
+      ? ''
+      : dt.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' });
     slots.push({
       date: iso,
       dayLetter,
+      dayShort,
+      isToday: iso === todayIso,
       weightKg: byDate.get(iso) ?? null,
     });
   }
   return slots;
+}
+
+/**
+ * Groups consecutive recorded days into separate contiguous runs so graphs never
+ * draw misleading lines across missing/unlogged dates.
+ */
+export function buildContiguous7DayRuns(slots: Weight7DaySlot[]): Weight7DayRunPoint[][] {
+  const runs: Weight7DayRunPoint[][] = [];
+  let current: Weight7DayRunPoint[] = [];
+
+  slots.forEach((slot, idx) => {
+    if (slot.weightKg !== null) {
+      current.push({
+        slotIndex: idx,
+        date: slot.date,
+        dayShort: slot.dayShort,
+        weightKg: slot.weightKg,
+      });
+    } else if (current.length > 0) {
+      runs.push(current);
+      current = [];
+    }
+  });
+
+  if (current.length > 0) {
+    runs.push(current);
+  }
+  return runs;
 }
 
 function startOfIsoWeek(isoDate: string): string {
