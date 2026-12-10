@@ -392,7 +392,7 @@ export const AdminExerciseCatalogPanel: React.FC<{
       <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
-            <h2 className="font-headline text-title-md">Exercise Catalog &amp; 3D QC Editor</h2>
+            <h2 className="font-headline text-title-md">Exercise Catalog &amp; QC Editor</h2>
             <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
               Total: {mergedExercises.length} · Verified: {qcCounts.verified} · Pending QC:{' '}
               {qcCounts.pending} · Rejected: {qcCounts.rejected}
@@ -412,7 +412,7 @@ export const AdminExerciseCatalogPanel: React.FC<{
             type="search"
             value={exQuery}
             onChange={(e) => setExQuery(e.target.value)}
-            placeholder="Search name, alias, category, clip ID, or muscle..."
+            placeholder="Search name, alias, category, or muscle..."
             className="flex-1 min-w-[200px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-body-md"
           />
           <select
@@ -699,67 +699,6 @@ export const AdminExerciseCatalogPanel: React.FC<{
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <label className="text-label-sm">
-              Media clip ID
-              <input
-                type="text"
-                value={editingEx.clipId || ''}
-                onChange={(e) => setEditingEx({ ...editingEx, clipId: e.target.value })}
-                placeholder="bench-press"
-                className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-              />
-            </label>
-            <label className="text-label-sm">
-              Male 3D video ref (clipId / https / storage://)
-              <input
-                type="text"
-                value={editingEx.maleVideoRef || ''}
-                onChange={(e) => setEditingEx({ ...editingEx, maleVideoRef: e.target.value })}
-                className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-              />
-            </label>
-            <label className="text-label-sm">
-              Female 3D video ref
-              <input
-                type="text"
-                value={editingEx.femaleVideoRef || ''}
-                onChange={(e) => setEditingEx({ ...editingEx, femaleVideoRef: e.target.value })}
-                className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <label className="text-label-sm">
-              Front view video ref
-              <input
-                type="text"
-                value={editingEx.frontViewRef || ''}
-                onChange={(e) => setEditingEx({ ...editingEx, frontViewRef: e.target.value })}
-                className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-              />
-            </label>
-            <label className="text-label-sm">
-              Side view video ref
-              <input
-                type="text"
-                value={editingEx.sideViewRef || ''}
-                onChange={(e) => setEditingEx({ ...editingEx, sideViewRef: e.target.value })}
-                className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-              />
-            </label>
-            <label className="text-label-sm">
-              Trainer fallback video URL
-              <input
-                type="text"
-                value={editingEx.trainerVideoUrl || ''}
-                onChange={(e) => setEditingEx({ ...editingEx, trainerVideoUrl: e.target.value })}
-                className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-              />
-            </label>
-          </div>
-
           {/* Human Quality Control Verification Gate */}
           <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
             <p className="font-headline text-label-md">Human Quality Control Review</p>
@@ -842,14 +781,6 @@ export const AdminExerciseCatalogPanel: React.FC<{
       <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border divide-y divide-light-border dark:divide-dark-border">
         {visibleExercises.slice(0, 60).map((ex) => {
           const qcStatus = ex.verificationStatus || 'verified';
-          const videoFlags = [
-            ex.maleVideoRef || ex.clipId ? 'Male 3D' : null,
-            ex.femaleVideoRef ? 'Female 3D' : null,
-            ex.frontViewRef || ex.sideViewRef ? 'Multi-angle' : null,
-            ex.trainerVideoUrl ? 'Trainer' : null,
-          ]
-            .filter(Boolean)
-            .join(', ');
           return (
             <div key={ex.id} className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -873,7 +804,6 @@ export const AdminExerciseCatalogPanel: React.FC<{
                 </div>
                 <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
                   {ex.category || ex.muscleGroup} · {ex.equipment} · {ex.primaryMuscle || ex.targetMuscles[0] || ex.muscleGroup}
-                  {videoFlags ? ` · Video: ${videoFlags}` : ' · No video yet'}
                 </p>
               </div>
               <button

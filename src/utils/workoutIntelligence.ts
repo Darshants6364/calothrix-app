@@ -1481,9 +1481,6 @@ export function hardenAndValidateWorkoutPlan(params: {
         currentEx.name = matched.name;
         currentEx.muscleGroup = matched.muscleGroup;
         if (matched.category) currentEx.category = matched.category;
-        if (!currentEx.videoSource && matched.clipId) {
-          currentEx.videoSource = 'calotrix_3d';
-        }
 
         const eqOk = isExerciseCompatibleWithEquipment(
           matched,
@@ -1518,7 +1515,6 @@ export function hardenAndValidateWorkoutPlan(params: {
               ...(replacement.category ? { category: replacement.category } : {}),
               movementPattern: subs[0].movementPattern,
               whySelected: `Selected as a ${!eqOk ? 'matching-equipment' : !safeOk ? 'joint-safe' : 'beginner-friendly'} ${subs[0].movementPattern.replace(/_/g, ' ')} movement (${replacement.equipment}).`,
-              ...(replacement.clipId ? { videoSource: 'calotrix_3d' } : {}),
             };
           } else if (!eqOk || !safeOk) {
             const safeFallback = catalog.find(
@@ -1545,7 +1541,6 @@ export function hardenAndValidateWorkoutPlan(params: {
                 ...(safeFallback.category ? { category: safeFallback.category } : {}),
                 movementPattern: fbInfo.movementPattern,
                 whySelected: `Selected as a safe compatible ${safeFallback.equipment} exercise avoiding injury & equipment conflicts.`,
-                ...(safeFallback.clipId ? { videoSource: 'calotrix_3d' } : {}),
               };
             } else {
               autoAdjustments.push(

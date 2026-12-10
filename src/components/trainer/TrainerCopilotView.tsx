@@ -44,7 +44,7 @@ const QUICK_PROMPTS: Array<{ label: string; prompt: string; needsClient?: boolea
   { label: 'Create workout plan', prompt: 'Create a personalized workout plan.', needsClient: true },
   { label: 'Update existing plan', prompt: 'Update an existing plan based on recent shared logs.', needsClient: true },
   { label: 'Compare two plans', prompt: 'Compare two workout plans and highlight weekly set shifts.', needsClient: true },
-  { label: 'Exercise substitutions', prompt: 'Suggest exercise substitutions with 3D form demos.', needsClient: true },
+  { label: 'Exercise substitutions', prompt: 'Suggest exercise substitutions.', needsClient: true },
   { label: 'Weekly client report', prompt: 'Prepare a weekly client report from shared progress.', needsClient: true },
   { label: 'Draft client message', prompt: 'Draft a personalized client message for check-in.', needsClient: true },
 ];
@@ -1137,14 +1137,7 @@ export const TrainerCopilotView: React.FC = () => {
                                 key={`${ex.name}-${exIdx}`}
                                 className="flex flex-wrap items-center justify-between gap-2 text-label-sm py-1 border-t border-light-border/60 dark:border-dark-border/60"
                               >
-                                <span className="font-medium">
-                                  {ex.name}{' '}
-                                  {ex.videoSource === 'calotrix_3d' && (
-                                    <span className="text-light-primary-text dark:text-dark-primary-text">
-                                      [3D demo]
-                                    </span>
-                                  )}
-                                </span>
+                                <span className="font-medium">{ex.name}</span>
                                 <div className="flex items-center gap-1.5 tabular-nums">
                                   <input
                                     type="number"
@@ -1307,8 +1300,8 @@ export const TrainerCopilotView: React.FC = () => {
                             />
                             <span className="font-semibold">{alt.name}</span> ({alt.muscleGroup})
                           </span>
-                          <span className="text-light-primary-text dark:text-dark-primary-text">
-                            {alt.videoSource === 'calotrix_3d' ? '3D demo' : 'Custom'}
+                          <span className="text-light-text-secondary dark:text-dark-text-secondary">
+                            {alt.muscleGroup}
                           </span>
                         </label>
                       ))}

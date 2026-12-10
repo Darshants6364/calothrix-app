@@ -1525,11 +1525,39 @@ export async function saveWorkoutPlan(
     }
 
     if (existingId) {
+      const { data: currentAuth } = await supabase.auth.getUser();
+      const actingUid = currentAuth?.user?.id || '';
+      const { data: existingRow } = await supabase
+        .from('workout_plans')
+        .select('owner_id, trainer_id, client_id')
+        .eq('id', existingId)
+        .maybeSingle();
+      if (existingRow) {
+        const rowTrainerId = String(existingRow.trainer_id || '');
+        const rowOwnerId = String(existingRow.owner_id || '');
+        if (rowTrainerId && actingUid && rowTrainerId !== actingUid) {
+          throw new Error('Only your coach can modify a trainer-assigned workout plan.');
+        }
+        if (!rowTrainerId && actingUid && rowOwnerId && rowOwnerId !== actingUid) {
+          throw new Error('You do not have permission to modify this workout plan.');
+        }
+      }
       const { error } = await supabase
         .from('workout_plans')
         .update(domainToRow('workout_plans', payload))
         .eq('id', existingId);
       if (error) throw error;
+      if (!input.isTemplate && input.clientId && input.trainerId && input.clientId !== input.trainerId) {
+        createNotification({
+          userId: input.clientId,
+          senderId: input.trainerId,
+          category: 'plans',
+          title: `Updated workout plan: ${clamp(input.title, 60)}`,
+          body: 'Your coach updated your workout plan. Your completed workout history is preserved.',
+          targetView: 'client_workout',
+          relatedId: id,
+        }).catch(() => {});
+      }
     } else {
       payload.createdAt = serverNowMarker();
       const { error } = await supabase.from('workout_plans').insert(domainToRow('workout_plans', payload));
@@ -1599,6 +1627,19 @@ export async function copyWorkoutPlanToClient(params: {
 
 export async function deleteWorkoutPlan(planId: string): Promise<void> {
   try {
+    const { data: currentAuth } = await supabase.auth.getUser();
+    const actingUid = currentAuth?.user?.id || '';
+    const { data: existingRow } = await supabase
+      .from('workout_plans')
+      .select('owner_id, trainer_id')
+      .eq('id', planId)
+      .maybeSingle();
+    if (existingRow) {
+      const rowTrainerId = String(existingRow.trainer_id || '');
+      if (rowTrainerId && actingUid && rowTrainerId !== actingUid) {
+        throw new Error('Clients cannot delete a coach-assigned workout plan.');
+      }
+    }
     const { error } = await supabase.from('workout_plans').delete().eq('id', planId);
     if (error) throw error;
     emitTableChange('workout_plans');

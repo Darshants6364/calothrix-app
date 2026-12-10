@@ -473,8 +473,6 @@ export const EXERCISE_CATEGORIES = [
 
 export type ExerciseCategory = (typeof EXERCISE_CATEGORIES)[number];
 export type ExerciseVerificationStatus = 'verified' | 'pending_review' | 'rejected';
-export type ExerciseVideoGender = 'male' | 'female';
-export type ExerciseVideoAngle = 'default' | 'front' | 'side';
 
 export interface RecoveryFeedbackInput {
   readiness?: 'fresh' | 'moderate' | 'fatigued';
@@ -613,9 +611,7 @@ export interface PlanExercise {
   movementPattern?: MovementPattern;
   tempo?: string;
   warmUpSets?: string;
-  videoUrl?: string;
-  videoSource?: 'calotrix_3d' | 'trainer';
-  preferredPresenter?: ExerciseVideoGender;
+  targetWeightKg?: number;
 }
 
 export interface WorkoutPlanDay {
@@ -681,6 +677,8 @@ export interface WorkoutPlan {
 export interface SessionSetLog {
   setNumber: number;
   previousLabel?: string;
+  targetReps?: string;
+  targetWeightKg?: number;
   weightKg: number;
   reps: number;
   rpe?: number;

@@ -552,7 +552,6 @@ function enrichPlanExercisesWithCatalog(rawExercises: unknown): unknown {
                     whySelected: `Targets ${matched.primaryMuscle || matched.muscleGroup} using ${matched.equipment}.`,
                   }
                 : {}),
-              ...(matched.clipId ? { videoSource: 'calotrix_3d' } : {}),
             }
           : {}),
     };
@@ -696,7 +695,7 @@ export async function chatWithPersonalAssistant(params: {
 
   const exerciseCatalogIndex = EXERCISE_LIBRARY_DATA.map(
     (ex) =>
-      `${ex.id}|${ex.name}|${ex.category || ex.muscleGroup}|${ex.movementPattern || ''}|${ex.equipment}|${ex.difficulty}${ex.clipId ? '|3D' : ''}`
+      `${ex.id}|${ex.name}|${ex.category || ex.muscleGroup}|${ex.movementPattern || ''}|${ex.equipment}|${ex.difficulty}`
   ).join('\n');
 
   const sampleFoodsIndex = VERIFIED_INDIAN_FOODS_DATA.slice(0, 40)

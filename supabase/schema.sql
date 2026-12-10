@@ -1023,14 +1023,21 @@ create policy "workout_plans_select" on public.workout_plans for select
     auth.uid() is not null and (
       owner_id = auth.uid()::text
       or trainer_id = auth.uid()::text
+      or client_id = auth.uid()::text
       or public.is_active_trainer_of(owner_id)
       or is_template = true
     )
   );
 drop policy if exists "workout_plans_write" on public.workout_plans;
 create policy "workout_plans_write" on public.workout_plans for all
-  using (owner_id = auth.uid()::text or trainer_id = auth.uid()::text)
-  with check (owner_id = auth.uid()::text or trainer_id = auth.uid()::text);
+  using (
+    (owner_id = auth.uid()::text and coalesce(trainer_id, '') = '')
+    or trainer_id = auth.uid()::text
+  )
+  with check (
+    (owner_id = auth.uid()::text and coalesce(trainer_id, '') = '')
+    or trainer_id = auth.uid()::text
+  );
 
 drop policy if exists "diet_plans_select" on public.diet_plans;
 create policy "diet_plans_select" on public.diet_plans for select
@@ -1038,14 +1045,21 @@ create policy "diet_plans_select" on public.diet_plans for select
     auth.uid() is not null and (
       owner_id = auth.uid()::text
       or trainer_id = auth.uid()::text
+      or client_id = auth.uid()::text
       or public.is_active_trainer_of(owner_id)
       or is_template = true
     )
   );
 drop policy if exists "diet_plans_write" on public.diet_plans;
 create policy "diet_plans_write" on public.diet_plans for all
-  using (owner_id = auth.uid()::text or trainer_id = auth.uid()::text)
-  with check (owner_id = auth.uid()::text or trainer_id = auth.uid()::text);
+  using (
+    (owner_id = auth.uid()::text and coalesce(trainer_id, '') = '')
+    or trainer_id = auth.uid()::text
+  )
+  with check (
+    (owner_id = auth.uid()::text and coalesce(trainer_id, '') = '')
+    or trainer_id = auth.uid()::text
+  );
 
 drop policy if exists "workout_sessions_select" on public.workout_sessions;
 create policy "workout_sessions_select" on public.workout_sessions for select

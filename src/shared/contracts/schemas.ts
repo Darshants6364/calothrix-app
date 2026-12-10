@@ -799,10 +799,6 @@ export function validateWorkoutPlan(raw: unknown): ValidationResult<WorkoutPlanC
           CONTRACT_MOVEMENT_PATTERNS
         );
         const category = validateOneOf(ex.category, CONTRACT_EXERCISE_CATEGORIES);
-        const safeVideoUrl =
-          typeof ex.videoUrl === 'string' && isSafeExerciseVideoRef(ex.videoUrl)
-            ? clampString(ex.videoUrl, 500)
-            : undefined;
         return {
           ...(typeof ex.exerciseId === 'string' && ex.exerciseId.trim()
             ? { exerciseId: clampString(ex.exerciseId, 80) }
@@ -813,6 +809,9 @@ export function validateWorkoutPlan(raw: unknown): ValidationResult<WorkoutPlanC
           sets: clampInt(ex.sets, 1, 10, 3),
           reps: clampString(ex.reps, 24, '10-12') || '10-12',
           restSec: clampInt(ex.restSec, 15, 300, 60),
+          ...(ex.targetWeightKg !== undefined && Number.isFinite(Number(ex.targetWeightKg)) && Number(ex.targetWeightKg) > 0
+            ? { targetWeightKg: clampNumber(ex.targetWeightKg, 0, 1000, 0, 1) }
+            : {}),
           ...(typeof ex.notes === 'string' && ex.notes.trim()
             ? { notes: clampString(ex.notes, 200) }
             : {}),
@@ -834,13 +833,6 @@ export function validateWorkoutPlan(raw: unknown): ValidationResult<WorkoutPlanC
             : {}),
           ...(typeof ex.warmUpSets === 'string' && ex.warmUpSets.trim()
             ? { warmUpSets: clampString(ex.warmUpSets, 60) }
-            : {}),
-          ...(safeVideoUrl ? { videoUrl: safeVideoUrl } : {}),
-          ...(ex.videoSource === 'calotrix_3d' || ex.videoSource === 'trainer'
-            ? { videoSource: ex.videoSource }
-            : {}),
-          ...(ex.preferredPresenter === 'male' || ex.preferredPresenter === 'female'
-            ? { preferredPresenter: ex.preferredPresenter }
             : {}),
         };
       }),
@@ -904,6 +896,12 @@ export function validateWorkoutSession(raw: unknown): ValidationResult<WorkoutSe
           setNumber: clampInt(st.setNumber, 1, 30, sIdx + 1),
           ...(typeof st.previousLabel === 'string' && st.previousLabel.trim()
             ? { previousLabel: clampString(st.previousLabel, 40) }
+            : {}),
+          ...(typeof st.targetReps === 'string' && st.targetReps.trim()
+            ? { targetReps: clampString(st.targetReps, 24) }
+            : {}),
+          ...(st.targetWeightKg !== undefined && Number.isFinite(Number(st.targetWeightKg)) && Number(st.targetWeightKg) > 0
+            ? { targetWeightKg: clampNumber(st.targetWeightKg, 0, 1000, 0, 1) }
             : {}),
           weightKg: clampNumber(st.weightKg, 0, 1000, 0, 1),
           reps: clampInt(st.reps, 0, 500, 0),
@@ -1370,11 +1368,11 @@ function sanitizePlanExercises(rawList: unknown): PlanExercise[] {
       sets: clampInt(ex.sets, 1, 10, 3),
       reps: clampString(ex.reps, 24, '10-12') || '10-12',
       restSec: clampInt(ex.restSec, 15, 300, 60),
+      ...(ex.targetWeightKg !== undefined && Number.isFinite(Number(ex.targetWeightKg)) && Number(ex.targetWeightKg) > 0
+        ? { targetWeightKg: clampNumber(ex.targetWeightKg, 0, 1000, 0, 1) }
+        : {}),
       ...(typeof ex.notes === 'string' && ex.notes.trim()
         ? { notes: clampString(ex.notes, 200) }
-        : {}),
-      ...(ex.videoSource === 'calotrix_3d' || ex.videoSource === 'trainer'
-        ? { videoSource: ex.videoSource }
         : {}),
     };
   });

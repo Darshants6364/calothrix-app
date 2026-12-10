@@ -159,9 +159,13 @@ interface AppContextValue {
   selectedExercise: ExerciseDef | null;
   setSelectedExercise: (e: ExerciseDef | null) => void;
   activeWorkoutPlan: WorkoutPlan | null;
+  coachWorkoutPlan: WorkoutPlan | null;
+  personalWorkoutPlans: WorkoutPlan[];
+  activePersonalWorkoutPlan: WorkoutPlan | null;
   editingWorkoutPlan: WorkoutPlan | null;
   setEditingWorkoutPlan: (plan: WorkoutPlan | null) => void;
   openPlanBuilder: (plan?: WorkoutPlan | null) => void;
+  openTrainerWorkoutBuilder: (plan?: WorkoutPlan | null) => void;
   selectedPlanDayIndex: number;
   setSelectedPlanDayIndex: (idx: number) => void;
   autoGeneratingWorkoutPlan: boolean;
@@ -575,9 +579,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [trainerClientLinks]
   );
 
-  const openPlanBuilder = useCallback((plan?: WorkoutPlan | null) => {
+  const openPlanBuilder = useCallback(
+    (plan?: WorkoutPlan | null) => {
+      if (
+        plan &&
+        plan.trainerId &&
+        firebaseUser?.uid &&
+        plan.trainerId !== firebaseUser.uid
+      ) {
+        showToast('Coach-assigned plans are managed by your trainer. You can create a personal plan instead.', 'info');
+        return;
+      }
+      setEditingWorkoutPlan(plan || null);
+      setCurrentView('client_plan_builder');
+    },
+    [firebaseUser?.uid, showToast]
+  );
+
+  const openTrainerWorkoutBuilder = useCallback((plan?: WorkoutPlan | null) => {
     setEditingWorkoutPlan(plan || null);
-    setCurrentView('client_plan_builder');
+    setCurrentView('trainer_workout_builder');
   }, []);
 
   const isAdminPathRequested = (): boolean =>
@@ -1960,12 +1981,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return Array.from(byId.values());
   }, [userRecipes]);
 
+  const coachWorkoutPlan = useMemo(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return null;
+    const assigned = workoutPlans.filter(
+      (p) => !p.isTemplate && p.clientId === uid && p.trainerId && p.trainerId !== uid
+    );
+    return assigned.find((p) => p.status === 'active') || assigned[0] || null;
+  }, [workoutPlans, firebaseUser?.uid]);
+
+  const personalWorkoutPlans = useMemo(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return [];
+    return workoutPlans.filter(
+      (p) => !p.isTemplate && p.ownerId === uid && (!p.trainerId || p.trainerId === '')
+    );
+  }, [workoutPlans, firebaseUser?.uid]);
+
+  const activePersonalWorkoutPlan = useMemo(
+    () =>
+      personalWorkoutPlans.find((p) => p.status === 'active') ||
+      personalWorkoutPlans[0] ||
+      null,
+    [personalWorkoutPlans]
+  );
+
   const activeWorkoutPlan = useMemo(
     () =>
+      coachWorkoutPlan ||
+      activePersonalWorkoutPlan ||
       workoutPlans.find((p) => !p.isTemplate && p.status === 'active') ||
       workoutPlans.find((p) => !p.isTemplate) ||
       null,
-    [workoutPlans]
+    [coachWorkoutPlan, activePersonalWorkoutPlan, workoutPlans]
   );
 
   const dietResolution = useMemo(
@@ -2484,9 +2532,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedExercise,
       setSelectedExercise,
       activeWorkoutPlan,
+      coachWorkoutPlan,
+      personalWorkoutPlans,
+      activePersonalWorkoutPlan,
       editingWorkoutPlan,
       setEditingWorkoutPlan,
       openPlanBuilder,
+      openTrainerWorkoutBuilder,
       selectedPlanDayIndex,
       setSelectedPlanDayIndex,
       autoGeneratingWorkoutPlan,
@@ -2605,8 +2657,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedRecipe,
       selectedExercise,
       activeWorkoutPlan,
+      coachWorkoutPlan,
+      personalWorkoutPlans,
+      activePersonalWorkoutPlan,
       editingWorkoutPlan,
       openPlanBuilder,
+      openTrainerWorkoutBuilder,
       selectedPlanDayIndex,
       autoGeneratingWorkoutPlan,
       lastAiGeneratedWorkoutPlan,

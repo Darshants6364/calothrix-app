@@ -49,9 +49,9 @@ import type {
 import {
   adjustDietPlanMacrosDeterministic,
   adjustWorkoutWeeklyVolumeDeterministic,
-  attach3dExerciseDemosToDays,
   buildDietMealAlternativesDeterministic,
   compareTwoWorkoutPlans,
+  enrichWorkoutPlanDays,
   inferTrainerCopilotIntent,
   recalculateDietDayTotals,
   replaceIngredientInDietDraftDeterministic,
@@ -527,7 +527,7 @@ describe('Phase 6 — Trainer AI Copilot', () => {
     expect(draft.payload.days[0].meals[1].summary).toBe('Dal Tadka + Steamed Rice');
   });
 
-  it('attaches 3D exercise demos, adjusts weekly workout volume, compares plans, and supports single-day regeneration & multi-week blocks', async () => {
+  it('enriches workout catalog matches, adjusts weekly workout volume, compares plans, and supports single-day regeneration & multi-week blocks', async () => {
     const planADays = [
       {
         dayIndex: 0,
@@ -550,9 +550,9 @@ describe('Phase 6 — Trainer AI Copilot', () => {
       },
     ];
 
-    const enriched = attach3dExerciseDemosToDays(planADays);
-    expect(enriched.days[0].exercises[0].videoSource).toBe('calotrix_3d');
+    const enriched = enrichWorkoutPlanDays(planADays);
     expect(enriched.days[0].exercises[0].exerciseId).toBeTruthy();
+    expect(enriched.days[0].exercises[0]).not.toHaveProperty('videoSource');
 
     const volUp = adjustWorkoutWeeklyVolumeDeterministic({
       days: enriched.days,

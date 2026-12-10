@@ -31,7 +31,7 @@ import {
 import {
   adjustDietPlanMacrosDeterministic,
   adjustWorkoutWeeklyVolumeDeterministic,
-  attach3dExerciseDemosToDays,
+  enrichWorkoutPlanDays,
   buildCopilotExerciseSubstitutionPayload,
   buildDeterministicClientDietPlanFallback,
   buildDeterministicClientWorkoutPlanFallback,
@@ -275,7 +275,7 @@ function buildCatalogHintsForCopilot(isWorkout: boolean): string {
     return EXERCISE_LIBRARY_DATA.slice(0, 65)
       .map(
         (ex) =>
-          `${ex.id}|${ex.name}|${ex.category || ex.muscleGroup}|${ex.movementPattern || ''}|${ex.equipment}|${ex.difficulty}${ex.clipId ? '|3D' : ''}`
+          `${ex.id}|${ex.name}|${ex.category || ex.muscleGroup}|${ex.movementPattern || ''}|${ex.equipment}|${ex.difficulty}`
       )
       .join('\n');
   }
@@ -549,7 +549,7 @@ export async function runTrainerCopilotTask(params: {
     };
   }
 
-  // 3. Exercise Substitution Draft (with 3D catalog demos)
+  // 3. Exercise Substitution Draft
   if (intent === 'exercise_substitution') {
     const dayIdx = input.sectionTarget?.dayIndex ?? 0;
     const sourceDays = input.currentWorkoutDraft?.days || clientBundle?.activeWorkout?.days || [];
@@ -583,7 +583,7 @@ export async function runTrainerCopilotTask(params: {
       ...(clientBundle ? { clientId: clientBundle.link.clientId, clientName: clientBundle.link.clientName } : {}),
       draftType: 'exercise_substitution',
       title: `Replace ${subPayload.targetExerciseName}`,
-      summary: `Found ${subPayload.alternatives.length} biomechanically matched catalog alternatives with 3D form guides.`,
+      summary: `Found ${subPayload.alternatives.length} biomechanically matched catalog alternatives.`,
       rationale: subPayload.reason,
       requiresApproval: true,
       status: 'pending',
@@ -864,7 +864,6 @@ export async function runTrainerCopilotTask(params: {
                       sets: 3,
                       reps: '8-10',
                       restSec: 90,
-                      videoSource: 'calotrix_3d',
                     },
                   ],
                 },
@@ -879,7 +878,7 @@ export async function runTrainerCopilotTask(params: {
         : 20);
 
     const adjusted = adjustWorkoutWeeklyVolumeDeterministic({
-      days: attach3dExerciseDemosToDays(sourceDays).days,
+      days: enrichWorkoutPlanDays(sourceDays).days,
       deltaPct: inferredDelta,
     });
 
@@ -890,7 +889,7 @@ export async function runTrainerCopilotTask(params: {
       draftType: 'workout_plan',
       title: input.currentWorkoutDraft?.title || clientBundle?.activeWorkout?.title || 'Volume-Adjusted Plan Draft',
       summary: adjusted.summaryNote,
-      rationale: 'Weekly working sets adjusted deterministically while preserving 3D exercise demos.',
+      rationale: 'Weekly working sets adjusted deterministically across exercises.',
       requiresApproval: true,
       status: 'pending',
       createdAtIso: nowIso,
@@ -1423,7 +1422,7 @@ export async function runTrainerCopilotTask(params: {
         },
         weeksCount,
       });
-      reply = `Prepared ${daysPerWeek}-day, ${weeksCount}-week workout draft "${planTitle}" with 3D demos.`;
+      reply = `Prepared ${daysPerWeek}-day, ${weeksCount}-week workout draft "${planTitle}".`;
     }
 
     // Regenerate single day only when requested
@@ -1440,12 +1439,12 @@ export async function runTrainerCopilotTask(params: {
       }
     }
 
-    const withDemos = attach3dExerciseDemosToDays(generatedDays);
+    const withCatalog = enrichWorkoutPlanDays(generatedDays);
     const hardened = hardenAndValidateWorkoutPlan({
-      days: withDemos.days,
+      days: withCatalog.days,
       experienceMode,
       equipmentProfile,
-      targetDaysPerWeek: Math.max(1, withDemos.days.length),
+      targetDaysPerWeek: Math.max(1, withCatalog.days.length),
       targetDurationMin: 45,
       goal: pers?.goal || 'maintain',
     });
@@ -1456,7 +1455,7 @@ export async function runTrainerCopilotTask(params: {
       ...(clientBundle ? { clientId: clientBundle.link.clientId, clientName: clientBundle.link.clientName } : {}),
       draftType: 'workout_plan',
       title: planTitle,
-      summary: `${hardened.days.length}-day · ${weeksCount}-week ${experienceMode} program (3D demos mapped).`,
+      summary: `${hardened.days.length}-day · ${weeksCount}-week ${experienceMode} program.`,
       rationale: coachSummary,
       requiresApproval: true,
       status: 'pending',
@@ -1470,8 +1469,8 @@ export async function runTrainerCopilotTask(params: {
         days: hardened.days,
         coachSummary,
         periodizationNote: `${weeksCount}-week mesocycle calibrated for ${experienceMode} training (${equipmentProfile.replace('_', ' ')}).`,
-        ...(withDemos.unmatchedExercises.length > 0
-          ? { unmatchedExercises: withDemos.unmatchedExercises }
+        ...(withCatalog.unmatchedExercises.length > 0
+          ? { unmatchedExercises: withCatalog.unmatchedExercises }
           : {}),
         basedOnPlanId: clientBundle?.activeWorkout?.id,
       },
@@ -1925,7 +1924,7 @@ export async function generateBulkTrainerPlans(params: {
             return ok({
               title: String(raw.title || planTitle).slice(0, 140),
               coachSummary: String(raw.coachSummary || coachSummary).slice(0, 500),
-              days: attach3dExerciseDemosToDays(mappedDays).days,
+              days: enrichWorkoutPlanDays(mappedDays).days,
             });
           },
         });

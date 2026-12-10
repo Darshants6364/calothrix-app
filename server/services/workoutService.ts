@@ -368,7 +368,7 @@ export async function generateWeeklyWorkoutPlan(params: {
       const catalogIndex = promptCatalog
         .map(
           (ex) =>
-            `${ex.id}|${ex.name}|${ex.category || ex.muscleGroup}|${ex.primaryMuscle || ex.targetMuscles[0] || ex.muscleGroup}|${ex.movementPattern || ''}|${ex.equipment}|${ex.difficulty}${ex.clipId ? '|3D' : ''}`
+            `${ex.id}|${ex.name}|${ex.category || ex.muscleGroup}|${ex.primaryMuscle || ex.targetMuscles[0] || ex.muscleGroup}|${ex.movementPattern || ''}|${ex.equipment}|${ex.difficulty}`
         )
         .join('\n');
 
@@ -567,7 +567,6 @@ export async function generateWeeklyWorkoutPlan(params: {
               ? { whySelected: String(ex.whySelected).slice(0, 220) }
               : {}),
             ...(ex.notes ? { notes: String(ex.notes).slice(0, 180) } : {}),
-            ...(matched?.clipId ? { videoSource: 'calotrix_3d' as const } : {}),
           };
 
           if (dislikedSet.has(resolvedEx.name.toLowerCase())) {
@@ -589,7 +588,6 @@ export async function generateWeeklyWorkoutPlan(params: {
                 ...(replacement.exercise.category ? { category: replacement.exercise.category } : {}),
                 movementPattern: replacement.movementPattern,
                 whySelected: `Selected alternative (${replacement.reason}) matching your ${ctx.experienceMode} plan.`,
-                ...(replacement.exercise.clipId ? { videoSource: 'calotrix_3d' as const } : {}),
               };
             }
           }

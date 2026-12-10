@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
-import { ALL_TARGET_MUSCLES } from '../../data/catalog.ts';
 import { ALL_EXERCISE_CATEGORIES } from '../../data/exercises.ts';
-import { useEntitlements } from '../../hooks/useEntitlements.ts';
 import { generateWorkoutPlanWithAI } from '../../services/aiService.ts';
 import {
   deleteWorkoutPlan,
@@ -22,49 +20,29 @@ import {
   EquipmentProfile,
   ExerciseDef,
   ExerciseDifficulty,
-  ExerciseVideoAngle,
-  ExerciseVideoGender,
   PlanExercise,
   SessionExerciseLog,
   WorkoutExperienceLevel,
   WorkoutPlan,
   WorkoutPlanDay,
-  WorkoutPlanIntelligenceMeta,
+  WorkoutSession,
 } from '../../types/calotrix.ts';
-import {
-  getAvailableExerciseMediaOptions,
-  hasVerifiedExerciseDemo,
-  resolveExerciseVideoVariant,
-  resolvePlayableExerciseVideoUrl,
-} from '../../utils/exerciseMedia.ts';
 import { dateOffsetIso, todayDateIso } from '../../utils/image.ts';
-import { FITNESS_GOAL_META, TRAINING_TYPE_META } from '../../utils/nutritionCalculator.ts';
 import {
-  analyzeWorkoutProgression,
-  buildDeloadAdjustedDays,
-  EQUIPMENT_PROFILE_LABELS,
-  EXPERIENCE_PROGRAMMING_PROFILES,
-  experienceModeToDisplayLabel,
   findExerciseSubstitutions,
-  hardenAndValidateWorkoutPlan,
-  isExerciseCompatibleWithEquipment,
-  normalizeEquipmentProfile,
-  normalizeExperienceMode,
   searchAndFilterExercises,
-  validateWorkoutPlanQuality,
 } from '../../utils/workoutIntelligence.ts';
 import {
   buildWorkoutProgressSnapshot,
-  deriveDefaultTrainingPlace,
-  getWeeklyWorkoutPlanStatus,
+  getMondayWeekKey,
 } from '../../utils/workoutProgress.ts';
 import { ClientBottomNav, ConfirmDialog, EmptyState, Icon } from '../shared/CommonUI.tsx';
 import { MuscleActivationMap } from './MuscleActivationMap.tsx';
 import { hapticImpact } from '../../lib/haptics.ts';
 
 const DEFAULT_DAY_EXERCISES: PlanExercise[] = [
-  { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', category: 'Chest', sets: 4, reps: '8-10', restSec: 90, videoSource: 'calotrix_3d' },
-  { exerciseId: 'ex-incline-db', name: 'Incline dumbbell press', muscleGroup: 'Chest', category: 'Chest', sets: 3, reps: '10-12', restSec: 90, videoSource: 'calotrix_3d' },
+  { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', category: 'Chest', sets: 4, reps: '8-10', restSec: 90 },
+  { exerciseId: 'ex-incline-db', name: 'Incline dumbbell press', muscleGroup: 'Chest', category: 'Chest', sets: 3, reps: '10-12', restSec: 90 },
   { exerciseId: 'ex-lateral-raise', name: 'Cable lateral raise', muscleGroup: 'Shoulders', category: 'Shoulders', sets: 3, reps: '12-15', restSec: 60 },
   { exerciseId: 'ex-triceps-pushdown', name: 'Triceps rope pushdown', muscleGroup: 'Arms', category: 'Triceps', sets: 3, reps: '12-15', restSec: 60 },
 ];
@@ -82,6 +60,25 @@ const EQUIPMENT_GROUP_FILTERS = [
   'Cardio & Mat',
 ] as const;
 
+const GOAL_CHOICES = [
+  { id: 'build_muscle', label: 'Build muscle', tag: 'Muscle gain' },
+  { id: 'lose_fat', label: 'Lose fat', tag: 'Fat loss' },
+  { id: 'strength', label: 'Build strength', tag: 'Strength' },
+  { id: 'maintain', label: 'Stay active', tag: 'General fitness' },
+] as const;
+
+const MUSCLE_GROUP_CHOICES = [
+  'Chest',
+  'Back',
+  'Shoulders',
+  'Arms',
+  'Legs',
+  'Glutes',
+  'Core',
+  'Full Body',
+  'Cardio',
+];
+
 function playRestCompleteSoundAndVibrate() {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -93,7 +90,9 @@ function playRestCompleteSoundAndVibrate() {
 
   try {
     if (typeof window === 'undefined') return;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const playTone = (freq: number, startOffset: number, duration: number) => {
@@ -119,1464 +118,1352 @@ function playRestCompleteSoundAndVibrate() {
   }
 }
 
-const ExerciseVideoPanel: React.FC<{
-  exercise?: Partial<ExerciseDef>;
-  exerciseId?: string;
-  clipId?: string;
-  exerciseName?: string;
-  muscleGroup?: string;
-  targetMuscles?: string[];
-  difficulty?: string;
-  equipment?: string;
-  trainerVideoUrl?: string;
-  defaultSource?: 'calotrix_3d' | 'trainer';
-  defaultPresenter?: ExerciseVideoGender;
-}> = ({
-  exercise,
-  exerciseId,
-  clipId,
-  exerciseName,
-  muscleGroup,
-  targetMuscles = [],
-  difficulty,
-  equipment,
-  trainerVideoUrl,
-  defaultSource,
-  defaultPresenter,
-}) => {
-  const effectiveExercise: Partial<ExerciseDef> = useMemo(
-    () => ({
-      ...(exercise || {}),
-      id: exercise?.id || exerciseId,
-      clipId: exercise?.clipId || clipId,
-      name: exercise?.name || exerciseName,
-      muscleGroup: exercise?.muscleGroup || muscleGroup,
-      targetMuscles: exercise?.targetMuscles || targetMuscles,
-      difficulty: (exercise?.difficulty || difficulty) as ExerciseDifficulty | undefined,
-      equipment: exercise?.equipment || equipment,
-      trainerVideoUrl: trainerVideoUrl || exercise?.trainerVideoUrl,
+function parseDefaultReps(repsText?: string): number {
+  const match = String(repsText || '').match(/\d+/);
+  const num = match ? Number(match[0]) : 10;
+  return Number.isFinite(num) && num > 0 ? Math.min(200, num) : 10;
+}
+
+function stripVideoFieldsFromDays(days: WorkoutPlanDay[]): WorkoutPlanDay[] {
+  return days.map((d, idx) => ({
+    ...d,
+    dayIndex: idx,
+    exercises: (d.exercises || []).map((ex) => {
+      const clean: PlanExercise = {
+        ...(ex.exerciseId ? { exerciseId: ex.exerciseId } : {}),
+        name: ex.name,
+        muscleGroup: ex.muscleGroup || 'Full Body',
+        ...(ex.category ? { category: ex.category } : {}),
+        sets: Math.max(1, Math.min(10, Math.round(Number(ex.sets) || 3))),
+        reps: String(ex.reps || '10-12').trim() || '10-12',
+        restSec: Math.max(15, Math.min(300, Math.round(Number(ex.restSec) || 60))),
+        ...(ex.targetWeightKg && ex.targetWeightKg > 0
+          ? { targetWeightKg: Number(ex.targetWeightKg) }
+          : {}),
+        ...(ex.notes ? { notes: ex.notes } : {}),
+        ...(ex.whySelected ? { whySelected: ex.whySelected } : {}),
+      };
+      return clean;
     }),
-    [exercise, exerciseId, clipId, exerciseName, muscleGroup, targetMuscles, difficulty, equipment, trainerVideoUrl]
-  );
+  }));
+}
 
-  const mediaAvailability = useMemo(
-    () => getAvailableExerciseMediaOptions(effectiveExercise, trainerVideoUrl),
-    [effectiveExercise, trainerVideoUrl]
-  );
+interface ExercisePrRecord {
+  name: string;
+  weightKg: number;
+  reps: number;
+  date: string;
+}
 
-  const [source, setSource] = useState<'calotrix_3d' | 'trainer'>(
-    () =>
-      defaultSource ||
-      (mediaAvailability.hasVerified3d ? 'calotrix_3d' : mediaAvailability.hasTrainerVideo ? 'trainer' : 'calotrix_3d')
-  );
-  const [presenter, setPresenter] = useState<ExerciseVideoGender>(
-    () => defaultPresenter || mediaAvailability.availableGenders[0] || 'male'
-  );
-  const [angle, setAngle] = useState<ExerciseVideoAngle>('default');
-  const [playableUrl, setPlayableUrl] = useState<string | null>(null);
-  const [resolvingUrl, setResolvingUrl] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
+interface ExerciseHistoryEntry {
+  sessionId: string;
+  date: string;
+  sessionTitle: string;
+  bestWeightKg: number;
+  bestReps: number;
+  completedSets: number;
+  setsSummary: string;
+}
 
-  useEffect(() => {
-    setVideoFailed(false);
-    setSource(
-      defaultSource ||
-        (mediaAvailability.hasVerified3d ? 'calotrix_3d' : mediaAvailability.hasTrainerVideo ? 'trainer' : 'calotrix_3d')
-    );
-    setPresenter(defaultPresenter || mediaAvailability.availableGenders[0] || 'male');
-    setAngle('default');
-  }, [
-    effectiveExercise.id,
-    effectiveExercise.clipId,
-    trainerVideoUrl,
-    defaultSource,
-    defaultPresenter,
-    mediaAvailability.hasVerified3d,
-    mediaAvailability.hasTrainerVideo,
-  ]);
+function computeWorkoutAnalytics(sessions: WorkoutSession[]) {
+  const sorted = [...sessions].sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+  const today = todayDateIso();
+  const mondayIso = getMondayWeekKey(today);
+  const thisWeekSessions = sorted.filter((s) => s.sessionDate >= mondayIso && s.sessionDate <= today);
 
-  const resolvedVariant = useMemo(
-    () =>
-      resolveExerciseVideoVariant({
-        exercise: effectiveExercise,
-        source,
-        gender: presenter,
-        angle,
-        trainerVideoUrl,
-      }),
-    [effectiveExercise, source, presenter, angle, trainerVideoUrl]
-  );
+  // Weekly consistency over last 4 weeks
+  const weeks = [0, 1, 2, 3].map((offset) => getMondayWeekKey(dateOffsetIso(-offset * 7)));
+  const activeWeeksCount = weeks.filter((wkStart, idx) => {
+    const wkEnd = idx === 0 ? today : dateOffsetIso(-(idx - 1) * 7);
+    return sorted.some((s) => s.sessionDate >= wkStart && s.sessionDate <= wkEnd);
+  }).length;
+  const consistencyPct = sorted.length > 0 ? Math.round((activeWeeksCount / 4) * 100) : 0;
 
-  useEffect(() => {
-    let cancelled = false;
-    setVideoFailed(false);
-    if (resolvedVariant.status !== 'ready' || !resolvedVariant.rawUrl) {
-      setPlayableUrl(null);
-      setResolvingUrl(false);
-      return;
-    }
-    if (!resolvedVariant.requiresStorageResolution) {
-      setPlayableUrl(resolvedVariant.rawUrl);
-      setResolvingUrl(false);
-      return;
-    }
-    setResolvingUrl(true);
-    resolvePlayableExerciseVideoUrl(resolvedVariant.rawUrl)
-      .then((url) => {
-        if (!cancelled) {
-          setPlayableUrl(url);
-          if (!url) setVideoFailed(true);
+  // PRs and per-exercise chronological history
+  const prsMap = new Map<string, ExercisePrRecord>();
+  const exerciseHistoryMap = new Map<string, ExerciseHistoryEntry[]>();
+
+  for (const s of sorted) {
+    for (const ex of s.exercises || []) {
+      const cleanName = (ex.name || '').trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      const completedSets = (ex.sets || []).filter((st) => st.completed);
+      if (completedSets.length === 0) continue;
+
+      let bestWt = 0;
+      let bestRp = 0;
+      for (const st of completedSets) {
+        const wt = Number(st.weightKg) || 0;
+        const rp = Number(st.reps) || 0;
+        if (wt > bestWt || (wt === bestWt && rp > bestRp)) {
+          bestWt = wt;
+          bestRp = rp;
         }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPlayableUrl(null);
-          setVideoFailed(true);
+        const existingPr = prsMap.get(key);
+        if (
+          !existingPr ||
+          wt > existingPr.weightKg ||
+          (wt === existingPr.weightKg && rp > existingPr.reps)
+        ) {
+          prsMap.set(key, {
+            name: cleanName,
+            weightKg: wt,
+            reps: rp,
+            date: s.sessionDate,
+          });
         }
-      })
-      .finally(() => {
-        if (!cancelled) setResolvingUrl(false);
+      }
+
+      const list = exerciseHistoryMap.get(cleanName) || [];
+      list.push({
+        sessionId: s.id,
+        date: s.sessionDate,
+        sessionTitle: s.title,
+        bestWeightKg: bestWt,
+        bestReps: bestRp,
+        completedSets: completedSets.length,
+        setsSummary: completedSets
+          .map((st) => (st.weightKg > 0 ? `${st.reps}×${st.weightKg}kg` : `${st.reps} reps`))
+          .join(' · '),
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [resolvedVariant]);
+      exerciseHistoryMap.set(cleanName, list);
+    }
+  }
 
-  const displayName = effectiveExercise.name;
-  const displayGroup = effectiveExercise.category || effectiveExercise.muscleGroup;
-  const displayTargets = effectiveExercise.targetMuscles || [];
-
-  const renderFallbackCard = (message: string, showTrainerSwitch: boolean) => (
-    <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2.5">
-      <div className="w-11 h-11 rounded-md bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center">
-        <Icon name="fitness_center" className="text-[24px]" />
-      </div>
-      <div>
-        {displayName && <p className="font-headline text-title-md">{displayName}</p>}
-        <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-          {message}
-        </p>
-      </div>
-      {(displayGroup || effectiveExercise.difficulty || effectiveExercise.equipment) && (
-        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-          {[displayGroup, effectiveExercise.difficulty, effectiveExercise.equipment].filter(Boolean).join(' · ')}
-        </p>
-      )}
-      {displayTargets.length > 0 && (
-        <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium">
-          Targets: {displayTargets.join(', ')}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {videoFailed && (
-          <button
-            type="button"
-            onClick={() => setVideoFailed(false)}
-            className="min-h-[38px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
-          >
-            Retry clip
-          </button>
-        )}
-        {showTrainerSwitch && mediaAvailability.hasTrainerVideo && (
-          <button
-            type="button"
-            onClick={() => setSource('trainer')}
-            className="min-h-[38px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-          >
-            Switch to Trainer video
-          </button>
-        )}
-      </div>
-    </div>
+  const personalRecords = Array.from(prsMap.values()).sort(
+    (a, b) => b.weightKg - a.weightKg || b.reps - a.reps
   );
 
-  return (
-    <div className="w-full flex flex-col gap-2.5">
-      <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
-        <button
-          type="button"
-          onClick={() => setSource('calotrix_3d')}
-          className={`min-h-[38px] rounded-sm text-label-sm font-semibold ${
-            source === 'calotrix_3d'
-              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-              : 'text-light-text-secondary dark:text-dark-text-secondary'
-          }`}
-        >
-          Calotrix 3D
-        </button>
-        <button
-          type="button"
-          onClick={() => setSource('trainer')}
-          className={`min-h-[38px] rounded-sm text-label-sm font-semibold ${
-            source === 'trainer'
-              ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-              : 'text-light-text-secondary dark:text-dark-text-secondary'
-          }`}
-        >
-          Trainer video
-        </button>
-      </div>
+  const exerciseNames = Array.from(exerciseHistoryMap.keys()).sort((a, b) => a.localeCompare(b));
 
-      {source === 'calotrix_3d' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-label-sm">
-          <div className="inline-flex rounded-sm border border-light-border dark:border-dark-border overflow-hidden">
-            {(['male', 'female'] as ExerciseVideoGender[]).map((g) => {
-              const available = mediaAvailability.availableGenders.includes(g);
-              return (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setPresenter(g)}
-                  className={`px-2.5 py-1.5 font-medium ${
-                    presenter === g
-                      ? 'bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text font-semibold'
-                      : 'bg-light-surface-raised dark:bg-dark-surface-raised text-light-text-secondary dark:text-dark-text-secondary'
-                  } ${!available ? 'opacity-60' : ''}`}
-                >
-                  {g === 'male' ? 'Male 3D' : 'Female 3D'}
-                </button>
-              );
-            })}
-          </div>
+  return {
+    sortedSessions: sorted,
+    totalWorkouts: sorted.length,
+    thisWeekCount: thisWeekSessions.length,
+    activeWeeksCount,
+    consistencyPct,
+    personalRecords,
+    exerciseHistoryMap,
+    exerciseNames,
+  };
+}
 
-          <div className="inline-flex rounded-sm border border-light-border dark:border-dark-border overflow-hidden">
-            {(
-              [
-                { id: 'default', label: 'Standard' },
-                { id: 'front', label: 'Front' },
-                { id: 'side', label: 'Side' },
-              ] as const
-            ).map((ang) => {
-              const available = mediaAvailability.availableAngles.includes(ang.id);
-              return (
-                <button
-                  key={ang.id}
-                  type="button"
-                  onClick={() => setAngle(ang.id)}
-                  className={`px-2.5 py-1.5 font-medium ${
-                    angle === ang.id
-                      ? 'bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text font-semibold'
-                      : 'bg-light-surface-raised dark:bg-dark-surface-raised text-light-text-secondary dark:text-dark-text-secondary'
-                  } ${!available ? 'opacity-60' : ''}`}
-                >
-                  {ang.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {resolvedVariant.status === 'ready' && !videoFailed ? (
-        resolvedVariant.kind === 'youtube' && resolvedVariant.youtubeEmbedUrl ? (
-          <div className="flex flex-col gap-1.5">
-            <div className="w-full aspect-video rounded-lg overflow-hidden bg-black border border-light-border dark:border-dark-border">
-              <iframe
-                src={resolvedVariant.youtubeEmbedUrl}
-                title={`${displayName || 'Exercise'} demonstration`}
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-            </div>
-            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary text-left">
-              {resolvedVariant.label}
-            </span>
-          </div>
-        ) : resolvedVariant.kind === 'video' ? (
-          resolvingUrl ? (
-            <div className="w-full aspect-video rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-              Loading video demonstration...
-            </div>
-          ) : playableUrl ? (
-            <div className="flex flex-col gap-1.5">
-              <div className="w-full aspect-video rounded-lg overflow-hidden bg-black border border-light-border dark:border-dark-border">
-                <video
-                  key={playableUrl}
-                  src={playableUrl}
-                  loop
-                  muted
-                  playsInline
-                  controls
-                  preload="metadata"
-                  onError={() => setVideoFailed(true)}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                <span>{resolvedVariant.label}</span>
-                <span>{resolvedVariant.isCompressedFormat ? 'Compressed stream' : 'Video stream'}</span>
-              </div>
-            </div>
-          ) : (
-            renderFallbackCard(
-              'Could not load video clip in this view — follow the muscle map and form guide below.',
-              source === 'calotrix_3d'
-            )
-          )
-        ) : playableUrl ? (
-          <div className="rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-4 text-center flex flex-col items-center gap-2">
-            <Icon name="smart_display" className="text-[28px] text-light-primary-text dark:text-dark-primary-text" />
-            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-              External demonstration video linked by trainer
-            </p>
-            <a
-              href={playableUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-light-primary-text dark:text-dark-primary-text text-label-sm font-semibold inline-flex items-center gap-1"
-            >
-              <span>Open trainer video</span>
-              <Icon name="open_in_new" className="text-[14px]" />
-            </a>
-          </div>
-        ) : null
-      ) : (
-        renderFallbackCard(
-          videoFailed
-            ? typeof navigator !== 'undefined' && !navigator.onLine
-              ? 'Offline right now — reconnect to stream this clip or follow the muscle map and form guide below.'
-              : 'Could not load video clip right now — tap Retry or use the muscle map and form guide below.'
-            : resolvedVariant.fallbackReason || 'Demonstration clip coming soon — follow the form guide below.',
-          source === 'calotrix_3d'
-        )
-      )}
-    </div>
-  );
-};
-
-// 1. Client Workout Hub
+// 1. Main Workout Screen (Today / Plans / Progress + Exercise Library Drawer + Create Plan Sheet)
 export const ClientWorkoutView: React.FC = () => {
   const {
     firebaseUser,
     profile,
-    activeWorkoutPlan,
-    selectedPlanDayIndex,
-    setSelectedPlanDayIndex,
-    autoGeneratingWorkoutPlan,
+    coachWorkoutPlan,
+    personalWorkoutPlans,
+    activePersonalWorkoutPlan,
     workoutPlans,
     workoutSessions,
-    weeklyCheckIns,
-    weeklySummaries,
     allExercises,
+    selectedPlanDayIndex,
+    setSelectedPlanDayIndex,
     setSelectedExercise,
-    setCurrentView,
     openPlanBuilder,
-    openAiAssistant,
+    setCurrentView,
     showToast,
   } = useApp();
 
-  const { canCreatePlans, limits } = useEntitlements();
-  const [tab, setTab] = useState<'today' | 'plans' | 'library'>('today');
+  const [tab, setTab] = useState<'today' | 'plans' | 'progress'>('today');
+  const [planSource, setPlanSource] = useState<'coach' | 'personal'>(() =>
+    coachWorkoutPlan ? 'coach' : 'personal'
+  );
+  const [libraryOpen, setLibraryOpen] = useState(false);
+
+  // Create Workout Plan bottom sheet state
+  const [createSheetOpen, setCreateSheetOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<'choice' | 'ai' | 'manual'>('choice');
+  const [aiGoal, setAiGoal] = useState<'lose_fat' | 'build_muscle' | 'strength' | 'maintain'>(
+    (profile?.goal === 'lose_fat' || profile?.goal === 'build_muscle' || profile?.goal === 'maintain'
+      ? profile.goal
+      : 'build_muscle')
+  );
+  const [aiExperience, setAiExperience] = useState<WorkoutExperienceLevel>(
+    profile?.experienceLevel === 'beginner' || profile?.experienceLevel === 'advanced'
+      ? profile.experienceLevel
+      : 'intermediate'
+  );
+  const [aiEquipment, setAiEquipment] = useState<EquipmentProfile>(
+    profile?.equipmentProfile || 'full_gym'
+  );
+  const [aiDaysPerWeek, setAiDaysPerWeek] = useState<number>(
+    Math.max(2, Math.min(6, profile?.trainingDaysPerWeek || 4))
+  );
+  const [aiPreferenceText, setAiPreferenceText] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [manualTitle, setManualTitle] = useState('My Workout Plan');
+
+  // Plan delete confirmation
+  const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
+
+  // Progress & History filters
+  const [selectedHistoryExercise, setSelectedHistoryExercise] = useState<string>('');
+  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+
+  // Library search filters (No 3D/video filters)
   const [libSearch, setLibSearch] = useState('');
   const [muscleFilter, setMuscleFilter] = useState('All');
   const [equipmentFilter, setEquipmentFilter] = useState('All');
-  const [targetMuscleFilter, setTargetMuscleFilter] = useState('All');
   const [difficultyFilter, setDifficultyFilter] = useState<'All' | ExerciseDifficulty>('All');
-  const [verified3dOnly, setVerified3dOnly] = useState(false);
-  const [visibleLimit, setVisibleLimit] = useState(30);
-  const [swapExerciseIndex, setSwapExerciseIndex] = useState<number | null>(null);
-  const [swappingPlan, setSwappingPlan] = useState(false);
-  const [showProgressionDetails, setShowProgressionDetails] = useState(false);
-  const [expandedPlanQualityId, setExpandedPlanQualityId] = useState<string | null>(null);
-  const [planPendingDelete, setPlanPendingDelete] = useState<WorkoutPlan | null>(null);
-  const [deletingPlan, setDeletingPlan] = useState(false);
-  const [pendingSyncCount, setPendingSyncCount] = useState(() =>
-    firebaseUser ? getPendingWorkouts(firebaseUser.uid).length : 0
-  );
-
-  const weeklyPlanStatus = useMemo(
-    () => getWeeklyWorkoutPlanStatus(activeWorkoutPlan, workoutPlans, profile?.timezone),
-    [activeWorkoutPlan, workoutPlans, profile?.timezone]
-  );
 
   useEffect(() => {
-    if (!firebaseUser) return;
-    setPendingSyncCount(getPendingWorkouts(firebaseUser.uid).length);
-  }, [firebaseUser, workoutSessions.length]);
-
-  const todayIso = todayDateIso();
-  const weekStrip = useMemo(
-    () =>
-      [-3, -2, -1, 0, 1, 2, 3].map((offset) => {
-        const iso = dateOffsetIso(offset);
-        const d = new Date(`${iso}T12:00:00`);
-        const done = workoutSessions.some((s) => s.sessionDate === iso);
-        return {
-          iso,
-          dayShort: d.toLocaleDateString('en-IN', { weekday: 'short' }),
-          dateNum: d.getDate(),
-          done,
-        };
-      }),
-    [workoutSessions]
-  );
-
-  const safeDayIdx =
-    activeWorkoutPlan?.days && selectedPlanDayIndex < activeWorkoutPlan.days.length
-      ? selectedPlanDayIndex
-      : 0;
-  const todayDay = activeWorkoutPlan?.days?.[safeDayIdx] || activeWorkoutPlan?.days?.[0];
-
-  const activeExperienceMode = normalizeExperienceMode(
-    activeWorkoutPlan?.intelligenceMeta?.experienceMode ||
-      profile?.experienceLevel ||
-      activeWorkoutPlan?.level,
-    profile?.activityLevel
-  );
-  const activeEquipmentProfile = normalizeEquipmentProfile(
-    activeWorkoutPlan?.intelligenceMeta?.equipmentProfile || profile?.equipmentProfile,
-    profile?.trainingPlace
-  );
-
-  const progressionAnalysis = useMemo(
-    () =>
-      analyzeWorkoutProgression({
-        workoutSessions,
-        activeWorkoutPlan,
-        weeklyCheckIns,
-        experienceMode: activeExperienceMode,
-        equipmentProfile: activeEquipmentProfile,
-        injuries: profile?.injuries,
-      }),
-    [
-      workoutSessions,
-      activeWorkoutPlan,
-      weeklyCheckIns,
-      activeExperienceMode,
-      activeEquipmentProfile,
-      profile?.injuries,
-    ]
-  );
-
-  const progressionByExercise = useMemo(() => {
-    const map = new Map<string, (typeof progressionAnalysis.exerciseProgressions)[number]>();
-    for (const item of progressionAnalysis.exerciseProgressions) {
-      map.set(item.exerciseName.toLowerCase(), item);
+    if (coachWorkoutPlan && !activePersonalWorkoutPlan) {
+      setPlanSource('coach');
+    } else if (!coachWorkoutPlan && activePersonalWorkoutPlan) {
+      setPlanSource('personal');
     }
-    return map;
-  }, [progressionAnalysis.exerciseProgressions]);
+  }, [coachWorkoutPlan, activePersonalWorkoutPlan]);
 
-  const swapCandidates = useMemo(() => {
-    if (swapExerciseIndex === null || !todayDay?.exercises?.[swapExerciseIndex]) return [];
-    const target = todayDay.exercises[swapExerciseIndex];
-    const existingNames = todayDay.exercises.map((e) => e.name);
-    return findExerciseSubstitutions({
-      targetExercise: target,
-      catalog: allExercises,
-      equipmentProfile: activeEquipmentProfile,
-      experienceMode: activeExperienceMode,
-      injuries: profile?.injuries,
-      excludeNames: existingNames,
-      limit: 4,
-    });
-  }, [swapExerciseIndex, todayDay, allExercises, activeEquipmentProfile, activeExperienceMode, profile?.injuries]);
+  const displayedPlan: WorkoutPlan | null =
+    planSource === 'coach' && coachWorkoutPlan
+      ? coachWorkoutPlan
+      : activePersonalWorkoutPlan || coachWorkoutPlan || null;
 
-  const handleApplyInlineSwap = async (candidate: (typeof swapCandidates)[number]) => {
-    if (!firebaseUser || !activeWorkoutPlan || swapExerciseIndex === null || !todayDay) return;
-    if (activeWorkoutPlan.ownerId !== firebaseUser.uid) {
-      showToast('Coach-managed plan: ask your AI Coach or trainer for modifications.', 'info');
-      return;
+  const isDisplayingCoachPlan = Boolean(
+    displayedPlan && coachWorkoutPlan && displayedPlan.id === coachWorkoutPlan.id
+  );
+
+  const safeDayIndex = displayedPlan?.days?.length
+    ? Math.min(selectedPlanDayIndex, displayedPlan.days.length - 1)
+    : 0;
+  const activeDay = displayedPlan?.days?.[safeDayIndex];
+
+  const activeDraft = firebaseUser ? loadWorkoutDraft(firebaseUser.uid) : null;
+  const hasMatchingDraft = Boolean(
+    activeDraft &&
+      displayedPlan &&
+      activeDay &&
+      activeDraft.planId === displayedPlan.id &&
+      activeDraft.title === activeDay.label
+  );
+
+  const analytics = useMemo(() => computeWorkoutAnalytics(workoutSessions), [workoutSessions]);
+
+  useEffect(() => {
+    if (!selectedHistoryExercise && analytics.exerciseNames.length > 0) {
+      setSelectedHistoryExercise(analytics.exerciseNames[0]);
     }
-    setSwappingPlan(true);
-    try {
-      const updatedDays = activeWorkoutPlan.days.map((d, dIdx) => {
-        if (dIdx !== safeDayIdx) return d;
-        const updatedExercises = d.exercises.map((ex, eIdx) =>
-          eIdx === swapExerciseIndex
-            ? {
-                ...ex,
-                exerciseId: candidate.exercise.id,
-                name: candidate.exercise.name,
-                muscleGroup: candidate.exercise.muscleGroup,
-                movementPattern: candidate.movementPattern,
-                sets: candidate.suggestedSets,
-                reps: candidate.suggestedReps,
-                restSec: candidate.suggestedRestSec,
-                ...(candidate.exercise.clipId ? { videoSource: 'calotrix_3d' as const } : {}),
-              }
-            : ex
-        );
-        return { ...d, exercises: updatedExercises };
-      });
-      await saveWorkoutPlan({ ...activeWorkoutPlan, days: updatedDays }, activeWorkoutPlan.id);
-      setSwapExerciseIndex(null);
-      showToast(`Swapped to ${candidate.exercise.name}`, 'success');
-    } catch {
-      showToast('Could not update active workout plan.', 'error');
-    } finally {
-      setSwappingPlan(false);
-    }
-  };
+  }, [selectedHistoryExercise, analytics.exerciseNames]);
 
-  const handleOpenDeloadPreview = () => {
-    if (!activeWorkoutPlan) return;
-    const deloadedDays = buildDeloadAdjustedDays(activeWorkoutPlan.days);
-    const qualityReport = validateWorkoutPlanQuality(deloadedDays, {
-      experienceMode: activeExperienceMode,
-      equipmentProfile: activeEquipmentProfile,
-      injuries: profile?.injuries,
+  const weekStrip = useMemo(() => {
+    const monday = getMondayWeekKey(todayDateIso(profile?.timezone));
+    const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const base = new Date(`${monday}T12:00:00Z`);
+    const today = todayDateIso(profile?.timezone);
+    const completedDates = new Set(workoutSessions.map((s) => s.sessionDate));
+    return labels.map((lbl, idx) => {
+      const d = new Date(base);
+      d.setUTCDate(base.getUTCDate() + idx);
+      const iso = d.toISOString().slice(0, 10);
+      return {
+        label: lbl,
+        iso,
+        done: completedDates.has(iso),
+        isToday: iso === today,
+      };
     });
-    openPlanBuilder({
-      ...activeWorkoutPlan,
-      title: activeWorkoutPlan.title.includes('Deload')
-        ? activeWorkoutPlan.title
-        : `${activeWorkoutPlan.title} · Deload`,
-      days: deloadedDays,
-      intelligenceMeta: {
-        experienceMode: activeExperienceMode,
-        equipmentProfile: activeEquipmentProfile,
-        periodizationModel: '1-Week Active Recovery & Deload Microcycle',
-        deloadRecommended: true,
-        deloadNote: progressionAnalysis.deloadStatus.protocolSummary,
-        qualityReport,
-      },
-    });
-  };
-
-  const onboardingGoalLabel = FITNESS_GOAL_META[profile?.goal || 'maintain']?.label || 'Maintain Weight';
-  const onboardingStyleLabel =
-    TRAINING_TYPE_META[profile?.trainingType || 'strength']?.label || 'Gym / Weights';
-  const onboardingDays = profile?.trainingDaysPerWeek ?? 4;
-  const onboardingDuration = profile?.workoutDurationMin ?? 45;
+  }, [workoutSessions, profile?.timezone]);
 
   const filteredExercises = useMemo(
     () =>
       searchAndFilterExercises(allExercises, {
         query: libSearch,
         category: muscleFilter,
-        targetMuscle: targetMuscleFilter,
         difficulty: difficultyFilter,
         equipmentGroup: equipmentFilter,
-        verifiedOnly: verified3dOnly,
       }),
-    [allExercises, libSearch, muscleFilter, targetMuscleFilter, difficultyFilter, equipmentFilter, verified3dOnly]
+    [allExercises, libSearch, muscleFilter, difficultyFilter, equipmentFilter]
   );
 
-  useEffect(() => {
-    setVisibleLimit(30);
-  }, [libSearch, muscleFilter, targetMuscleFilter, difficultyFilter, equipmentFilter, verified3dOnly]);
-
-  const handleActivatePlan = async (plan: WorkoutPlan) => {
-    if (!firebaseUser) return;
-    await Promise.all(
-      workoutPlans
-        .filter((p) => !p.isTemplate && p.ownerId === firebaseUser.uid && p.id !== plan.id && p.status === 'active')
-        .map((p) => saveWorkoutPlan({ ...p, status: 'draft' }, p.id))
-    );
-    await saveWorkoutPlan({ ...plan, status: 'active' }, plan.id);
-    setSelectedPlanDayIndex(0);
-    showToast(`Activated "${plan.title}"`, 'success');
+  const handleOpenPlayerForPlan = (plan: WorkoutPlan, dayIndex = 0) => {
+    setSelectedPlanDayIndex(dayIndex);
+    try {
+      if (firebaseUser) {
+        localStorage.setItem(`calotrix_selected_workout_plan_${firebaseUser.uid}`, plan.id);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setCurrentView('client_workout_player');
   };
 
-  const maxWeeklyTrendVol = Math.max(
-    1,
-    ...progressionAnalysis.volumeTrends.map((t) => t.totalVolumeKg)
-  );
+  const handleOpenCreateSheet = () => {
+    setCreateMode('choice');
+    setManualTitle('My Workout Plan');
+    setCreateSheetOpen(true);
+  };
+
+  const handleGenerateAiPlan = async () => {
+    if (!firebaseUser) return;
+    setAiGenerating(true);
+    try {
+      const mappedGoal = aiGoal === 'strength' ? 'build_muscle' : aiGoal;
+      const progressSnapshot = buildWorkoutProgressSnapshot({
+        profile: profile || null,
+        activeWorkoutPlan: displayedPlan,
+        workoutPlans,
+        workoutSessions,
+        progressLogs: [],
+        weeklyCheckIns: [],
+        mealLogs: [],
+        checkMode: 'initial',
+      });
+      const generated = await generateWorkoutPlanWithAI({
+        goal: mappedGoal,
+        progressRate: profile?.progressRate || 'moderate',
+        activityLevel: profile?.activityLevel || 'moderately_active',
+        trainingType: aiGoal === 'strength' ? 'strength' : profile?.trainingType || 'strength',
+        trainingDaysPerWeek: aiDaysPerWeek,
+        workoutDurationMin: profile?.workoutDurationMin || 45,
+        weightKg: profile?.weightKg || 70,
+        heightCm: profile?.heightCm || 170,
+        bodyFatPct: profile?.bodyFatPct,
+        trainingPlace: aiEquipment === 'full_gym' ? 'Gym' : aiEquipment === 'home_dumbbells' ? 'Home' : 'Home',
+        injuries: profile?.injuries,
+        experienceLevel: aiExperience,
+        equipmentProfile: aiEquipment,
+        naturalLanguagePrompt: [
+          aiGoal === 'strength' ? 'Focus on compound strength progression.' : '',
+          aiPreferenceText.trim(),
+        ]
+          .filter(Boolean)
+          .join(' '),
+        progressContext: progressSnapshot,
+      });
+
+      const cleanDays = stripVideoFieldsFromDays(generated.days);
+      // Mark other personal plans as draft, never touching coach-assigned plans
+      for (const p of personalWorkoutPlans) {
+        if (p.status === 'active') {
+          await saveWorkoutPlan({ ...p, status: 'draft' }, p.id);
+        }
+      }
+      const newPlanId = await saveWorkoutPlan({
+        ownerId: firebaseUser.uid,
+        title: generated.title || `${GOAL_CHOICES.find((g) => g.id === aiGoal)?.tag || 'Custom'} ${aiDaysPerWeek}-Day Plan`,
+        goalTag: GOAL_CHOICES.find((g) => g.id === aiGoal)?.tag || generated.goalTag,
+        level: aiExperience[0].toUpperCase() + aiExperience.slice(1),
+        weeksCount: generated.weeksCount || 4,
+        folder: 'AI Plans',
+        isTemplate: false,
+        status: 'active',
+        days: cleanDays,
+      });
+
+      setCreateSheetOpen(false);
+      setPlanSource('personal');
+      setSelectedPlanDayIndex(0);
+      showToast('AI workout plan created! Review or customize any exercise.', 'success');
+
+      openPlanBuilder({
+        id: newPlanId,
+        ownerId: firebaseUser.uid,
+        title: generated.title,
+        goalTag: GOAL_CHOICES.find((g) => g.id === aiGoal)?.tag || generated.goalTag,
+        level: aiExperience[0].toUpperCase() + aiExperience.slice(1),
+        weeksCount: generated.weeksCount || 4,
+        folder: 'AI Plans',
+        isTemplate: false,
+        status: 'active',
+        days: cleanDays,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not generate AI workout plan.', 'error');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleStartManualPlan = () => {
+    if (!firebaseUser) return;
+    setCreateSheetOpen(false);
+    openPlanBuilder({
+      id: '',
+      ownerId: firebaseUser.uid,
+      title: manualTitle.trim() || 'My Custom Split',
+      goalTag: 'Custom',
+      level: 'Intermediate',
+      weeksCount: 4,
+      folder: 'Personal Plans',
+      isTemplate: false,
+      status: 'active',
+      days: [
+        {
+          dayIndex: 0,
+          label: 'Day 1 · Push',
+          focus: 'Chest, Shoulders & Triceps',
+          durationMin: 45,
+          exercises: [],
+        },
+      ],
+    });
+  };
+
+  const handleActivatePersonalPlan = async (plan: WorkoutPlan) => {
+    try {
+      for (const p of personalWorkoutPlans) {
+        if (p.id !== plan.id && p.status === 'active') {
+          await saveWorkoutPlan({ ...p, status: 'draft' }, p.id);
+        }
+      }
+      await saveWorkoutPlan({ ...plan, status: 'active' }, plan.id);
+      setPlanSource('personal');
+      setSelectedPlanDayIndex(0);
+      showToast(`Activated "${plan.title}"`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to activate plan.', 'error');
+    }
+  };
+
+  const handleDuplicatePersonalPlan = async (plan: WorkoutPlan) => {
+    if (!firebaseUser) return;
+    try {
+      await saveWorkoutPlan({
+        ownerId: firebaseUser.uid,
+        title: `${plan.title} (Copy)`,
+        goalTag: plan.goalTag,
+        level: plan.level,
+        weeksCount: plan.weeksCount,
+        folder: 'Personal Plans',
+        isTemplate: false,
+        status: 'draft',
+        days: stripVideoFieldsFromDays(plan.days),
+      });
+      showToast('Plan duplicated to Personal Plans.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not duplicate plan.', 'error');
+    }
+  };
+
+  const handleConfirmDeletePersonalPlan = async () => {
+    if (!deletingPlanId) return;
+    try {
+      await deleteWorkoutPlan(deletingPlanId);
+      setDeletingPlanId(null);
+      showToast('Workout plan deleted.', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete plan.', 'error');
+    }
+  };
+
+  const targetWeeklyFreq = displayedPlan?.days?.length || profile?.trainingDaysPerWeek || 4;
 
   return (
-    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
-      <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="font-display text-headline-lg min-w-0 flex-1 truncate">Workout</h1>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => openAiAssistant({ topic: 'workout' })}
-              aria-label="Ask AI workout coach"
-              className="min-h-[44px] px-2.5 sm:px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              <Icon name="psychology" className="text-[18px] shrink-0" />
-              <span>AI</span>
-              <span className="hidden min-[380px]:inline">Coach</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!canCreatePlans && limits.freePlanCount !== null) {
-                  showToast('Plan limit reached.', 'error');
-                  return;
-                }
-                openPlanBuilder(null);
-              }}
-              className="min-h-[44px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              <Icon name="add" className="text-[18px] shrink-0" />
-              <span>Build</span>
-            </button>
-          </div>
+    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background pb-28">
+      <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between gap-2">
+        <div>
+          <h1 className="font-headline text-display-md">Workout</h1>
+          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+            Plan, track sets & measure strength
+          </p>
         </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setLibraryOpen(true)}
+            aria-label="Exercise catalog"
+            className="min-h-[40px] px-2.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold flex items-center gap-1"
+          >
+            <Icon name="menu_book" className="text-[17px]" />
+            <span>Exercises</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenCreateSheet}
+            className="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold flex items-center gap-1"
+          >
+            <span>+ Create Workout Plan</span>
+          </button>
+        </div>
+      </header>
 
+      <div className="px-page-margin mb-3">
         <div className="grid grid-cols-3 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
-          {[
-            { id: 'today', label: 'Today' },
-            { id: 'plans', label: 'My plans' },
-            { id: 'library', label: 'Library' },
-          ].map((t) => (
+          {(['today', 'plans', 'progress'] as const).map((t) => (
             <button
-              key={t.id}
+              key={t}
               type="button"
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`min-h-[40px] py-2 px-2 rounded-sm text-label-md font-semibold whitespace-nowrap truncate ${
-                tab === t.id
+              onClick={() => setTab(t)}
+              className={`min-h-[40px] rounded-sm text-label-md font-semibold capitalize transition ${
+                tab === t
                   ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                   : 'text-light-text-secondary dark:text-dark-text-secondary'
               }`}
             >
-              {t.label}
+              {t}
             </button>
           ))}
         </div>
-      </header>
+      </div>
 
-      <main className="px-page-margin pb-28 flex-1 flex flex-col gap-4">
-        {pendingSyncCount > 0 && (
-          <div className="rounded-md bg-light-warning/15 dark:bg-dark-warning/15 border border-light-warning/35 dark:border-dark-warning/35 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-label-sm font-semibold text-light-warning dark:text-dark-warning">
-              {pendingSyncCount} workout{pendingSyncCount === 1 ? '' : 's'} pending sync
-            </span>
-          </div>
-        )}
-        {tab === 'today' && (
-          <>
-            <div className="grid grid-cols-7 gap-1 min-[390px]:gap-1.5">
-              {weekStrip.map((d) => (
+      {/* TAB 1: TODAY */}
+      {tab === 'today' && (
+        <main className="px-page-margin flex flex-col gap-4">
+          {/* 7-day completion strip */}
+          <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 grid grid-cols-7 gap-1 text-center">
+            {weekStrip.map((d) => (
+              <div key={d.iso} className="flex flex-col items-center gap-1">
+                <span className="text-[11px] font-medium text-light-text-secondary dark:text-dark-text-secondary">
+                  {d.label}
+                </span>
                 <div
-                  key={d.iso}
-                  className={`min-w-0 py-2 rounded-md border flex flex-col items-center gap-1 ${
-                    d.iso === todayIso
-                      ? 'border-light-primary dark:border-dark-primary bg-light-surface dark:bg-dark-surface'
-                      : 'border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface'
+                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold ${
+                    d.done
+                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                      : d.isToday
+                        ? 'border-2 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text'
+                        : 'bg-light-background dark:bg-dark-background text-light-text-secondary dark:text-dark-text-secondary'
                   }`}
                 >
-                  <span className="text-[11px] leading-tight text-light-text-secondary dark:text-dark-text-secondary truncate">
-                    {d.dayShort}
-                  </span>
-                  <span className="font-headline text-label-md tabular-nums">{d.dateNum}</span>
-                  <span
-                    className={`w-2 h-2 rounded-sm ${
-                      d.done ? 'bg-light-success dark:bg-dark-success' : 'bg-light-border dark:bg-dark-border'
-                    }`}
-                  />
+                  {d.done ? '✓' : d.iso.slice(-2)}
                 </div>
-              ))}
-            </div>
-
-            <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-x-2 gap-y-1 flex-wrap">
-                <span className="text-label-sm font-semibold uppercase tracking-wider text-light-text-secondary dark:text-dark-text-secondary">
-                  Training experience mode
-                </span>
-                <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text tabular-nums whitespace-nowrap">
-                  {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].setsPerExerciseRange[0]}–
-                  {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].setsPerExerciseRange[1]} sets · RPE{' '}
-                  {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].rpeRange[0]}–
-                  {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].rpeRange[1]}
-                </span>
               </div>
-              <div className="grid grid-cols-2 min-[420px]:grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
-                {(['beginner', 'intermediate', 'advanced', 'custom'] as WorkoutExperienceLevel[]).map(
-                  (lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      onClick={async () => {
-                        if (!firebaseUser || profile?.experienceLevel === lvl) return;
-                        await updateUserProfile(firebaseUser.uid, { experienceLevel: lvl });
-                        showToast(
-                          `Switched default training mode to ${EXPERIENCE_PROGRAMMING_PROFILES[lvl].label}`,
-                          'success'
-                        );
-                      }}
-                      className={`min-h-[38px] px-2 rounded-sm text-label-sm font-semibold whitespace-nowrap truncate ${
-                        activeExperienceMode === lvl
-                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                          : 'text-light-text-secondary dark:text-dark-text-secondary'
+            ))}
+          </div>
+
+          {/* Switcher if user has both Coach Plan and Personal Plan */}
+          {coachWorkoutPlan && activePersonalWorkoutPlan && (
+            <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanSource('coach');
+                  setSelectedPlanDayIndex(0);
+                }}
+                className={`min-h-[38px] rounded-sm text-label-sm font-semibold ${
+                  planSource === 'coach'
+                    ? 'bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text'
+                    : 'text-light-text-secondary dark:text-dark-text-secondary'
+                }`}
+              >
+                Coach Assigned
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanSource('personal');
+                  setSelectedPlanDayIndex(0);
+                }}
+                className={`min-h-[38px] rounded-sm text-label-sm font-semibold ${
+                  planSource === 'personal'
+                    ? 'bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text'
+                    : 'text-light-text-secondary dark:text-dark-text-secondary'
+                }`}
+              >
+                My Personal Plan
+              </button>
+            </div>
+          )}
+
+          {!displayedPlan ? (
+            <EmptyState
+              icon="fitness_center"
+              title="No workout plan yet"
+              description="Generate a custom split with AI in seconds or build your own days and exercises."
+              actionLabel="+ Create Workout Plan"
+              onAction={handleOpenCreateSheet}
+            />
+          ) : (
+            <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                        isDisplayingCoachPlan
+                          ? 'bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text'
+                          : 'bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
                       }`}
                     >
-                      {EXPERIENCE_PROGRAMMING_PROFILES[lvl].label}
-                    </button>
-                  )
-                )}
-              </div>
-              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].summary}{' '}
-                {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].recoveryGuidance}
-              </p>
-            </section>
-
-            {(() => {
-              const pendingAdaptive = weeklySummaries.find(
-                (w) => w.approvalStatus === 'pending' && w.proposedWorkoutPlanId
-              );
-              if (!pendingAdaptive) return null;
-              return (
-                <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary/50 dark:border-dark-primary/50 p-3.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text">
-                      Weekly adaptive workout draft ready ({pendingAdaptive.workoutAdaptation.targetDaysPerWeek}d/wk)
-                    </p>
-                    <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
-                      Your active workout plan stays unchanged until approved.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setCurrentView('client_progress')}
-                    className="px-3 py-1.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
-                  >
-                    Review
-                  </button>
-                </section>
-              );
-            })()}
-
-            {progressionAnalysis.deloadStatus.recommended && activeWorkoutPlan && (
-              <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-warning/60 dark:border-dark-warning/60 p-4 flex flex-col gap-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="text-label-sm font-semibold text-light-warning dark:text-dark-warning uppercase tracking-wider">
-                      {progressionAnalysis.deloadStatus.urgency === 'strongly_recommended'
-                        ? 'Deload strongly recommended'
-                        : 'Deload check'}
+                      {isDisplayingCoachPlan ? 'Assigned by Coach' : 'Personal Plan'}
                     </span>
-                    <p className="text-body-md font-medium mt-0.5">
-                      {progressionAnalysis.deloadStatus.reason}
-                    </p>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-                      {progressionAnalysis.deloadStatus.protocolSummary}
-                    </p>
-                  </div>
-                </div>
-                {activeWorkoutPlan.ownerId === firebaseUser?.uid && (
-                  <button
-                    type="button"
-                    onClick={handleOpenDeloadPreview}
-                    className="self-start min-h-[38px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold"
-                  >
-                    Review deload week in builder
-                  </button>
-                )}
-              </section>
-            )}
-
-            {!activeWorkoutPlan ? (
-              <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-primary/50 dark:border-dark-primary/50 p-5 flex flex-col gap-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                      Personalized AI Workout · Week {weeklyPlanStatus.weekNumber}
-                    </span>
-                    <h2 className="font-display text-headline-lg mt-1">
-                      {autoGeneratingWorkoutPlan
-                        ? `Preparing your ${onboardingStyleLabel} plan...`
-                        : `${onboardingStyleLabel} · 1-Week Plan`}
-                    </h2>
-                    <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-1">
-                      {autoGeneratingWorkoutPlan
-                        ? `Building your Mon–Sun schedule (${onboardingGoalLabel} · ${onboardingDays}×/wk · ${onboardingDuration} min)...`
-                        : `Mon–Sun schedule (${onboardingGoalLabel} · ${onboardingDays}×/wk · ${onboardingDuration} min) prepares automatically and checks every Sunday.`}
-                    </p>
-                  </div>
-                  <div className="w-12 h-12 rounded-md bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center justify-center shrink-0">
-                    {autoGeneratingWorkoutPlan ? (
-                      <span className="w-5 h-5 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                    ) : (
-                      <Icon name="auto_awesome" className="text-[26px]" />
+                    {displayedPlan.goalTag && (
+                      <span className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                        {displayedPlan.goalTag}
+                      </span>
                     )}
                   </div>
+                  <h2 className="font-headline text-headline-md mt-1 truncate">{displayedPlan.title}</h2>
                 </div>
+                {!isDisplayingCoachPlan && (
+                  <button
+                    type="button"
+                    onClick={() => openPlanBuilder(displayedPlan)}
+                    className="min-h-[36px] px-3 rounded-md border border-light-border dark:border-dark-border text-label-sm font-semibold shrink-0 flex items-center gap-1"
+                  >
+                    <Icon name="edit" className="text-[15px]" />
+                    <span>Edit</span>
+                  </button>
+                )}
+              </div>
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openPlanBuilder(null)}
-                    className="flex-1 min-h-[42px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-                  >
-                    Open Smart Builder
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCurrentView('client_workout_player')}
-                    className="flex-1 min-h-[42px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-                  >
-                    Quick Upper Push
-                  </button>
+              {/* Day switcher pills */}
+              {displayedPlan.days.length > 0 && (
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {displayedPlan.days.map((d, idx) => (
+                    <button
+                      key={`${d.label}-${idx}`}
+                      type="button"
+                      onClick={() => setSelectedPlanDayIndex(idx)}
+                      className={`min-h-[38px] px-3 rounded-md text-label-sm font-semibold whitespace-nowrap border transition ${
+                        idx === safeDayIndex
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
+                          : 'bg-light-background dark:bg-dark-background border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
                 </div>
-              </section>
-            ) : (
-              <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <span className="block truncate text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                      {activeWorkoutPlan.title}
+              )}
+
+              {activeDay ? (
+                <>
+                  <div className="flex items-center justify-between text-label-sm text-light-text-secondary dark:text-dark-text-secondary pt-1">
+                    <span className="font-medium">{activeDay.focus || activeDay.label}</span>
+                    <span className="tabular-nums">
+                      {activeDay.exercises.length} exercises · ~{activeDay.durationMin || 45} min
                     </span>
-                    <h2 className="font-display text-headline-lg mt-1">
-                      {todayDay?.label || 'Today'}
-                    </h2>
-                    <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-                      {todayDay
-                        ? `${todayDay.focus} · ${todayDay.exercises.length} exercises · ~${todayDay.estimatedDurationMin || todayDay.durationMin} min`
-                        : 'Ready to train'}
-                    </p>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-                      {experienceModeToDisplayLabel(activeExperienceMode)} · {EQUIPMENT_PROFILE_LABELS[activeEquipmentProfile]}
-                      {todayDay?.sessionRpeTarget ? ` · Target RPE ${todayDay.sessionRpeTarget}` : ''}
+                  </div>
+
+                  {activeDay.exercises.length === 0 ? (
+                    <div className="rounded-md bg-light-background dark:bg-dark-background p-3 text-body-sm text-light-text-secondary dark:text-dark-text-secondary">
+                      No exercises added to this day yet.
+                      {!isDisplayingCoachPlan && (
+                        <button
+                          type="button"
+                          onClick={() => openPlanBuilder(displayedPlan)}
+                          className="ml-2 font-semibold text-light-primary-text dark:text-dark-primary-text underline"
+                        >
+                          Add exercises
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col divide-y divide-light-border dark:divide-dark-border rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border">
+                      {activeDay.exercises.map((ex, i) => {
+                        const libMatch = allExercises.find(
+                          (item) =>
+                            (ex.exerciseId && item.id === ex.exerciseId) ||
+                            item.name.toLowerCase() === ex.name.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={`${ex.name}-${i}`}
+                            type="button"
+                            onClick={() => {
+                              if (libMatch) {
+                                setSelectedExercise(libMatch);
+                                setCurrentView('client_exercise_detail');
+                              } else {
+                                showToast(`${ex.name} · ${ex.sets} sets × ${ex.reps}`, 'info');
+                              }
+                            }}
+                            className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left min-h-[52px]"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-body-md font-medium truncate">{ex.name}</p>
+                              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                                {ex.muscleGroup}
+                                {ex.targetWeightKg ? ` · Target ${ex.targetWeightKg} kg` : ''}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="text-label-md font-semibold tabular-nums">
+                                {ex.sets} × {ex.reps}
+                              </p>
+                              <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                                {ex.restSec}s rest
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPlayerForPlan(displayedPlan, safeDayIndex)}
+                    className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-title-md flex items-center justify-center gap-2 mt-1"
+                  >
+                    <Icon name="play_arrow" />
+                    <span>{hasMatchingDraft ? 'Resume Workout' : 'Start Workout'}</span>
+                  </button>
+                </>
+              ) : (
+                <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  This plan has no workout days configured yet.
+                </p>
+              )}
+            </section>
+          )}
+
+          {/* Compact Recent History preview */}
+          {analytics.sortedSessions.length > 0 && (
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md">Recent workouts</h2>
+                <button
+                  type="button"
+                  onClick={() => setTab('progress')}
+                  className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text min-h-[36px]"
+                >
+                  View Progress →
+                </button>
+              </div>
+              {analytics.sortedSessions.slice(0, 3).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setExpandedSessionId(s.id);
+                    setTab('progress');
+                  }}
+                  className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex items-center justify-between text-left"
+                >
+                  <div className="min-w-0">
+                    <p className="text-body-md font-semibold truncate">{s.title}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                      {s.sessionDate} · {Math.max(1, Math.round((s.durationSec || 0) / 60))} min
                     </p>
                   </div>
-                  {activeWorkoutPlan.ownerId === firebaseUser?.uid && (
-                    <button
-                      type="button"
-                      onClick={() => openPlanBuilder(activeWorkoutPlan)}
-                      className="min-h-[40px] px-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                    >
-                      <Icon name="tune" className="text-[16px]" />
-                      <span>Edit</span>
-                    </button>
-                  )}
-                </div>
+                  <div className="text-right shrink-0 tabular-nums">
+                    <p className="text-label-md font-semibold">{Math.round(s.totalVolumeKg)} kg</p>
+                    {s.prsCount > 0 && (
+                      <p className="text-[11px] font-semibold text-light-primary-text dark:text-dark-primary-text">
+                        {s.prsCount} PR{s.prsCount > 1 ? 's' : ''}
+                      </p>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </section>
+          )}
+        </main>
+      )}
 
-                {activeWorkoutPlan.intelligenceMeta?.adaptationNote && (
-                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary bg-light-surface-raised dark:bg-dark-surface-raised rounded-md px-3 py-2 border border-light-border dark:border-dark-border">
-                    {activeWorkoutPlan.intelligenceMeta.adaptationNote}
+      {/* TAB 2: PLANS (Coach-assigned vs Personal separation) */}
+      {tab === 'plans' && (
+        <main className="px-page-margin flex flex-col gap-5">
+          {coachWorkoutPlan && (
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline text-title-md">Coach-Assigned Plan</h2>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text flex items-center gap-1">
+                  <Icon name="lock" className="text-[12px]" />
+                  Coach Controlled
+                </span>
+              </div>
+              <div className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-primary/40 dark:border-dark-primary/40 p-4 flex flex-col gap-3">
+                <div>
+                  <h3 className="font-headline text-headline-md">{coachWorkoutPlan.title}</h3>
+                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                    {coachWorkoutPlan.days.length} days · {coachWorkoutPlan.weeksCount} weeks
+                    {coachWorkoutPlan.goalTag ? ` · ${coachWorkoutPlan.goalTag}` : ''}
                   </p>
-                )}
+                </div>
+                <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  Your coach prescribes this plan. Start any day to record your actual reps and weights — your workout history stays intact even when your coach updates the plan.
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {coachWorkoutPlan.days.map((d, idx) => (
+                    <button
+                      key={`${d.label}-${idx}`}
+                      type="button"
+                      onClick={() => handleOpenPlayerForPlan(coachWorkoutPlan, idx)}
+                      className="min-h-[38px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                    >
+                      Start {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
 
-                {activeWorkoutPlan.days.length > 1 && (
-                  <div className="flex gap-1.5 overflow-x-auto pb-1">
-                    {activeWorkoutPlan.days.map((d, idx) => (
+          <section className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-md">My Personal Plans</h2>
+              <button
+                type="button"
+                onClick={handleOpenCreateSheet}
+                className="min-h-[36px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+              >
+                + New Plan
+              </button>
+            </div>
+
+            {personalWorkoutPlans.length === 0 ? (
+              <EmptyState
+                icon="edit_note"
+                title="No personal plans yet"
+                description="Create your own split with AI or build every day manually."
+                actionLabel="+ Create Workout Plan"
+                onAction={handleOpenCreateSheet}
+              />
+            ) : (
+              personalWorkoutPlans.map((plan) => {
+                const isActive = plan.status === 'active';
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-xl bg-light-surface dark:bg-dark-surface border p-4 flex flex-col gap-3 ${
+                      isActive
+                        ? 'border-light-primary dark:border-dark-primary'
+                        : 'border-light-border dark:border-dark-border'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-headline text-title-md truncate">{plan.title}</h3>
+                          {isActive && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                          {plan.days.length} days · {plan.weeksCount} wks
+                          {plan.goalTag ? ` · ${plan.goalTag}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
                       <button
-                        key={`${d.label}-${idx}`}
                         type="button"
-                        onClick={() => {
-                          setSelectedPlanDayIndex(idx);
-                          setSwapExerciseIndex(null);
-                        }}
-                        className={`px-3 py-1.5 rounded-md text-label-sm font-semibold border whitespace-nowrap ${
-                          safeDayIdx === idx
+                        onClick={() => handleOpenPlayerForPlan(plan, 0)}
+                        className="min-h-[40px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold flex items-center gap-1"
+                      >
+                        <Icon name="play_arrow" className="text-[16px]" />
+                        <span>Start</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openPlanBuilder(plan)}
+                        className="min-h-[40px] px-3 rounded-md border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                      >
+                        Edit
+                      </button>
+                      {!isActive && (
+                        <button
+                          type="button"
+                          onClick={() => handleActivatePersonalPlan(plan)}
+                          className="min-h-[40px] px-3 rounded-md border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                        >
+                          Set Active
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicatePersonalPlan(plan)}
+                        className="min-h-[40px] px-3 rounded-md border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                      >
+                        Duplicate
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingPlanId(plan.id)}
+                        className="min-h-[40px] px-3 rounded-md border border-light-border dark:border-dark-border text-light-error dark:text-dark-error text-label-sm font-semibold"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+        </main>
+      )}
+
+      {/* TAB 3: PROGRESS & HISTORY */}
+      {tab === 'progress' && (
+        <main className="px-page-margin flex flex-col gap-5">
+          {/* Top Summary Metrics */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Total Workouts
+              </p>
+              <p className="font-headline text-headline-lg tabular-nums mt-0.5">
+                {analytics.totalWorkouts}
+              </p>
+            </div>
+            <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                This Week
+              </p>
+              <p className="font-headline text-headline-lg tabular-nums mt-0.5">
+                {analytics.thisWeekCount} / {targetWeeklyFreq}
+              </p>
+            </div>
+            <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Consistency (4 wks)
+              </p>
+              <p className="font-headline text-headline-lg tabular-nums mt-0.5">
+                {analytics.consistencyPct}%
+              </p>
+              <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                {analytics.activeWeeksCount} of 4 active weeks
+              </p>
+            </div>
+            <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5">
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                Tracked PRs
+              </p>
+              <p className="font-headline text-headline-lg tabular-nums mt-0.5">
+                {analytics.personalRecords.length}
+              </p>
+              <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                Exercises with bests
+              </p>
+            </div>
+          </div>
+
+          {analytics.totalWorkouts === 0 ? (
+            <EmptyState
+              icon="trending_up"
+              title="No completed workouts yet"
+              description="Complete a workout to track your strength PRs, weekly frequency, and session history."
+              actionLabel="Go to Today"
+              onAction={() => setTab('today')}
+            />
+          ) : (
+            <>
+              {/* Personal Records */}
+              {analytics.personalRecords.length > 0 && (
+                <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2.5">
+                  <h2 className="font-headline text-title-md">Personal Records (PRs)</h2>
+                  <div className="flex flex-col divide-y divide-light-border dark:divide-dark-border">
+                    {analytics.personalRecords.slice(0, 8).map((pr) => (
+                      <div key={pr.name} className="py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-body-md font-medium truncate">{pr.name}</p>
+                          <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                            {pr.date}
+                          </p>
+                        </div>
+                        <span className="text-label-md font-semibold text-light-primary-text dark:text-dark-primary-text tabular-nums shrink-0">
+                          {pr.weightKg > 0 ? `${pr.weightKg} kg × ${pr.reps}` : `${pr.reps} reps`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Exercise-Wise History */}
+              {analytics.exerciseNames.length > 0 && (
+                <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-headline text-title-md">Exercise History</h2>
+                  </div>
+                  <select
+                    value={selectedHistoryExercise}
+                    onChange={(e) => setSelectedHistoryExercise(e.target.value)}
+                    aria-label="Select exercise for history"
+                    className="w-full min-h-[44px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-md"
+                  >
+                    {analytics.exerciseNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex flex-col divide-y divide-light-border dark:divide-dark-border">
+                    {(analytics.exerciseHistoryMap.get(selectedHistoryExercise) || []).map((entry) => (
+                      <div key={`${entry.sessionId}-${entry.date}`} className="py-2.5 flex flex-col gap-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-label-md font-semibold tabular-nums">{entry.date}</span>
+                          <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text tabular-nums">
+                            Best:{' '}
+                            {entry.bestWeightKg > 0
+                              ? `${entry.bestWeightKg} kg × ${entry.bestReps}`
+                              : `${entry.bestReps} reps`}
+                          </span>
+                        </div>
+                        <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                          {entry.setsSummary}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Workout History */}
+              <section className="flex flex-col gap-2.5">
+                <h2 className="font-headline text-title-md">Workout History</h2>
+                {analytics.sortedSessions.map((s) => {
+                  const isExpanded = expandedSessionId === s.id;
+                  const completedSetsCount = s.exercises.reduce(
+                    (sum, ex) => sum + ex.sets.filter((st) => st.completed).length,
+                    0
+                  );
+                  return (
+                    <div
+                      key={s.id}
+                      className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setExpandedSessionId(isExpanded ? null : s.id)}
+                        className="w-full p-3.5 flex items-center justify-between gap-2 text-left min-h-[60px]"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-headline text-title-md truncate">{s.title}</p>
+                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                            {s.sessionDate} · {Math.max(1, Math.round((s.durationSec || 0) / 60))} min ·{' '}
+                            {completedSetsCount} sets
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="text-right tabular-nums">
+                            <p className="text-label-md font-semibold">{Math.round(s.totalVolumeKg)} kg</p>
+                            {s.prsCount > 0 && (
+                              <p className="text-[11px] font-semibold text-light-primary-text dark:text-dark-primary-text">
+                                {s.prsCount} PR{s.prsCount > 1 ? 's' : ''}
+                              </p>
+                            )}
+                          </div>
+                          <Icon name={isExpanded ? 'expand_less' : 'expand_more'} />
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="px-3.5 pb-3.5 pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-2.5 bg-light-background/50 dark:bg-dark-background/50">
+                          {s.exercises.map((ex, ei) => (
+                            <div key={`${ex.name}-${ei}`} className="flex flex-col gap-1">
+                              <p className="text-body-md font-semibold">{ex.name}</p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {ex.sets.map((st, si) => (
+                                  <span
+                                    key={si}
+                                    className={`text-[11px] px-2 py-1 rounded-sm tabular-nums ${
+                                      st.completed
+                                        ? 'bg-light-primary/15 dark:bg-dark-primary/15 text-light-primary-text dark:text-dark-primary-text font-medium'
+                                        : 'bg-light-surface dark:bg-dark-surface text-light-text-secondary dark:text-dark-text-secondary'
+                                    }`}
+                                  >
+                                    S{st.setNumber}: {st.reps} reps
+                                    {st.weightKg > 0 ? ` · ${st.weightKg} kg` : ''}
+                                    {st.completed ? ' ✓' : ''}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                          {s.notes && (
+                            <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary italic">
+                              Notes: {s.notes}
+                            </p>
+                          )}
+                          {s.trainerComment && (
+                            <div className="rounded-md bg-light-primary/10 dark:bg-dark-primary/10 p-2.5 text-body-sm">
+                              <span className="font-semibold">Coach feedback:</span> {s.trainerComment}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+            </>
+          )}
+        </main>
+      )}
+
+      {/* CREATE WORKOUT PLAN BOTTOM SHEET */}
+      {createSheetOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-[460px] rounded-t-2xl sm:rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md">
+                {createMode === 'choice'
+                  ? 'Create Workout Plan'
+                  : createMode === 'ai'
+                    ? 'AI Workout Planner'
+                    : 'Manual Workout Plan'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCreateSheetOpen(false)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full bg-light-background dark:bg-dark-background flex items-center justify-center"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+
+            {createMode === 'choice' && (
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  onClick={() => setCreateMode('ai')}
+                  className="w-full p-4 rounded-xl border border-light-primary dark:border-dark-primary bg-light-primary/10 dark:bg-dark-primary/10 text-left flex items-start gap-3"
+                >
+                  <Icon
+                    name="auto_awesome"
+                    className="text-light-primary-text dark:text-dark-primary-text mt-0.5"
+                  />
+                  <div>
+                    <p className="font-headline text-title-md">Generate with AI</p>
+                    <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                      Pick your goal, equipment, and workout days. Edit every exercise, set, and rep afterward.
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateMode('manual')}
+                  className="w-full p-4 rounded-xl border border-light-border dark:border-dark-border bg-light-background dark:bg-dark-background text-left flex items-start gap-3"
+                >
+                  <Icon name="edit_note" className="mt-0.5" />
+                  <div>
+                    <p className="font-headline text-title-md">Build Manually</p>
+                    <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                      Create any split (Push/Pull/Legs, Chest/Back, or custom days) from scratch.
+                    </p>
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {createMode === 'ai' && (
+              <div className="flex flex-col gap-3.5">
+                <div>
+                  <label className="text-label-sm font-semibold block mb-1.5">Fitness goal</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {GOAL_CHOICES.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setAiGoal(g.id)}
+                        className={`min-h-[40px] px-3 rounded-md border text-label-sm font-semibold ${
+                          aiGoal === g.id
                             ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
-                            : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                            : 'bg-light-background dark:bg-dark-background border-light-border dark:border-dark-border'
                         }`}
                       >
-                        Day {idx + 1}
+                        {g.label}
                       </button>
                     ))}
                   </div>
-                )}
-
-                <ul className="divide-y divide-light-border dark:divide-dark-border">
-                  {(todayDay?.exercises || DEFAULT_DAY_EXERCISES).map((ex, i) => {
-                    const progTip = progressionByExercise.get(ex.name.toLowerCase());
-                    const isSwapping = swapExerciseIndex === i;
-                    return (
-                      <li key={`${ex.name}-${i}`} className="py-3 flex flex-col gap-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-body-md font-medium">{ex.name}</p>
-                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                              {ex.sets} sets × {ex.reps} reps · Rest {ex.restSec}s
-                              {ex.rpeTarget ? ` · RPE ${ex.rpeTarget}` : ''}
-                              {ex.rirTarget !== undefined ? ` · ${ex.rirTarget} RIR` : ''}
-                              {ex.videoUrl ? ' · Video linked' : ''}
-                            </p>
-                            {progTip && (
-                              <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text mt-0.5 tabular-nums">
-                                Next: {progTip.suggestedTarget} ({progTip.actionLabel})
-                              </p>
-                            )}
-                            {ex.whySelected && (
-                              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-                                {ex.whySelected}
-                              </p>
-                            )}
-                            {ex.notes && (
-                              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-                                {ex.notes}
-                              </p>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2.5 shrink-0 pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setSwapExerciseIndex(isSwapping ? null : i)}
-                              className="min-h-[36px] px-2 text-label-sm text-light-text-secondary dark:text-dark-text-secondary hover:text-light-primary-text dark:hover:text-dark-primary-text font-medium whitespace-nowrap"
-                            >
-                              {isSwapping ? 'Close' : 'Swap'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const found =
-                                  allExercises.find(
-                                    (e) =>
-                                      (ex.exerciseId && e.id === ex.exerciseId) ||
-                                      e.name.toLowerCase() === ex.name.toLowerCase()
-                                  ) || allExercises[0];
-                                setSelectedExercise(
-                                  ex.videoUrl ? { ...found, trainerVideoUrl: ex.videoUrl } : found
-                                );
-                                setCurrentView('client_exercise_detail');
-                              }}
-                              className="min-h-[36px] px-2 text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold whitespace-nowrap"
-                            >
-                              Guide
-                            </button>
-                          </div>
-                        </div>
-
-                        {isSwapping && (
-                          <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-label-sm font-semibold">
-                                Smart Substitutes ({EQUIPMENT_PROFILE_LABELS[activeEquipmentProfile]})
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openAiAssistant({
-                                    topic: 'workout',
-                                    contextExerciseName: ex.name,
-                                    contextDayIndex: safeDayIdx,
-                                    initialPrompt: `What exercises can replace ${ex.name}?`,
-                                  })
-                                }
-                                className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-                              >
-                                Ask AI Coach
-                              </button>
-                            </div>
-                            {swapCandidates.length === 0 ? (
-                              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                                No extra substitutes available for current equipment filters — ask AI Coach for custom modifications.
-                              </p>
-                            ) : (
-                              <div className="flex flex-col gap-1.5">
-                                {swapCandidates.map((cand) => (
-                                  <div
-                                    key={cand.exercise.id}
-                                    className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-2.5 flex items-center justify-between gap-2"
-                                  >
-                                    <div className="min-w-0">
-                                      <p className="text-label-md font-medium truncate">
-                                        {cand.exercise.name}
-                                      </p>
-                                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                                        {cand.stimulusMatchLabel} · {cand.exercise.equipment}
-                                      </p>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      disabled={swappingPlan}
-                                      onClick={() => handleApplyInlineSwap(cand)}
-                                      className="min-h-[36px] px-3 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0 whitespace-nowrap"
-                                    >
-                                      Replace
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrentView('client_workout_player')}
-                  className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
-                >
-                  Start workout
-                </button>
-              </section>
-            )}
-
-            {/* Progression, PRs & Volume Trends */}
-            <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
-              <button
-                type="button"
-                onClick={() => setShowProgressionDetails((v) => !v)}
-                className="w-full flex items-center justify-between text-left gap-2"
-              >
-                <div>
-                  <h2 className="font-headline text-title-md">Progression & Readiness</h2>
-                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                    {progressionAnalysis.prHistory.length} tracked lifts ·{' '}
-                    {progressionAnalysis.plateaus.length > 0
-                      ? `${progressionAnalysis.plateaus.length} plateau check`
-                      : 'Progressive overload active'}
-                    {progressionAnalysis.avgRecentRpe
-                      ? ` · Avg RPE ${progressionAnalysis.avgRecentRpe}`
-                      : ''}
-                  </p>
                 </div>
-                <Icon name={showProgressionDetails ? 'expand_less' : 'expand_more'} />
-              </button>
 
-              {showProgressionDetails && (
-                <div className="flex flex-col gap-3 pt-2 border-t border-light-border dark:border-dark-border">
-                  {progressionAnalysis.volumeTrends.length > 0 ? (
-                    <div>
-                      <p className="text-label-sm font-semibold mb-1.5">Weekly training volume</p>
-                      <div className="grid grid-cols-4 gap-2">
-                        {progressionAnalysis.volumeTrends.slice(-4).map((wk) => {
-                          const pct = Math.max(
-                            12,
-                            Math.round((wk.totalVolumeKg / maxWeeklyTrendVol) * 100)
-                          );
-                          return (
-                            <div
-                              key={wk.weekStartIso}
-                              className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-2 flex flex-col gap-1"
-                            >
-                              <div className="h-10 flex items-end">
-                                <div
-                                  style={{ height: `${pct}%` }}
-                                  className="w-full rounded-sm bg-light-primary/80 dark:bg-dark-primary/80"
-                                />
-                              </div>
-                              <p className="text-label-sm font-semibold tabular-nums truncate">
-                                {wk.totalVolumeKg >= 1000
-                                  ? `${(wk.totalVolumeKg / 1000).toFixed(1)}t`
-                                  : `${wk.totalVolumeKg}kg`}
-                              </p>
-                              <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary truncate">
-                                {wk.weekLabel}
-                              </p>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                      Complete your first workout session to unlock automated PR history, weekly volume trends, and progressive overload targets.
-                    </p>
-                  )}
-
-                  {progressionAnalysis.prHistory.length > 0 && (
-                    <div>
-                      <p className="text-label-sm font-semibold mb-1">Personal records (Est. 1RM)</p>
-                      <div className="divide-y divide-light-border dark:divide-dark-border">
-                        {progressionAnalysis.prHistory.slice(0, 4).map((pr) => (
-                          <div
-                            key={pr.exerciseName}
-                            className="py-1.5 flex items-center justify-between text-label-sm gap-2"
-                          >
-                            <span className="truncate font-medium">{pr.exerciseName}</span>
-                            <span className="tabular-nums text-light-text-secondary dark:text-dark-text-secondary shrink-0">
-                              {pr.bestWeightKg > 0
-                                ? `${pr.bestWeightKg} kg × ${pr.bestReps} (E1RM ${pr.estimated1RmKg} kg)`
-                                : `${pr.bestReps} reps`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {progressionAnalysis.plateaus.length > 0 && (
-                    <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-warning/45 dark:border-dark-warning/45 p-2.5 flex flex-col gap-1">
-                      <p className="text-label-sm font-semibold text-light-warning dark:text-dark-warning">
-                        Plateau detection
-                      </p>
-                      {progressionAnalysis.plateaus.map((pl) => (
-                        <p
-                          key={pl.exerciseName}
-                          className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary"
-                        >
-                          {pl.detail} {pl.suggestedFix}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-
-            {workoutSessions.length > 0 && (
-              <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
-                <h2 className="font-headline text-title-md">Recent sessions</h2>
-                {workoutSessions.slice(0, 5).map((s) => (
-                  <div key={s.id} className="flex flex-col gap-1.5 py-2 border-t border-light-border dark:border-dark-border first:border-t-0">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-body-md font-medium">{s.title}</p>
-                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                          {s.sessionDate} · {Math.round(s.durationSec / 60)} min
-                        </p>
-                      </div>
-                      <span className="font-headline text-label-md tabular-nums text-light-success dark:text-dark-success">
-                        {s.totalVolumeKg.toLocaleString()} kg
-                      </span>
-                    </div>
-                    {s.trainerComment && (
-                      <p className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/35 dark:border-dark-primary/35 px-2.5 py-1.5 text-label-sm">
-                        <span className="font-semibold text-light-primary-text dark:text-dark-primary-text">Coach feedback: </span>
-                        {s.trainerComment}
-                      </p>
-                    )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-label-sm font-semibold block mb-1">Experience</label>
+                    <select
+                      value={aiExperience}
+                      onChange={(e) => setAiExperience(e.target.value as WorkoutExperienceLevel)}
+                      className="w-full min-h-[42px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+                    >
+                      <option value="beginner">Beginner</option>
+                      <option value="intermediate">Intermediate</option>
+                      <option value="advanced">Advanced</option>
+                    </select>
                   </div>
-                ))}
-              </section>
+                  <div>
+                    <label className="text-label-sm font-semibold block mb-1">Days / week</label>
+                    <select
+                      value={aiDaysPerWeek}
+                      onChange={(e) => setAiDaysPerWeek(Number(e.target.value))}
+                      className="w-full min-h-[42px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm tabular-nums"
+                    >
+                      {[2, 3, 4, 5, 6].map((n) => (
+                        <option key={n} value={n}>
+                          {n} days / week
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-label-sm font-semibold block mb-1">Available equipment</label>
+                  <select
+                    value={aiEquipment}
+                    onChange={(e) => setAiEquipment(e.target.value as EquipmentProfile)}
+                    className="w-full min-h-[42px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+                  >
+                    <option value="full_gym">Full Gym</option>
+                    <option value="home_dumbbells">Home Dumbbells</option>
+                    <option value="bodyweight">Bodyweight Only</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-label-sm font-semibold block mb-1">
+                    Split or preferences (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={aiPreferenceText}
+                    onChange={(e) => setAiPreferenceText(e.target.value)}
+                    placeholder="e.g., Push Pull Legs, focus on shoulders, 45 min"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setCreateMode('choice')}
+                    className="min-h-[46px] px-4 rounded-md border border-light-border dark:border-dark-border text-label-md font-semibold"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiGenerating}
+                    onClick={handleGenerateAiPlan}
+                    className="flex-1 min-h-[46px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-title-md disabled:opacity-60"
+                  >
+                    {aiGenerating ? 'Generating Plan...' : 'Generate Workout Plan'}
+                  </button>
+                </div>
+              </div>
             )}
-          </>
-        )}
 
-        {tab === 'plans' && (
-          <div className="flex flex-col gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (!canCreatePlans && limits.freePlanCount !== null) {
-                  showToast('Plan limit reached.', 'error');
-                  return;
-                }
-                openPlanBuilder(null);
-              }}
-              className="w-full min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/50 dark:border-dark-primary/50 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center justify-center gap-1.5"
-            >
-              <Icon name="auto_awesome" className="text-[18px]" />
-              <span>Create or generate plan in Smart Builder</span>
-            </button>
-
-            {workoutPlans.filter((p) => !p.isTemplate).length === 0 ? (
-              <EmptyState
-                icon="fitness_center"
-                title={
-                  autoGeneratingWorkoutPlan
-                    ? 'Preparing your weekly workout plan...'
-                    : 'No custom workout plans yet'
-                }
-                description="Generate a schedule matched to your equipment and experience level, or build a custom split day by day."
-                actionLabel="Open Smart Builder"
-                onAction={() => openPlanBuilder(null)}
-              />
-            ) : (
-              <>
-                {workoutPlans
-                  .filter((p) => !p.isTemplate)
-                  .map((plan) => {
-                    const pExpMode = normalizeExperienceMode(
-                      plan.intelligenceMeta?.experienceMode || plan.level
-                    );
-                    const pEq = normalizeEquipmentProfile(plan.intelligenceMeta?.equipmentProfile);
-                    const qualityReport =
-                      plan.intelligenceMeta?.qualityReport ||
-                      validateWorkoutPlanQuality(plan.days, {
-                        experienceMode: pExpMode,
-                        equipmentProfile: pEq,
-                        targetDaysPerWeek: plan.days.length,
-                      });
-                    const isExpanded = expandedPlanQualityId === plan.id;
-
-                    return (
-                      <div
-                        key={plan.id}
-                        className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                              {plan.status === 'active' ? 'Active plan' : plan.goalTag || 'Plan'} ·{' '}
-                              {experienceModeToDisplayLabel(pExpMode)}
-                            </span>
-                            <h2 className="font-headline text-title-md">{plan.title}</h2>
-                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                              {plan.days.length} days/wk · ~{qualityReport.estimatedAvgDurationMin} min ·{' '}
-                              {EQUIPMENT_PROFILE_LABELS[pEq]}
-                              {plan.startDate ? ` · Starts ${plan.startDate}` : ''}
-                            </p>
-                          </div>
-                          {plan.ownerId === firebaseUser?.uid && (
-                            <button
-                              type="button"
-                              onClick={() => setPlanPendingDelete(plan)}
-                              aria-label="Delete plan"
-                              className="w-10 h-10 rounded-md flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
-                            >
-                              <Icon name="delete_outline" />
-                            </button>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setExpandedPlanQualityId(isExpanded ? null : plan.id)}
-                          className="text-left text-label-sm text-light-text-secondary dark:text-dark-text-secondary flex items-center justify-between bg-light-surface-raised dark:bg-dark-surface-raised rounded-sm px-2.5 py-1.5 border border-light-border dark:border-dark-border"
-                        >
-                          <span className="tabular-nums">
-                            Quality check: {qualityReport.statusLabel} · {qualityReport.weeklySetsTotal} weekly sets
-                          </span>
-                          <Icon name={isExpanded ? 'expand_less' : 'expand_more'} className="text-[18px]" />
-                        </button>
-
-                        {isExpanded && (
-                          <div className="flex flex-col gap-2 text-label-sm bg-light-surface-raised dark:bg-dark-surface-raised rounded-md p-3 border border-light-border dark:border-dark-border">
-                            {plan.intelligenceMeta?.periodizationModel && (
-                              <p className="text-light-text-secondary dark:text-dark-text-secondary">
-                                <span className="font-semibold text-light-text-primary dark:text-dark-text-primary">
-                                  Programming:{' '}
-                                </span>
-                                {plan.intelligenceMeta.periodizationModel}
-                              </p>
-                            )}
-                            <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums text-light-text-secondary dark:text-dark-text-secondary">
-                              {Object.entries(qualityReport.weeklyVolumeByMuscle).map(([mg, sets]) => (
-                                <span key={mg}>
-                                  {mg}: <strong className="text-light-text-primary dark:text-dark-text-primary">{sets}</strong> sets
-                                </span>
-                              ))}
-                            </div>
-                            <ul className="flex flex-col gap-1">
-                              {qualityReport.checks.map((chk) => (
-                                <li key={chk.id} className="flex items-start gap-1.5">
-                                  <Icon
-                                    name={chk.status === 'pass' ? 'check_circle' : 'warning'}
-                                    className={`text-[15px] mt-0.5 shrink-0 ${
-                                      chk.status === 'pass'
-                                        ? 'text-light-success dark:text-dark-success'
-                                        : 'text-light-warning dark:text-dark-warning'
-                                    }`}
-                                  />
-                                  <span className="text-light-text-secondary dark:text-dark-text-secondary">
-                                    <strong className="text-light-text-primary dark:text-dark-text-primary">
-                                      {chk.label}:
-                                    </strong>{' '}
-                                    {chk.detail}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        <div className="flex gap-2">
-                          {plan.ownerId === firebaseUser?.uid && (
-                            <button
-                              type="button"
-                              onClick={() => openPlanBuilder(plan)}
-                              className="min-h-[40px] px-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium whitespace-nowrap"
-                            >
-                              Edit
-                            </button>
-                          )}
-                          {plan.status !== 'active' && plan.ownerId === firebaseUser?.uid && (
-                            <button
-                              type="button"
-                              onClick={() => handleActivatePlan(plan)}
-                              className="flex-1 min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-                            >
-                              Set active
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setCurrentView('client_workout_player')}
-                            className="flex-1 min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
-                          >
-                            Start session
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-              </>
+            {createMode === 'manual' && (
+              <div className="flex flex-col gap-3.5">
+                <div>
+                  <label className="text-label-sm font-semibold block mb-1">Plan name</label>
+                  <input
+                    type="text"
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="e.g., Push Pull Legs"
+                    className="w-full min-h-[44px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-md"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCreateMode('choice')}
+                    className="min-h-[46px] px-4 rounded-md border border-light-border dark:border-dark-border text-label-md font-semibold"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartManualPlan}
+                    className="flex-1 min-h-[46px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-title-md"
+                  >
+                    Open Split Editor
+                  </button>
+                </div>
+              </div>
             )}
           </div>
-        )}
+        </div>
+      )}
 
-        {tab === 'library' && (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {filteredExercises.length} of {allExercises.length} exercises
-              </span>
-              {(muscleFilter !== 'All' ||
-                targetMuscleFilter !== 'All' ||
-                difficultyFilter !== 'All' ||
-                equipmentFilter !== 'All' ||
-                verified3dOnly ||
-                libSearch) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLibSearch('');
-                    setMuscleFilter('All');
-                    setEquipmentFilter('All');
-                    setTargetMuscleFilter('All');
-                    setDifficultyFilter('All');
-                    setVerified3dOnly(false);
-                  }}
-                  className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-                >
-                  Reset filters
-                </button>
-              )}
+      {/* EXERCISE LIBRARY DRAWER (No 3D/video controls) */}
+      {libraryOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-[460px] h-[85vh] rounded-t-2xl sm:rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md">Exercise Library ({filteredExercises.length})</h2>
+              <button
+                type="button"
+                onClick={() => setLibraryOpen(false)}
+                aria-label="Close library"
+                className="w-9 h-9 rounded-full bg-light-background dark:bg-dark-background flex items-center justify-center"
+              >
+                <Icon name="close" />
+              </button>
             </div>
-
             <input
-              type="search"
+              type="text"
               value={libSearch}
               onChange={(e) => setLibSearch(e.target.value)}
-              placeholder="Search exercise name, alias (e.g. OHP, DB RDL), muscle, or gear..."
-              className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-3.5 py-2.5 text-body-md"
+              placeholder="Search exercise, muscle, or equipment..."
+              className="w-full min-h-[42px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-md"
             />
-
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {['All', ...ALL_EXERCISE_CATEGORIES].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setMuscleFilter(cat)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-md text-label-sm border whitespace-nowrap ${
-                    muscleFilter === cat
-                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
-                      : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
+              <select
+                value={muscleFilter}
+                onChange={(e) => setMuscleFilter(e.target.value)}
+                aria-label="Filter by category"
+                className="min-h-[36px] px-2 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm"
+              >
+                <option value="All">All Muscles</option>
+                {ALL_EXERCISE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
               <select
                 value={equipmentFilter}
                 onChange={(e) => setEquipmentFilter(e.target.value)}
                 aria-label="Filter by equipment"
-                className="w-full min-w-0 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                className="min-h-[36px] px-2 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm"
               >
                 {EQUIPMENT_GROUP_FILTERS.map((eq) => (
                   <option key={eq} value={eq}>
-                    {eq === 'All' ? 'All equipment' : eq}
+                    {eq === 'All' ? 'All Equipment' : eq}
                   </option>
                 ))}
               </select>
-
               <select
-                value={targetMuscleFilter}
-                onChange={(e) => setTargetMuscleFilter(e.target.value)}
-                aria-label="Filter by target muscle"
-                className="w-full min-w-0 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                value={difficultyFilter}
+                onChange={(e) => setDifficultyFilter(e.target.value as 'All' | ExerciseDifficulty)}
+                aria-label="Filter by difficulty"
+                className="min-h-[36px] px-2 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm"
               >
-                <option value="All">Any target muscle</option>
-                {ALL_TARGET_MUSCLES.map((tm) => (
-                  <option key={tm} value={tm}>
-                    {tm}
+                {DIFFICULTY_FILTERS.map((df) => (
+                  <option key={df} value={df}>
+                    {df === 'All' ? 'All Levels' : df}
                   </option>
                 ))}
               </select>
             </div>
-
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                {DIFFICULTY_FILTERS.map((diff) => (
-                  <button
-                    key={diff}
-                    type="button"
-                    onClick={() => setDifficultyFilter(diff)}
-                    className={`min-h-[36px] px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
-                      difficultyFilter === diff
-                        ? 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
-                        : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
-                    }`}
-                  >
-                    {diff === 'All' ? 'All levels' : diff}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setVerified3dOnly((v) => !v)}
-                className={`min-h-[36px] px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap inline-flex items-center gap-1 ${
-                  verified3dOnly
-                    ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
-                    : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
-                }`}
-              >
-                <Icon name="play_circle" className="text-[15px]" />
-                <span>3D demo only</span>
-              </button>
-            </div>
-
-            {filteredExercises.slice(0, visibleLimit).map((ex) => {
-              const hasDemo = hasVerifiedExerciseDemo(ex);
-              const q = libSearch.trim().toLowerCase();
-              const matchedAlias =
-                q && (ex.aliases || []).find((al) => al.toLowerCase().includes(q));
-              return (
+            <div className="flex-1 overflow-y-auto flex flex-col gap-2">
+              {filteredExercises.slice(0, 60).map((ex) => (
                 <button
                   key={ex.id}
                   type="button"
                   onClick={() => {
+                    setLibraryOpen(false);
                     setSelectedExercise(ex);
                     setCurrentView('client_exercise_detail');
                   }}
-                  className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 text-left flex items-center justify-between gap-3"
+                  className="rounded-lg bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border p-3 flex items-center justify-between gap-2 text-left"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-headline text-title-md">{ex.name}</p>
-                      {hasDemo && (
-                        <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text inline-flex items-center gap-0.5">
-                          <Icon name="play_circle" className="text-[14px]" />
-                          <span>3D demo</span>
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
+                    <p className="text-body-md font-semibold truncate">{ex.name}</p>
+                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
                       {ex.category || ex.muscleGroup} · {ex.equipment} · {ex.difficulty}
                     </p>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate mt-0.5">
-                      Primary: {ex.primaryMuscle || ex.targetMuscles[0] || ex.muscleGroup}
-                      {matchedAlias ? ` · Alias: ${matchedAlias}` : ''}
-                    </p>
                   </div>
-                  <Icon name="chevron_right" className="shrink-0 text-light-text-secondary dark:text-dark-text-secondary" />
+                  <Icon name="chevron_right" />
                 </button>
-              );
-            })}
-
-            {filteredExercises.length > visibleLimit && (
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((n) => n + 30)}
-                className="w-full min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-semibold text-light-primary-text dark:text-dark-primary-text"
-              >
-                Show more ({filteredExercises.length - visibleLimit} remaining)
-              </button>
-            )}
+              ))}
+            </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
       <ConfirmDialog
-        open={Boolean(planPendingDelete)}
+        open={Boolean(deletingPlanId)}
         title="Delete workout plan?"
-        description={
-          planPendingDelete
-            ? `Permanently delete "${planPendingDelete.title}"? Past completed workout logs will remain in your history.`
-            : ''
-        }
-        confirmLabel="Delete plan"
-        busy={deletingPlan}
-        onCancel={() => setPlanPendingDelete(null)}
-        onConfirm={async () => {
-          if (!planPendingDelete) return;
-          setDeletingPlan(true);
-          try {
-            await deleteWorkoutPlan(planPendingDelete.id);
-            showToast(`Deleted "${planPendingDelete.title}"`, 'info');
-            setPlanPendingDelete(null);
-          } catch {
-            showToast('Could not delete workout plan.', 'error');
-          } finally {
-            setDeletingPlan(false);
-          }
-        }}
+        description="Your completed workout history will stay saved, and this plan template will be removed."
+        confirmLabel="Delete Plan"
+        tone="danger"
+        onCancel={() => setDeletingPlanId(null)}
+        onConfirm={handleConfirmDeletePersonalPlan}
       />
 
       <ClientBottomNav active="client_workout" />
@@ -1584,12 +1471,13 @@ export const ClientWorkoutView: React.FC = () => {
   );
 };
 
-// 2. Live Workout Player
+// 2. Daily Workout Execution & Live Set Tracking
 export const ClientWorkoutPlayerView: React.FC = () => {
   const {
     firebaseUser,
     profile,
     activeWorkoutPlan,
+    workoutPlans,
     selectedPlanDayIndex,
     workoutSessions,
     allExercises,
@@ -1600,8 +1488,24 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   } = useApp();
 
   const activeLink = clientLinks.find((l) => l.status === 'active');
+
+  const targetPlan = useMemo(() => {
+    if (firebaseUser) {
+      try {
+        const chosenId = localStorage.getItem(`calotrix_selected_workout_plan_${firebaseUser.uid}`);
+        if (chosenId) {
+          const hit = workoutPlans.find((p) => p.id === chosenId);
+          if (hit) return hit;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return activeWorkoutPlan;
+  }, [firebaseUser, workoutPlans, activeWorkoutPlan]);
+
   const dayDef =
-    activeWorkoutPlan?.days?.[selectedPlanDayIndex] || activeWorkoutPlan?.days?.[0];
+    targetPlan?.days?.[selectedPlanDayIndex] || targetPlan?.days?.[0];
   const planExercises = dayDef?.exercises?.length ? dayDef.exercises : DEFAULT_DAY_EXERCISES;
 
   const buildFreshExLogs = (): SessionExerciseLog[] => {
@@ -1609,18 +1513,29 @@ export const ClientWorkoutPlayerView: React.FC = () => {
       const prevSession = workoutSessions.find((s) =>
         s.exercises.some((e) => e.name.toLowerCase() === ex.name.toLowerCase())
       );
-      const prevEx = prevSession?.exercises.find((e) => e.name.toLowerCase() === ex.name.toLowerCase());
+      const prevEx = prevSession?.exercises.find(
+        (e) => e.name.toLowerCase() === ex.name.toLowerCase()
+      );
+      const defaultReps = parseDefaultReps(ex.reps);
       return {
         name: ex.name,
         muscleGroup: ex.muscleGroup,
         note: '',
         sets: Array.from({ length: Math.max(1, ex.sets) }, (_, i) => {
           const prevSet = prevEx?.sets?.[i];
+          const initWeight = prevSet?.weightKg ?? ex.targetWeightKg ?? 0;
+          const initReps = prevSet?.reps ?? defaultReps;
           return {
             setNumber: i + 1,
-            previousLabel: prevSet ? `${prevSet.weightKg} × ${prevSet.reps}` : '—',
-            weightKg: prevSet?.weightKg ?? 20,
-            reps: prevSet?.reps ?? 10,
+            previousLabel: prevSet
+              ? `${prevSet.weightKg}kg × ${prevSet.reps}`
+              : ex.targetWeightKg
+                ? `Target ${ex.targetWeightKg}kg × ${ex.reps}`
+                : `Target ${ex.reps}`,
+            targetReps: ex.reps,
+            ...(ex.targetWeightKg ? { targetWeightKg: ex.targetWeightKg } : {}),
+            weightKg: initWeight,
+            reps: initReps,
             completed: false,
           };
         }),
@@ -1628,37 +1543,41 @@ export const ClientWorkoutPlayerView: React.FC = () => {
     });
   };
 
+  const sessionTitle = dayDef?.label || targetPlan?.title || 'Workout Session';
   const initialDraft = firebaseUser ? loadWorkoutDraft(firebaseUser.uid) : null;
-  const [exLogs, setExLogs] = useState<SessionExerciseLog[]>(
-    () => initialDraft?.exLogs || buildFreshExLogs()
+  const draftMatchesThisSession = Boolean(
+    initialDraft &&
+      initialDraft.planId === (targetPlan?.id || '') &&
+      initialDraft.title === sessionTitle
   );
-  const [exIndex, setExIndex] = useState(() =>
-    initialDraft ? Math.min(initialDraft.exIndex, Math.max(0, initialDraft.exLogs.length - 1)) : 0
+
+  const [exLogs, setExLogs] = useState<SessionExerciseLog[]>(() =>
+    draftMatchesThisSession && initialDraft ? initialDraft.exLogs : buildFreshExLogs()
   );
-  const [elapsedSec, setElapsedSec] = useState(() => initialDraft?.elapsedSec || 0);
-  const [draftRestored, setDraftRestored] = useState(() => Boolean(initialDraft));
+  const [elapsedSec, setElapsedSec] = useState(() =>
+    draftMatchesThisSession && initialDraft ? initialDraft.elapsedSec : 0
+  );
+  const [sessionNotes, setSessionNotes] = useState('');
   const [restSec, setRestSec] = useState(0);
-  // Timers are wall-clock based so they stay correct after the phone locks or the app is
-  // backgrounded (WebView intervals are suspended there).
-  const elapsedAnchorRef = useRef(Date.now() - (initialDraft?.elapsedSec || 0) * 1000);
+  const [restMuted, setRestMuted] = useState(() => Boolean(profile?.restTimerMuted));
+  const [saving, setSaving] = useState(false);
+  const [addExerciseModalOpen, setAddExerciseModalOpen] = useState(false);
+  const [addExSearch, setAddExSearch] = useState('');
+  const [customExName, setCustomExName] = useState('');
+  const [swapTargetIdx, setSwapTargetIdx] = useState<number | null>(null);
+  const [zeroSetsConfirmOpen, setZeroSetsConfirmOpen] = useState(false);
+
+  const elapsedAnchorRef = useRef(
+    Date.now() - (draftMatchesThisSession && initialDraft ? initialDraft.elapsedSec : 0) * 1000
+  );
   const restEndsAtRef = useRef(0);
+  const prevRestSecRef = useRef(0);
+  const restSkippedRef = useRef(false);
+
   const startRest = (sec: number) => {
     restEndsAtRef.current = sec > 0 ? Date.now() + sec * 1000 : 0;
     setRestSec(Math.max(0, sec));
   };
-  const [restMuted, setRestMuted] = useState(() => Boolean(profile?.restTimerMuted));
-  const prevRestSecRef = useRef(0);
-  const restSkippedRef = useRef(false);
-  const [showNote, setShowNote] = useState(false);
-  const [showSwap, setShowSwap] = useState(false);
-  const [showVideo, setShowVideo] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-  const [pendingSyncCount, setPendingSyncCount] = useState(() =>
-    firebaseUser ? getPendingWorkouts(firebaseUser.uid).length : 0
-  );
 
   useEffect(() => {
     if (profile?.restTimerMuted !== undefined) {
@@ -1698,78 +1617,130 @@ export const ClientWorkoutPlayerView: React.FC = () => {
     }
   }, [restSec, restMuted, showToast]);
 
+  // Auto-save workout draft continuously so users never lose progress
   useEffect(() => {
     if (!firebaseUser) return;
     saveWorkoutDraft(firebaseUser.uid, {
-      planId: activeWorkoutPlan?.id || '',
-      title: dayDef?.label || activeWorkoutPlan?.title || 'Upper Push',
-      exIndex,
+      planId: targetPlan?.id || '',
+      title: sessionTitle,
+      exIndex: 0,
       elapsedSec,
       exLogs,
       savedAt: Date.now(),
     });
-  }, [firebaseUser, exLogs, exIndex, elapsedSec, activeWorkoutPlan?.id, dayDef?.label]);
+  }, [firebaseUser, exLogs, elapsedSec, targetPlan?.id, sessionTitle]);
 
   useEffect(() => {
     const handleOnline = async () => {
-      setIsOnline(true);
       if (!firebaseUser) return;
       const synced = await flushPendingWorkouts(firebaseUser.uid, saveWorkoutSession);
-      setPendingSyncCount(getPendingWorkouts(firebaseUser.uid).length);
       if (synced > 0) {
         showToast(`Synced ${synced} offline workout session(s)`, 'success');
       }
     };
-    const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
+    return () => window.removeEventListener('online', handleOnline);
   }, [firebaseUser, showToast]);
 
-  const currentEx = exLogs[exIndex];
-  const matchedPlanEx =
-    planExercises[exIndex] ||
-    planExercises.find((pe) => currentEx && pe.name.toLowerCase() === currentEx.name.toLowerCase());
-  const matchedLibEx =
-    (currentEx &&
-      allExercises.find(
-        (e) =>
-          (matchedPlanEx?.exerciseId && e.id === matchedPlanEx.exerciseId) ||
-          e.name.toLowerCase() === currentEx.name.toLowerCase()
-      )) ||
-    allExercises[0];
-
-  // Only offer the video toggle when this exercise actually has a verified clip or trainer video.
-  const playerMedia = matchedLibEx
-    ? getAvailableExerciseMediaOptions(matchedLibEx, matchedPlanEx?.videoUrl || matchedLibEx.trainerVideoUrl)
-    : null;
-  const playerHasMedia = Boolean(playerMedia?.hasVerified3d || playerMedia?.hasTrainerVideo);
+  const progressMetrics = useMemo(() => {
+    let totalSets = 0;
+    let completedSets = 0;
+    let totalVolumeKg = 0;
+    for (const ex of exLogs) {
+      for (const st of ex.sets) {
+        totalSets += 1;
+        if (st.completed) {
+          completedSets += 1;
+          totalVolumeKg += (Number(st.weightKg) || 0) * (Number(st.reps) || 0);
+        }
+      }
+    }
+    const pct = totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : 0;
+    return { totalSets, completedSets, totalVolumeKg: Math.round(totalVolumeKg), pct };
+  }, [exLogs]);
 
   const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const secs = String(elapsedSec % 60).padStart(2, '0');
 
-  const toggleSetDone = (setIdx: number) => {
-    const defaultRest = matchedPlanEx?.restSec || 90;
+  const updateSetField = (
+    exIdx: number,
+    setIdx: number,
+    field: 'weightKg' | 'reps',
+    value: number
+  ) => {
+    setExLogs((prev) =>
+      prev.map((ex, ei) =>
+        ei === exIdx
+          ? {
+              ...ex,
+              sets: ex.sets.map((st, si) =>
+                si === setIdx ? { ...st, [field]: Math.max(0, value) } : st
+              ),
+            }
+          : ex
+      )
+    );
+  };
+
+  const toggleSetCompleted = (exIdx: number, setIdx: number) => {
+    const planMatch = planExercises[exIdx] || planExercises.find((p) => p.name === exLogs[exIdx]?.name);
+    const defaultRest = planMatch?.restSec || 90;
     setExLogs((prev) =>
       prev.map((ex, ei) => {
-        if (ei !== exIndex) return ex;
-        const nextSets = ex.sets.map((st, si) =>
-          si === setIdx ? { ...st, completed: !st.completed } : st
-        );
-        if (!ex.sets[setIdx].completed) {
+        if (ei !== exIdx) return ex;
+        const wasDone = ex.sets[setIdx]?.completed;
+        if (!wasDone) {
           restSkippedRef.current = false;
           startRest(defaultRest);
           void hapticImpact('medium');
         }
-        return { ...ex, sets: nextSets };
+        return {
+          ...ex,
+          sets: ex.sets.map((st, si) =>
+            si === setIdx ? { ...st, completed: !st.completed } : st
+          ),
+        };
       })
     );
   };
 
-  const handleToggleRestMute = async () => {
+  const handleAddSet = (exIdx: number) => {
+    setExLogs((prev) =>
+      prev.map((ex, ei) => {
+        if (ei !== exIdx) return ex;
+        const last = ex.sets[ex.sets.length - 1];
+        return {
+          ...ex,
+          sets: [
+            ...ex.sets,
+            {
+              setNumber: ex.sets.length + 1,
+              previousLabel: last?.previousLabel || 'Extra set',
+              ...(last?.targetReps ? { targetReps: last.targetReps } : {}),
+              ...(last?.targetWeightKg ? { targetWeightKg: last.targetWeightKg } : {}),
+              weightKg: last?.weightKg ?? 0,
+              reps: last?.reps ?? 10,
+              completed: false,
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const handleRemoveSet = (exIdx: number, setIdx: number) => {
+    setExLogs((prev) =>
+      prev.map((ex, ei) => {
+        if (ei !== exIdx || ex.sets.length <= 1) return ex;
+        const filtered = ex.sets
+          .filter((_, si) => si !== setIdx)
+          .map((st, idx) => ({ ...st, setNumber: idx + 1 }));
+        return { ...ex, sets: filtered };
+      })
+    );
+  };
+
+  const handleToggleRestMute = () => {
     const next = !restMuted;
     setRestMuted(next);
     if (firebaseUser) {
@@ -1778,26 +1749,39 @@ export const ClientWorkoutPlayerView: React.FC = () => {
     showToast(next ? 'Rest timer alerts muted' : 'Rest timer sound & vibration on', 'info');
   };
 
-  const handleFinish = async () => {
+  const commitFinishSession = async () => {
     if (!firebaseUser) return;
     setSaving(true);
     let totalVolumeKg = 0;
     let prsCount = 0;
+
     exLogs.forEach((ex) => {
       let bestSessionWeight = 0;
+      let bestSessionReps = 0;
       ex.sets.forEach((st) => {
         if (st.completed) {
-          totalVolumeKg += st.weightKg * st.reps;
-          if (st.weightKg > bestSessionWeight) bestSessionWeight = st.weightKg;
+          totalVolumeKg += (Number(st.weightKg) || 0) * (Number(st.reps) || 0);
+          if (
+            st.weightKg > bestSessionWeight ||
+            (st.weightKg === bestSessionWeight && st.reps > bestSessionReps)
+          ) {
+            bestSessionWeight = st.weightKg;
+            bestSessionReps = st.reps;
+          }
         }
       });
-      if (bestSessionWeight > 0) {
-        const histBest = workoutSessions.reduce((max, s) => {
-          const found = s.exercises.find((e) => e.name === ex.name);
-          const m = found ? Math.max(...found.sets.map((st) => (st.completed ? st.weightKg : 0)), 0) : 0;
+
+      if (bestSessionWeight > 0 || bestSessionReps > 0) {
+        const histBestWt = workoutSessions.reduce((max, s) => {
+          const found = s.exercises.find((e) => e.name.toLowerCase() === ex.name.toLowerCase());
+          const m = found
+            ? Math.max(...found.sets.map((st) => (st.completed ? st.weightKg : 0)), 0)
+            : 0;
           return Math.max(max, m);
         }, 0);
-        if (bestSessionWeight > histBest) prsCount += 1;
+        if (bestSessionWeight > histBestWt && bestSessionWeight > 0) {
+          prsCount += 1;
+        }
       }
     });
 
@@ -1805,473 +1789,507 @@ export const ClientWorkoutPlayerView: React.FC = () => {
       userId: firebaseUser.uid,
       trainerId: activeLink?.trainerId || '',
       sharedWithTrainer: Boolean(activeLink?.shareWorkouts),
-      planId: activeWorkoutPlan?.id || '',
-      title: dayDef?.label || activeWorkoutPlan?.title || 'Upper Push',
-      sessionDate: todayDateIso(),
-      durationSec: Math.max(60, elapsedSec),
-      totalVolumeKg,
+      planId: targetPlan?.id || '',
+      title: sessionTitle,
+      sessionDate: todayDateIso(profile?.timezone),
+      durationSec: Math.max(10, elapsedSec),
+      totalVolumeKg: Math.round(totalVolumeKg),
       prsCount,
       exercises: exLogs,
+      notes: sessionNotes.trim() || undefined,
     };
 
     try {
-      if (!isOnline) {
-        enqueuePendingWorkout(firebaseUser.uid, payload);
-        clearWorkoutDraft(firebaseUser.uid);
-        showToast('Saved offline — will sync when online', 'info');
-        setCurrentView('client_workout');
-        return;
-      }
       await saveWorkoutSession(payload);
       clearWorkoutDraft(firebaseUser.uid);
-      showToast(`Workout saved · ${totalVolumeKg.toLocaleString()} kg volume`, 'success');
+      showToast(
+        prsCount > 0 ? `Workout saved with ${prsCount} new PR${prsCount > 1 ? 's' : ''}!` : 'Workout saved to history!',
+        'success'
+      );
       setCurrentView('client_workout');
     } catch {
       enqueuePendingWorkout(firebaseUser.uid, payload);
       clearWorkoutDraft(firebaseUser.uid);
-      showToast('Saved offline — will sync when online', 'info');
+      showToast('Saved offline — will sync automatically when reconnected.', 'info');
       setCurrentView('client_workout');
     } finally {
       setSaving(false);
     }
   };
 
-  if (!currentEx) return null;
+  const handleFinishClick = () => {
+    if (progressMetrics.completedSets === 0) {
+      setZeroSetsConfirmOpen(true);
+      return;
+    }
+    void commitFinishSession();
+  };
+
+  const quickLibMatches = useMemo(
+    () => searchAndFilterExercises(allExercises, { query: addExSearch }).slice(0, 25),
+    [allExercises, addExSearch]
+  );
+
+  const swapAlternatives = useMemo(() => {
+    if (swapTargetIdx === null || !exLogs[swapTargetIdx]) return [];
+    return findExerciseSubstitutions({
+      targetExercise: {
+        name: exLogs[swapTargetIdx].name,
+        muscleGroup: exLogs[swapTargetIdx].muscleGroup || 'Full Body',
+        sets: exLogs[swapTargetIdx].sets.length,
+        reps: exLogs[swapTargetIdx].sets[0]?.targetReps || '10-12',
+        restSec: 90,
+      },
+      equipmentProfile: profile?.equipmentProfile || 'full_gym',
+      limit: 5,
+    });
+  }, [swapTargetIdx, exLogs, profile?.equipmentProfile]);
 
   return (
-    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
-      <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between gap-2 border-b border-light-border dark:border-dark-border">
+    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background pb-28 flex flex-col">
+      {/* Top sticky workout progress header */}
+      <header className="sticky top-0 z-30 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur border-b border-light-border dark:border-dark-border px-page-margin py-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setCurrentView('client_workout')}
+            aria-label="Back to workout overview"
+            className="w-10 h-10 rounded-full bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
+          >
+            <Icon name="arrow_back" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1 className="font-headline text-title-md truncate">{sessionTitle}</h1>
+            <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+              {mins}:{secs} elapsed · Auto-saved
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleFinishClick}
+            className="min-h-[40px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold shrink-0 disabled:opacity-60"
+          >
+            {saving ? 'Saving...' : 'Finish Workout'}
+          </button>
+        </div>
+
+        {/* Completion Progress Bar */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
+            <span>
+              {progressMetrics.completedSets} / {progressMetrics.totalSets} sets completed ({progressMetrics.pct}%)
+            </span>
+            <span className="text-light-text-secondary dark:text-dark-text-secondary">
+              {progressMetrics.totalVolumeKg} kg volume
+            </span>
+          </div>
+          <div className="h-2 rounded-full bg-light-background dark:bg-dark-background overflow-hidden">
+            <div
+              className="h-full bg-light-primary dark:bg-dark-primary transition-all duration-300"
+              style={{ width: `${progressMetrics.pct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Rest timer bar when active */}
+        {restSec > 0 && (
+          <div className="rounded-md bg-light-primary/15 dark:bg-dark-primary/15 px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-label-md font-semibold text-light-primary-text dark:text-dark-primary-text tabular-nums">
+              Rest: {Math.floor(restSec / 60)}:{String(restSec % 60).padStart(2, '0')}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleToggleRestMute}
+                aria-label={restMuted ? 'Unmute rest timer' : 'Mute rest timer'}
+                className="min-h-[32px] px-2 rounded border border-light-border dark:border-dark-border text-[11px] font-semibold"
+              >
+                {restMuted ? 'Muted' : 'Sound On'}
+              </button>
+              <button
+                type="button"
+                onClick={() => startRest(restSec + 30)}
+                className="min-h-[32px] px-2.5 rounded border border-light-border dark:border-dark-border text-[11px] font-semibold"
+              >
+                +30s
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  restSkippedRef.current = true;
+                  startRest(0);
+                }}
+                className="min-h-[32px] px-2.5 rounded bg-light-surface dark:bg-dark-surface text-[11px] font-semibold"
+              >
+                Skip
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
+
+      <main className="px-page-margin pt-4 flex flex-col gap-3.5">
+        {exLogs.map((ex, ei) => {
+          const planEx =
+            planExercises[ei] ||
+            planExercises.find((p) => p.name.toLowerCase() === ex.name.toLowerCase());
+          const doneCount = ex.sets.filter((s) => s.completed).length;
+          const allDone = doneCount === ex.sets.length && ex.sets.length > 0;
+          const libMatch = allExercises.find(
+            (e) =>
+              (planEx?.exerciseId && e.id === planEx.exerciseId) ||
+              e.name.toLowerCase() === ex.name.toLowerCase()
+          );
+
+          return (
+            <section
+              key={`${ex.name}-${ei}`}
+              className={`rounded-xl bg-light-surface dark:bg-dark-surface border p-3.5 flex flex-col gap-2.5 transition ${
+                allDone
+                  ? 'border-light-primary/60 dark:border-dark-primary/60'
+                  : 'border-light-border dark:border-dark-border'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-headline text-title-md truncate">{ex.name}</h2>
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums shrink-0 ${
+                        allDone
+                          ? 'bg-light-primary/20 dark:bg-dark-primary/20 text-light-primary-text dark:text-dark-primary-text'
+                          : 'bg-light-background dark:bg-dark-background text-light-text-secondary dark:text-dark-text-secondary'
+                      }`}
+                    >
+                      {doneCount}/{ex.sets.length} sets
+                    </span>
+                  </div>
+                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums mt-0.5">
+                    Target: {planEx ? `${planEx.sets} sets × ${planEx.reps}` : `${ex.sets.length} sets`}
+                    {planEx?.targetWeightKg ? ` · ${planEx.targetWeightKg} kg` : ''}
+                    {planEx?.restSec ? ` · ${planEx.restSec}s rest` : ''}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSwapTargetIdx(ei)}
+                    aria-label={`Swap ${ex.name}`}
+                    className="min-h-[34px] px-2 rounded border border-light-border dark:border-dark-border text-[11px] font-semibold"
+                  >
+                    Swap
+                  </button>
+                  {libMatch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedExercise(libMatch);
+                        setCurrentView('client_exercise_detail');
+                      }}
+                      aria-label={`Exercise guide for ${ex.name}`}
+                      className="min-h-[34px] px-2 rounded border border-light-border dark:border-dark-border text-[11px] font-semibold"
+                    >
+                      Guide
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Set column header */}
+              <div className="grid grid-cols-[32px_1fr_76px_68px_44px_30px] gap-1.5 items-center text-[11px] font-semibold text-light-text-secondary dark:text-dark-text-secondary px-1">
+                <span>Set</span>
+                <span>Target / Prev</span>
+                <span className="text-center">Kg</span>
+                <span className="text-center">Reps</span>
+                <span className="text-center">Done</span>
+                <span />
+              </div>
+
+              {/* Set rows */}
+              <div className="flex flex-col gap-1.5">
+                {ex.sets.map((st, si) => (
+                  <div
+                    key={si}
+                    className={`grid grid-cols-[32px_1fr_76px_68px_44px_30px] gap-1.5 items-center rounded-md px-1 py-1 transition ${
+                      st.completed
+                        ? 'bg-light-primary/10 dark:bg-dark-primary/10'
+                        : 'bg-light-background/70 dark:bg-dark-background/70'
+                    }`}
+                  >
+                    <span className="text-label-md font-semibold text-center tabular-nums">
+                      {st.setNumber}
+                    </span>
+                    <span className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary truncate tabular-nums">
+                      {st.previousLabel || (st.targetReps ? `Target ${st.targetReps}` : '—')}
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="0.5"
+                      min="0"
+                      aria-label={`Set ${st.setNumber} weight kg`}
+                      value={st.weightKg === 0 ? '' : st.weightKg}
+                      placeholder="0"
+                      onChange={(e) =>
+                        updateSetField(ei, si, 'weightKg', Number(e.target.value) || 0)
+                      }
+                      className="w-full min-h-[42px] px-2 rounded border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-center text-body-md font-semibold tabular-nums"
+                    />
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      aria-label={`Set ${st.setNumber} reps`}
+                      value={st.reps === 0 ? '' : st.reps}
+                      placeholder="0"
+                      onChange={(e) =>
+                        updateSetField(ei, si, 'reps', Math.round(Number(e.target.value) || 0))
+                      }
+                      className="w-full min-h-[42px] px-2 rounded border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-center text-body-md font-semibold tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => toggleSetCompleted(ei, si)}
+                      aria-label={`Mark set ${st.setNumber} completed`}
+                      className={`w-11 h-11 rounded-md flex items-center justify-center transition ${
+                        st.completed
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
+                      }`}
+                    >
+                      <Icon name="check" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ex.sets.length <= 1}
+                      onClick={() => handleRemoveSet(ei, si)}
+                      aria-label={`Remove set ${st.setNumber}`}
+                      className="h-11 flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary disabled:opacity-25"
+                    >
+                      <Icon name="close" className="text-[16px]" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleAddSet(ei)}
+                className="min-h-[38px] rounded-md border border-dashed border-light-border dark:border-dark-border text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary"
+              >
+                + Add Set
+              </button>
+            </section>
+          );
+        })}
+
         <button
           type="button"
-          onClick={() => setCurrentView('client_workout')}
-          aria-label="Exit workout"
-          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
+          onClick={() => setAddExerciseModalOpen(true)}
+          className="w-full min-h-[44px] rounded-md border border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface text-label-md font-semibold"
         >
-          <Icon name="close" />
+          + Add Exercise to Session
         </button>
-        <div className="min-w-0 flex-1 text-center">
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
-            Exercise {exIndex + 1} of {exLogs.length}
-          </p>
-          <p className="font-headline text-title-md tabular-nums">
-            {mins}:{secs}
-          </p>
-          {(!isOnline || pendingSyncCount > 0) && (
-            <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold max-w-full truncate">
-              {!isOnline ? 'Offline draft active' : `${pendingSyncCount} pending sync`}
-            </span>
-          )}
+
+        <div className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5">
+          <label className="text-label-sm font-semibold block mb-1">Session notes (optional)</label>
+          <textarea
+            rows={2}
+            value={sessionNotes}
+            onChange={(e) => setSessionNotes(e.target.value)}
+            placeholder="How did the workout feel? Any weight PRs or adjustments..."
+            className="w-full px-3 py-2 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+          />
         </div>
+
         <button
           type="button"
           disabled={saving}
-          onClick={handleFinish}
-          className="min-h-[44px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md shrink-0 whitespace-nowrap"
+          onClick={handleFinishClick}
+          className="w-full min-h-[50px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-headline text-title-md disabled:opacity-60"
         >
-          {saving ? 'Saving...' : 'Finish'}
+          {saving ? 'Saving Session...' : `Finish Workout (${progressMetrics.completedSets}/${progressMetrics.totalSets} sets)`}
         </button>
-      </header>
+      </main>
 
-      <main className="px-page-margin py-4 pb-32 flex-1 flex flex-col gap-4">
-        {draftRestored && (
-          <div className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/40 dark:border-dark-primary/40 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-              Resumed in-progress workout draft
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (firebaseUser) clearWorkoutDraft(firebaseUser.uid);
-                setExLogs(buildFreshExLogs());
-                setExIndex(0);
-                elapsedAnchorRef.current = Date.now();
-                setElapsedSec(0);
-                setDraftRestored(false);
-              }}
-              className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-            >
-              Discard draft
-            </button>
-          </div>
-        )}
-        <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text uppercase tracking-wider">
-              {matchedPlanEx?.category || currentEx.muscleGroup}
-            </span>
-            <h1 className="font-headline text-headline-lg truncate">{currentEx.name}</h1>
-            {matchedPlanEx?.whySelected && (
-              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary mt-0.5">
-                {matchedPlanEx.whySelected}
-              </p>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {playerHasMedia && (
-            <button
-              type="button"
-              onClick={() => setShowVideo((v) => !v)}
-              className={`min-h-[40px] px-3 py-2 rounded-md border text-label-sm font-medium inline-flex items-center gap-1 ${
-                showVideo
-                  ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text'
-                  : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
-              }`}
-            >
-              <Icon name="play_circle" className="text-[16px]" />
-              <span>Video</span>
-            </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedExercise(
-                  matchedPlanEx?.videoUrl
-                    ? { ...matchedLibEx, trainerVideoUrl: matchedPlanEx.videoUrl }
-                    : matchedLibEx
-                );
-                setCurrentView('client_exercise_detail');
-              }}
-              className="min-h-[40px] px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-medium"
-            >
-              Form guide
-            </button>
-          </div>
-        </div>
-
-        {showVideo && playerHasMedia && (
-          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3">
-            <ExerciseVideoPanel
-              exercise={matchedLibEx}
-              exerciseId={matchedLibEx.id}
-              clipId={matchedLibEx.clipId}
-              exerciseName={matchedLibEx.name}
-              muscleGroup={matchedLibEx.muscleGroup}
-              targetMuscles={matchedLibEx.targetMuscles}
-              difficulty={matchedLibEx.difficulty}
-              equipment={matchedLibEx.equipment}
-              trainerVideoUrl={matchedPlanEx?.videoUrl || matchedLibEx.trainerVideoUrl}
-              defaultSource={matchedPlanEx?.videoSource}
-              defaultPresenter={matchedPlanEx?.preferredPresenter}
-            />
-          </section>
-        )}
-
-        {/* Action row */}
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setShowNote((v) => !v)}
-            className="flex-1 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center justify-center gap-1.5"
-          >
-            <Icon name="edit_note" className="text-[18px]" />
-            <span>Note</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSwap((v) => !v)}
-            className="flex-1 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center justify-center gap-1.5"
-          >
-            <Icon name="swap_horiz" className="text-[18px]" />
-            <span>Swap</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleRestMute}
-            aria-label={restMuted ? 'Unmute rest timer sound' : 'Mute rest timer sound'}
-            className="px-3 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center justify-center gap-1"
-          >
-            <Icon name={restMuted ? 'volume_off' : 'volume_up'} className="text-[18px]" />
-          </button>
-        </div>
-
-        {showNote && (
-          <input
-            type="text"
-            value={currentEx.note || ''}
-            onChange={(e) =>
-              setExLogs((prev) =>
-                prev.map((ex, i) => (i === exIndex ? { ...ex, note: e.target.value } : ex))
-              )
-            }
-            placeholder="Add form cue or grip note..."
-            className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary px-3 py-2 text-body-md"
-          />
-        )}
-
-        {showSwap && (
-          <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
-            <span className="text-label-sm font-semibold">Swap exercise with:</span>
-            {allExercises.filter(
-              (e) => e.name !== currentEx.name && (e.muscleGroup === currentEx.muscleGroup || true)
-            )
-              .slice(0, 6)
-              .map((alt) => (
+      {/* Mid-workout Swap Sheet */}
+      {swapTargetIdx !== null && exLogs[swapTargetIdx] && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-[440px] rounded-t-2xl sm:rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-md">
+                Swap {exLogs[swapTargetIdx].name}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSwapTargetIdx(null)}
+                className="w-9 h-9 rounded-full bg-light-background dark:bg-dark-background flex items-center justify-center"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            <p className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary">
+              Replaces this exercise in today&apos;s session only (your plan template stays untouched).
+            </p>
+            <div className="flex flex-col gap-2 max-h-[50vh] overflow-y-auto">
+              {swapAlternatives.map((alt) => (
                 <button
-                  key={alt.id}
+                  key={alt.exercise.id}
                   type="button"
                   onClick={() => {
                     setExLogs((prev) =>
-                      prev.map((ex, i) =>
-                        i === exIndex ? { ...ex, name: alt.name, muscleGroup: alt.muscleGroup } : ex
+                      prev.map((item, idx) =>
+                        idx === swapTargetIdx
+                          ? { ...item, name: alt.exercise.name, muscleGroup: alt.exercise.muscleGroup }
+                          : item
                       )
                     );
-                    setShowSwap(false);
-                    showToast(`Swapped to ${alt.name}`, 'info');
+                    setSwapTargetIdx(null);
+                    showToast(`Swapped to ${alt.exercise.name} for this session`, 'info');
                   }}
-                  className="p-2.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised text-left text-label-md flex justify-between"
+                  className="p-3 rounded-lg bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-left"
                 >
-                  <span>{alt.name}</span>
-                  <span className="text-light-text-secondary dark:text-dark-text-secondary">{alt.muscleGroup}</span>
+                  <p className="font-semibold text-body-md">{alt.exercise.name}</p>
+                  <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                    {alt.exercise.equipment} · {alt.reason}
+                  </p>
                 </button>
               ))}
-          </div>
-        )}
-
-        {/* Set Table */}
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
-          <div className="grid grid-cols-12 text-label-sm text-light-text-secondary dark:text-dark-text-secondary px-1">
-            <span className="col-span-1">Set</span>
-            <span className="col-span-3">Prev</span>
-            <span className="col-span-2 text-center">kg</span>
-            <span className="col-span-2 text-center">Reps</span>
-            <span className="col-span-2 text-center">RPE</span>
-            <span className="col-span-2 text-right">Done</span>
-          </div>
-
-          {currentEx.sets.map((st, si) => (
-            <div
-              key={st.setNumber}
-              className={`grid grid-cols-12 items-center gap-1 p-1.5 rounded-md ${
-                st.completed ? 'bg-light-success/10 dark:bg-dark-success/10' : ''
-              }`}
-            >
-              <span className="col-span-1 font-headline text-title-md tabular-nums pl-0.5">{st.setNumber}</span>
-              <span className="col-span-3 text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums truncate">
-                {st.previousLabel}
-              </span>
-              <input
-                type="number"
-                value={st.weightKg}
-                onChange={(e) =>
-                  setExLogs((prev) =>
-                    prev.map((ex, ei) =>
-                      ei === exIndex
-                        ? {
-                            ...ex,
-                            sets: ex.sets.map((s, idx) =>
-                              idx === si ? { ...s, weightKg: Number(e.target.value) || 0 } : s
-                            ),
-                          }
-                        : ex
-                    )
-                  )
-                }
-                className="col-span-2 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border py-1.5 text-center font-headline text-label-md tabular-nums"
-              />
-              <input
-                type="number"
-                value={st.reps}
-                onChange={(e) =>
-                  setExLogs((prev) =>
-                    prev.map((ex, ei) =>
-                      ei === exIndex
-                        ? {
-                            ...ex,
-                            sets: ex.sets.map((s, idx) =>
-                              idx === si ? { ...s, reps: Number(e.target.value) || 0 } : s
-                            ),
-                          }
-                        : ex
-                    )
-                  )
-                }
-                className="col-span-2 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border py-1.5 text-center font-headline text-label-md tabular-nums"
-              />
-              <select
-                value={st.rpe ?? ''}
-                onChange={(e) =>
-                  setExLogs((prev) =>
-                    prev.map((ex, ei) =>
-                      ei === exIndex
-                        ? {
-                            ...ex,
-                            sets: ex.sets.map((s, idx) =>
-                              idx === si
-                                ? { ...s, rpe: e.target.value ? Number(e.target.value) : undefined }
-                                : s
-                            ),
-                          }
-                        : ex
-                    )
-                  )
-                }
-                aria-label={`Set ${st.setNumber} RPE`}
-                className="col-span-2 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border py-1.5 text-center text-label-sm tabular-nums"
-              >
-                <option value="">—</option>
-                <option value="6">6</option>
-                <option value="7">7</option>
-                <option value="8">8</option>
-                <option value="9">9</option>
-                <option value="10">10</option>
-              </select>
-              <div className="col-span-2 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => toggleSetDone(si)}
-                  aria-label={`Mark set ${st.setNumber} done`}
-                  className={`w-10 h-9 rounded-sm flex items-center justify-center ${
-                    st.completed
-                      ? 'bg-light-success dark:bg-dark-success text-white'
-                      : 'bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border'
-                  }`}
-                >
-                  <Icon name="check" className="text-[18px]" />
-                </button>
-              </div>
             </div>
-          ))}
-
-          <button
-            type="button"
-            onClick={() =>
-              setExLogs((prev) =>
-                prev.map((ex, ei) =>
-                  ei === exIndex
-                    ? {
-                        ...ex,
-                        sets: [
-                          ...ex.sets,
-                          {
-                            setNumber: ex.sets.length + 1,
-                            previousLabel: '—',
-                            weightKg: ex.sets[ex.sets.length - 1]?.weightKg ?? 20,
-                            reps: ex.sets[ex.sets.length - 1]?.reps ?? 10,
-                            completed: false,
-                          },
-                        ],
-                      }
-                    : ex
-                )
-              )
-            }
-            className="min-h-[40px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-          >
-            + Add set
-          </button>
-        </section>
-
-        {/* Prev / Next Exercise */}
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={exIndex === 0}
-            onClick={() => setExIndex((i) => Math.max(0, i - 1))}
-            className="flex-1 min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium disabled:opacity-40"
-          >
-            Previous exercise
-          </button>
-          <button
-            type="button"
-            disabled={exIndex >= exLogs.length - 1}
-            onClick={() => setExIndex((i) => Math.min(exLogs.length - 1, i + 1))}
-            className="flex-1 min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium disabled:opacity-40"
-          >
-            Next exercise
-          </button>
-        </div>
-      </main>
-
-      {/* Sticky Rest Timer */}
-      {restSec > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-[400px] rounded-xl bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary px-4 py-3 shadow-xl flex items-center justify-between gap-3">
-          <div>
-            <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text">Rest timer</p>
-            <p className="font-display text-headline-lg tabular-nums">
-              {Math.floor(restSec / 60)}:{String(restSec % 60).padStart(2, '0')}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleToggleRestMute}
-              aria-label={restMuted ? 'Unmute rest timer' : 'Mute rest timer'}
-              className="w-9 h-9 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center"
-            >
-              <Icon name={restMuted ? 'volume_off' : 'volume_up'} className="text-[18px]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => startRest(restSec + 30)}
-              className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
-            >
-              +30s
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                restSkippedRef.current = true;
-                startRest(0);
-              }}
-              className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
-            >
-              Skip
-            </button>
           </div>
         </div>
       )}
+
+      {/* Mid-workout Add Exercise Sheet */}
+      {addExerciseModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-[440px] rounded-t-2xl sm:rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3 max-h-[80vh]">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-md">Add Exercise</h2>
+              <button
+                type="button"
+                onClick={() => setAddExerciseModalOpen(false)}
+                className="w-9 h-9 rounded-full bg-light-background dark:bg-dark-background flex items-center justify-center"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={customExName}
+                onChange={(e) => setCustomExName(e.target.value)}
+                placeholder="Type custom exercise name..."
+                className="flex-1 min-h-[40px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+              />
+              <button
+                type="button"
+                disabled={!customExName.trim()}
+                onClick={() => {
+                  const name = customExName.trim();
+                  if (!name) return;
+                  setExLogs((prev) => [
+                    ...prev,
+                    {
+                      name,
+                      muscleGroup: 'Full Body',
+                      sets: [
+                        { setNumber: 1, weightKg: 0, reps: 10, completed: false },
+                        { setNumber: 2, weightKg: 0, reps: 10, completed: false },
+                        { setNumber: 3, weightKg: 0, reps: 10, completed: false },
+                      ],
+                    },
+                  ]);
+                  setCustomExName('');
+                  setAddExerciseModalOpen(false);
+                }}
+                className="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold disabled:opacity-40"
+              >
+                Add
+              </button>
+            </div>
+            <input
+              type="text"
+              value={addExSearch}
+              onChange={(e) => setAddExSearch(e.target.value)}
+              placeholder="Or search exercise library..."
+              className="w-full min-h-[40px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+            />
+            <div className="flex-1 overflow-y-auto flex flex-col gap-1.5">
+              {quickLibMatches.map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => {
+                    setExLogs((prev) => [
+                      ...prev,
+                      {
+                        name: ex.name,
+                        muscleGroup: ex.muscleGroup,
+                        sets: [
+                          { setNumber: 1, weightKg: 0, reps: 10, completed: false },
+                          { setNumber: 2, weightKg: 0, reps: 10, completed: false },
+                          { setNumber: 3, weightKg: 0, reps: 10, completed: false },
+                        ],
+                      },
+                    ]);
+                    setAddExerciseModalOpen(false);
+                  }}
+                  className="p-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-left flex items-center justify-between"
+                >
+                  <div>
+                    <p className="text-body-sm font-semibold">{ex.name}</p>
+                    <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                      {ex.muscleGroup} · {ex.equipment}
+                    </p>
+                  </div>
+                  <Icon name="add" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={zeroSetsConfirmOpen}
+        title="No sets marked completed"
+        description="Tap the check mark on completed sets before finishing, or save this workout as-is?"
+        confirmLabel="Save Anyway"
+        onCancel={() => setZeroSetsConfirmOpen(false)}
+        onConfirm={() => {
+          setZeroSetsConfirmOpen(false);
+          void commitFinishSession();
+        }}
+      />
     </div>
   );
 };
 
-// 3. Exercise Detail Screen
+// 3. Exercise Guide (Muscle Diagram + Text Form Cues — Video Removed for V1)
 export const ClientExerciseDetailView: React.FC = () => {
   const {
     firebaseUser,
     selectedExercise,
     setSelectedExercise,
-    activeWorkoutPlan,
+    personalWorkoutPlans,
+    activePersonalWorkoutPlan,
     selectedPlanDayIndex,
     allExercises,
     setCurrentView,
-    openAiAssistant,
     showToast,
   } = useApp();
   const ex = selectedExercise || allExercises[0];
 
-  const matchedPlanExercise = useMemo(() => {
-    if (!activeWorkoutPlan) return undefined;
-    for (const day of activeWorkoutPlan.days || []) {
-      const hit = day.exercises.find(
-        (item) => (item.exerciseId && item.exerciseId === ex.id) || item.name.toLowerCase() === ex.name.toLowerCase()
-      );
-      if (hit) return hit;
-    }
-    return undefined;
-  }, [activeWorkoutPlan, ex.id, ex.name]);
-
-  const resolvedTrainerUrl = matchedPlanExercise?.videoUrl || ex.trainerVideoUrl || '';
-  const mediaAvailability = useMemo(
-    () => getAvailableExerciseMediaOptions(ex, resolvedTrainerUrl),
-    [ex, resolvedTrainerUrl]
-  );
-
-  const [mediaTab, setMediaTab] = useState<'diagram' | 'video'>(
-    () => (mediaAvailability.hasVerified3d || mediaAvailability.hasTrainerVideo ? 'video' : 'diagram')
-  );
   const [targetDayIdx, setTargetDayIdx] = useState<number>(selectedPlanDayIndex || 0);
 
   useEffect(() => {
-    setMediaTab(
-      mediaAvailability.hasVerified3d || mediaAvailability.hasTrainerVideo ? 'video' : 'diagram'
-    );
-  }, [ex.id, mediaAvailability.hasVerified3d, mediaAvailability.hasTrainerVideo]);
-
-  useEffect(() => {
-    if (activeWorkoutPlan?.days?.length) {
-      setTargetDayIdx(Math.min(selectedPlanDayIndex || 0, activeWorkoutPlan.days.length - 1));
+    if (activePersonalWorkoutPlan?.days?.length) {
+      setTargetDayIdx(Math.min(selectedPlanDayIndex || 0, activePersonalWorkoutPlan.days.length - 1));
     }
-  }, [activeWorkoutPlan?.days?.length, selectedPlanDayIndex]);
+  }, [activePersonalWorkoutPlan?.days?.length, selectedPlanDayIndex]);
 
   const alternativeExercises = useMemo(() => {
     const ids = ex.alternatives || [];
@@ -2280,8 +2298,10 @@ export const ClientExerciseDetailView: React.FC = () => {
     return ids.map((id) => byId.get(id)).filter((item): item is ExerciseDef => Boolean(item));
   }, [ex.alternatives, allExercises]);
 
-  const canModifyActivePlan = Boolean(
-    firebaseUser && activeWorkoutPlan && activeWorkoutPlan.ownerId === firebaseUser.uid && activeWorkoutPlan.days.length > 0
+  const editablePlan =
+    personalWorkoutPlans.find((p) => p.status === 'active') || personalWorkoutPlans[0] || null;
+  const canModifyPersonalPlan = Boolean(
+    firebaseUser && editablePlan && editablePlan.ownerId === firebaseUser.uid && editablePlan.days.length > 0
   );
 
   return (
@@ -2295,66 +2315,22 @@ export const ClientExerciseDetailView: React.FC = () => {
         >
           <Icon name="arrow_back" />
         </button>
-        <h1 className="font-headline text-title-md">Exercise guide</h1>
+        <h1 className="font-headline text-title-md">Exercise Guide</h1>
         <div className="w-11" />
       </header>
 
       <main className="px-page-margin pb-10 flex-1 flex flex-col gap-4">
-        <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
-          <button
-            type="button"
-            onClick={() => setMediaTab('diagram')}
-            className={`min-h-[40px] rounded-sm text-label-md font-semibold ${
-              mediaTab === 'diagram' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : ''
-            }`}
-          >
-            Muscle map
-          </button>
-          <button
-            type="button"
-            onClick={() => setMediaTab('video')}
-            className={`min-h-[40px] rounded-sm text-label-md font-semibold ${
-              mediaTab === 'video' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : ''
-            }`}
-          >
-            Video demo
-          </button>
-        </div>
-
         <div className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col items-center justify-center gap-3">
-          {mediaTab === 'video' ? (
-            <ExerciseVideoPanel
-              exercise={ex}
-              exerciseId={ex.id}
-              clipId={ex.clipId}
-              exerciseName={ex.name}
-              muscleGroup={ex.muscleGroup}
-              targetMuscles={ex.targetMuscles}
-              difficulty={ex.difficulty}
-              equipment={ex.equipment}
-              trainerVideoUrl={resolvedTrainerUrl}
-              defaultSource={matchedPlanExercise?.videoSource}
-              defaultPresenter={matchedPlanExercise?.preferredPresenter}
-            />
-          ) : (
-            <MuscleActivationMap
-              primaryMuscle={ex.primaryMuscle}
-              muscleGroup={ex.category || ex.muscleGroup}
-              targetMuscles={ex.targetMuscles}
-              secondaryMuscleList={ex.secondaryMuscleList}
-              secondaryMusclesText={ex.secondaryMuscles}
-            />
-          )}
+          <MuscleActivationMap
+            primaryMuscle={ex.primaryMuscle}
+            muscleGroup={ex.category || ex.muscleGroup}
+            targetMuscles={ex.targetMuscles}
+            secondaryMuscleList={ex.secondaryMuscleList}
+            secondaryMusclesText={ex.secondaryMuscles}
+          />
 
           <div className="w-full pt-2.5 border-t border-light-border dark:border-dark-border text-left flex flex-col gap-1">
-            <div className="flex items-start justify-between gap-2">
-              <p className="font-headline text-headline-lg">{ex.name}</p>
-              {mediaAvailability.hasVerified3d && (
-                <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text shrink-0 pt-1">
-                  Verified 3D
-                </span>
-              )}
-            </div>
+            <p className="font-headline text-headline-lg">{ex.name}</p>
             <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
               {[
                 ex.category || ex.muscleGroup,
@@ -2370,11 +2346,6 @@ export const ClientExerciseDetailView: React.FC = () => {
                 Also known as: {ex.aliases.join(', ')}
               </p>
             )}
-            {matchedPlanExercise?.whySelected && (
-              <p className="text-label-sm text-light-primary-text dark:text-dark-primary-text mt-1">
-                In your plan: {matchedPlanExercise.whySelected}
-              </p>
-            )}
           </div>
         </div>
 
@@ -2388,539 +2359,288 @@ export const ClientExerciseDetailView: React.FC = () => {
         )}
 
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
-          <h2 className="font-headline text-title-md">Step-by-step instructions</h2>
+          <h2 className="font-headline text-title-md">Form instructions</h2>
           <ol className="flex flex-col gap-2">
             {ex.instructions.map((step, i) => (
               <li key={i} className="text-body-md flex gap-2.5">
-                <span className="font-headline text-light-primary-text dark:text-dark-primary-text tabular-nums">{i + 1}.</span>
+                <span className="font-headline text-light-primary-text dark:text-dark-primary-text tabular-nums">
+                  {i + 1}.
+                </span>
                 <span>{step}</span>
               </li>
             ))}
           </ol>
         </section>
 
-        {ex.breathingGuidance && (
-          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-1.5">
-            <h2 className="font-headline text-title-md">Breathing</h2>
-            <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary">
-              {ex.breathingGuidance}
-            </p>
-          </section>
-        )}
-
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
-          <h2 className="font-headline text-title-md text-light-warning dark:text-dark-warning">Common mistakes</h2>
-          <ul className="flex flex-col gap-1.5 list-disc pl-5 text-body-md text-light-text-secondary dark:text-dark-text-secondary">
-            {ex.commonMistakes.map((m, i) => (
-              <li key={i}>{m}</li>
-            ))}
-          </ul>
-        </section>
-
-        {ex.safetyGuidance && (
-          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-1.5">
-            <h2 className="font-headline text-title-md">Safety guidance</h2>
-            <p className="text-body-md text-light-text-secondary dark:text-dark-text-secondary">
-              {ex.safetyGuidance}
-            </p>
+        {ex.commonMistakes && ex.commonMistakes.length > 0 && (
+          <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
+            <h2 className="font-headline text-title-md">Common mistakes</h2>
+            <ul className="flex flex-col gap-1.5">
+              {ex.commonMistakes.map((m, i) => (
+                <li key={i} className="text-body-sm text-light-text-secondary dark:text-dark-text-secondary flex gap-2">
+                  <span>•</span>
+                  <span>{m}</span>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 
         {alternativeExercises.length > 0 && (
           <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-2">
-            <h2 className="font-headline text-title-md">Exercise alternatives</h2>
-            <div className="divide-y divide-light-border dark:divide-dark-border">
+            <h2 className="font-headline text-title-md">Alternatives</h2>
+            <div className="flex flex-wrap gap-2">
               {alternativeExercises.map((alt) => (
                 <button
                   key={alt.id}
                   type="button"
                   onClick={() => setSelectedExercise(alt)}
-                  className="w-full py-2.5 text-left flex items-center justify-between gap-2"
+                  className="min-h-[36px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm font-semibold"
                 >
-                  <div className="min-w-0">
-                    <p className="text-body-md font-medium truncate">{alt.name}</p>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                      {alt.category || alt.muscleGroup} · {alt.equipment} · {alt.difficulty}
-                    </p>
-                  </div>
-                  <Icon name="chevron_right" className="shrink-0 text-light-text-secondary dark:text-dark-text-secondary" />
+                  {alt.name}
                 </button>
               ))}
             </div>
           </section>
         )}
 
-        {canModifyActivePlan && activeWorkoutPlan && activeWorkoutPlan.days.length > 1 && (
-          <label className="flex flex-col gap-1 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-            Target workout day
+        {canModifyPersonalPlan && editablePlan && (
+          <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex items-center gap-2">
             <select
               value={targetDayIdx}
               onChange={(e) => setTargetDayIdx(Number(e.target.value))}
-              className="min-h-[42px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-3 py-2 text-label-md text-light-text-primary dark:text-dark-text-primary"
+              aria-label="Target personal plan day"
+              className="flex-1 min-h-[42px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
             >
-              {activeWorkoutPlan.days.map((d, idx) => (
-                <option key={`${d.label}-${idx}`} value={idx}>
-                  {d.label} ({d.exercises.length} exercises)
+              {editablePlan.days.map((d, idx) => (
+                <option key={idx} value={idx}>
+                  {d.label}
                 </option>
               ))}
             </select>
-          </label>
-        )}
-
-        <div className="mt-auto flex gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              openAiAssistant({
-                topic: 'workout',
-                contextExerciseName: ex.name,
-                contextDayIndex: selectedPlanDayIndex,
-                initialPrompt: `What exercises can replace ${ex.name}?`,
-              })
-            }
-            className="min-h-[48px] px-4 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text font-semibold text-label-md shrink-0 inline-flex items-center gap-1.5"
-          >
-            <Icon name="swap_horiz" className="text-[18px]" />
-            <span>AI swap</span>
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              if (!firebaseUser) return;
-              const newItem: PlanExercise = {
-                exerciseId: ex.id,
-                name: ex.name,
-                muscleGroup: ex.muscleGroup,
-                category: ex.category,
-                sets: 3,
-                reps: '10-12',
-                restSec: 90,
-                ...(mediaAvailability.hasVerified3d ? { videoSource: 'calotrix_3d' as const } : {}),
-                ...(resolvedTrainerUrl ? { videoUrl: resolvedTrainerUrl } : {}),
-              };
-              if (canModifyActivePlan && activeWorkoutPlan) {
-                const updatedDays = activeWorkoutPlan.days.map((d, idx) =>
-                  idx === targetDayIdx ? { ...d, exercises: [...d.exercises, newItem] } : d
+            <button
+              type="button"
+              onClick={async () => {
+                const updatedDays = editablePlan.days.map((d, idx) =>
+                  idx === targetDayIdx
+                    ? {
+                        ...d,
+                        exercises: [
+                          ...d.exercises,
+                          {
+                            exerciseId: ex.id,
+                            name: ex.name,
+                            muscleGroup: ex.muscleGroup,
+                            category: ex.category,
+                            sets: 3,
+                            reps: '10-12',
+                            restSec: 90,
+                          },
+                        ],
+                      }
+                    : d
                 );
-                await saveWorkoutPlan({ ...activeWorkoutPlan, days: updatedDays }, activeWorkoutPlan.id);
-                showToast(`Added ${ex.name} to ${activeWorkoutPlan.days[targetDayIdx]?.label || 'plan'}`, 'success');
-              } else {
-                await saveWorkoutPlan({
-                  ownerId: firebaseUser.uid,
-                  title: 'My Custom Split',
-                  goalTag: 'Strength',
-                  level: 'Intermediate',
-                  weeksCount: 4,
-                  isTemplate: false,
-                  status: 'active',
-                  days: [{ dayIndex: 0, label: 'Day 1', focus: ex.category || ex.muscleGroup, durationMin: 45, exercises: [newItem] }],
-                });
-                showToast(`Added ${ex.name} to your new active plan`, 'success');
-              }
-              setCurrentView('client_workout');
-            }}
-            className="flex-1 min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md"
-          >
-            Add to workout
-          </button>
-        </div>
+                await saveWorkoutPlan({ ...editablePlan, days: updatedDays }, editablePlan.id);
+                showToast(`Added ${ex.name} to ${editablePlan.days[targetDayIdx]?.label}`, 'success');
+              }}
+              className="min-h-[42px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold shrink-0"
+            >
+              + Add to Plan
+            </button>
+          </div>
+        )}
       </main>
     </div>
   );
 };
 
-const BUILDER_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
-const BUILDER_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Legs', 'Arms', 'Core'] as const;
-const BUILDER_NL_EXAMPLES = [
-  'Create a 5-day hypertrophy workout with chest and back priority, legs twice a week, and 60-minute sessions.',
-  'Build a 3-day beginner dumbbell-only full body plan for 40-minute sessions.',
-  'Design a 4-day advanced upper/lower strength split with RPE targets.',
-];
-
-// 4. Client Plan Builder (Unified Manual + Experience Modes + Natural Language + AI Smart Builder)
+// 4. Individual Flexible Workout Plan Builder (No Video Controls)
 export const ClientPlanBuilderView: React.FC = () => {
   const {
     firebaseUser,
-    profile,
-    activeWorkoutPlan,
+    personalWorkoutPlans,
+    allExercises,
     editingWorkoutPlan,
     setEditingWorkoutPlan,
-    workoutPlans,
-    workoutSessions,
-    progressLogs,
-    weeklyCheckIns,
-    mealLogs,
-    allExercises,
-    setSelectedPlanDayIndex,
     setCurrentView,
     showToast,
   } = useApp();
 
-  const initialExperience = normalizeExperienceMode(
-    editingWorkoutPlan?.intelligenceMeta?.experienceMode ||
-      profile?.experienceLevel ||
-      editingWorkoutPlan?.level,
-    profile?.activityLevel
-  );
-  const initialEquipment = normalizeEquipmentProfile(
-    editingWorkoutPlan?.intelligenceMeta?.equipmentProfile || profile?.equipmentProfile,
-    profile?.trainingPlace
-  );
-
-  const [editingPlanId, setEditingPlanId] = useState<string | undefined>(
-    editingWorkoutPlan?.id
-  );
-  const [title, setTitle] = useState(
-    editingWorkoutPlan?.title || '4-Day Upper / Lower Split'
-  );
-  const [goalTag, setGoalTag] = useState(editingWorkoutPlan?.goalTag || 'Hypertrophy');
-  const [experienceMode, setExperienceMode] =
-    useState<WorkoutExperienceLevel>(initialExperience);
-  const [equipmentProfile, setEquipmentProfile] =
-    useState<EquipmentProfile>(initialEquipment);
-  const [preferredStyle, setPreferredStyle] = useState(
-    editingWorkoutPlan?.intelligenceMeta?.preferredStyle || 'Hypertrophy'
-  );
-  const [targetDaysPerWeek, setTargetDaysPerWeek] = useState<number>(
-    editingWorkoutPlan?.days?.length || profile?.trainingDaysPerWeek || 4
-  );
-  const [targetDurationMin, setTargetDurationMin] = useState<number>(
-    editingWorkoutPlan?.days?.[0]?.durationMin || profile?.workoutDurationMin || 45
-  );
-  const [availableDays, setAvailableDays] = useState<string[]>(
-    editingWorkoutPlan?.intelligenceMeta?.availableDays ||
-      profile?.preferredWorkoutDays || ['Mon', 'Tue', 'Thu', 'Fri']
-  );
-  const [musclePriorities, setMusclePriorities] = useState<string[]>(
-    editingWorkoutPlan?.intelligenceMeta?.musclePriorities ||
-      profile?.musclePriorities || []
-  );
-  const [injuriesNote, setInjuriesNote] = useState(profile?.injuries || '');
-  const [dislikedInput, setDislikedInput] = useState('');
-  const [preferredInput, setPreferredInput] = useState('');
-  const [readiness, setReadiness] = useState<'fresh' | 'moderate' | 'fatigued'>('moderate');
-  const [naturalLanguagePrompt, setNaturalLanguagePrompt] = useState(
-    editingWorkoutPlan?.intelligenceMeta?.naturalLanguagePrompt || ''
-  );
-  const [weeksCount, setWeeksCount] = useState<number>(
-    editingWorkoutPlan?.weeksCount || 4
-  );
-  const [days, setDays] = useState<WorkoutPlanDay[]>(
+  const existingPlanId = editingWorkoutPlan?.id || undefined;
+  const [title, setTitle] = useState(editingWorkoutPlan?.title || 'My Workout Plan');
+  const [goalTag, setGoalTag] = useState(editingWorkoutPlan?.goalTag || 'Muscle gain');
+  const [weeksCount, setWeeksCount] = useState(editingWorkoutPlan?.weeksCount || 4);
+  const [days, setDays] = useState<WorkoutPlanDay[]>(() =>
     editingWorkoutPlan?.days?.length
-      ? editingWorkoutPlan.days
+      ? stripVideoFieldsFromDays(editingWorkoutPlan.days)
       : [
           {
             dayIndex: 0,
-            label: 'Mon · Upper Push',
+            label: 'Day 1 · Push',
             focus: 'Chest & Shoulders',
             durationMin: 45,
             exercises: [...DEFAULT_DAY_EXERCISES],
           },
         ]
   );
-
-  const [generatedMeta, setGeneratedMeta] = useState<Partial<WorkoutPlanIntelligenceMeta>>(
-    editingWorkoutPlan?.intelligenceMeta || {}
-  );
   const [activeDayIdx, setActiveDayIdx] = useState(0);
-  const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
-  const [showQualityPanel, setShowQualityPanel] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerSearch, setPickerSearch] = useState('');
-  const [pickerDifficulty, setPickerDifficulty] = useState<'All' | ExerciseDifficulty>('All');
-  const [pickerMuscle, setPickerMuscle] = useState('All');
-  const [respectEquipmentInPicker, setRespectEquipmentInPicker] = useState(true);
-  const [swapExerciseIdx, setSwapExerciseIdx] = useState<number | null>(null);
+  const [libSearch, setLibSearch] = useState('');
+  const [muscleFilter, setMuscleFilter] = useState('All');
+  const [equipmentFilter, setEquipmentFilter] = useState('All');
+  const [customExOpen, setCustomExOpen] = useState(false);
+  const [customExName, setCustomExName] = useState('');
+  const [customExMuscle, setCustomExMuscle] = useState('Chest');
   const [saving, setSaving] = useState(false);
-  const [aiFilling, setAiFilling] = useState(false);
 
-  const expProfile = EXPERIENCE_PROGRAMMING_PROFILES[experienceMode];
-  const currentDay = days[activeDayIdx] || days[0];
+  const safeDayIdx = Math.min(activeDayIdx, Math.max(0, days.length - 1));
+  const currentDay = days[safeDayIdx];
 
-  const liveQualityReport = useMemo(
+  const filteredCatalog = useMemo(
     () =>
-      validateWorkoutPlanQuality(days, {
-        experienceMode,
-        targetDaysPerWeek,
-        targetDurationMin,
-        goal: profile?.goal,
-        equipmentProfile,
-        injuries: injuriesNote,
-        musclePriorities,
+      searchAndFilterExercises(allExercises, {
+        query: libSearch,
+        category: muscleFilter,
+        equipmentGroup: equipmentFilter,
       }),
-    [
-      days,
-      experienceMode,
-      targetDaysPerWeek,
-      targetDurationMin,
-      profile?.goal,
-      equipmentProfile,
-      injuriesNote,
-      musclePriorities,
-    ]
+    [allExercises, libSearch, muscleFilter, equipmentFilter]
   );
 
-  const pickerExercises = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    return allExercises.filter((ex) => {
-      if (experienceMode === 'beginner' && ex.difficulty === 'Advanced') return false;
-      if (
-        respectEquipmentInPicker &&
-        !isExerciseCompatibleWithEquipment(ex, equipmentProfile)
-      ) {
-        return false;
-      }
-      const okDiff = pickerDifficulty === 'All' || ex.difficulty === pickerDifficulty;
-      const okMuscle =
-        pickerMuscle === 'All' ||
-        ex.targetMuscles.includes(pickerMuscle) ||
-        ex.muscleGroup === pickerMuscle;
-      const okQuery =
-        !q ||
-        ex.name.toLowerCase().includes(q) ||
-        ex.muscleGroup.toLowerCase().includes(q) ||
-        ex.equipment.toLowerCase().includes(q) ||
-        ex.targetMuscles.some((tm) => tm.toLowerCase().includes(q));
-      return okDiff && okMuscle && okQuery;
-    });
-  }, [
-    allExercises,
-    pickerSearch,
-    pickerDifficulty,
-    pickerMuscle,
-    experienceMode,
-    equipmentProfile,
-    respectEquipmentInPicker,
-  ]);
-
-  const inlineSwapCandidates = useMemo(() => {
-    if (swapExerciseIdx === null || !currentDay?.exercises?.[swapExerciseIdx]) return [];
-    const target = currentDay.exercises[swapExerciseIdx];
-    return findExerciseSubstitutions({
-      targetExercise: target,
-      catalog: allExercises,
-      equipmentProfile,
-      experienceMode,
-      injuries: injuriesNote,
-      excludeNames: currentDay.exercises.map((e) => e.name),
-      limit: 4,
-    });
-  }, [swapExerciseIdx, currentDay, allExercises, equipmentProfile, experienceMode, injuriesNote]);
-
-  const handleToggleDayTag = (dayShort: string) => {
-    setAvailableDays((prev) => {
-      const next = prev.includes(dayShort)
-        ? prev.filter((d) => d !== dayShort)
-        : [...prev, dayShort];
-      if (next.length > 0) setTargetDaysPerWeek(next.length);
-      return next;
-    });
-  };
-
-  const handleToggleMusclePriority = (muscle: string) => {
-    setMusclePriorities((prev) =>
-      prev.includes(muscle) ? prev.filter((m) => m !== muscle) : [...prev, muscle].slice(0, 4)
-    );
+  const updateCurrentDay = (updater: (d: WorkoutPlanDay) => WorkoutPlanDay) => {
+    setDays((prev) => prev.map((d, idx) => (idx === safeDayIdx ? updater(d) : d)));
   };
 
   const handleAddDay = () => {
-    const idx = days.length;
-    const dayPrefix = availableDays[idx] ? `${availableDays[idx]} · ` : '';
+    const nextIdx = days.length;
     setDays((prev) => [
       ...prev,
       {
-        dayIndex: idx,
-        label: `${dayPrefix}Day ${idx + 1}`,
-        focus: 'Full body',
-        durationMin: targetDurationMin,
+        dayIndex: nextIdx,
+        label: `Day ${nextIdx + 1}`,
+        focus: 'Custom Split',
+        durationMin: 45,
         exercises: [],
       },
     ]);
-    setActiveDayIdx(idx);
+    setActiveDayIdx(nextIdx);
   };
 
-  const handleRemoveDay = (idx: number) => {
-    if (days.length <= 1) return;
-    setDays((prev) =>
-      prev
-        .filter((_, i) => i !== idx)
-        .map((d, newIdx) => ({ ...d, dayIndex: newIdx }))
-    );
-    setActiveDayIdx((prev) => Math.max(0, Math.min(prev, days.length - 2)));
+  const handleDuplicateDay = (idx: number) => {
+    const src = days[idx];
+    if (!src) return;
+    const copy: WorkoutPlanDay = {
+      ...src,
+      dayIndex: days.length,
+      label: `${src.label} (Copy)`,
+      exercises: src.exercises.map((e) => ({ ...e })),
+    };
+    const next = [...days, copy].map((d, i) => ({ ...d, dayIndex: i }));
+    setDays(next);
+    setActiveDayIdx(next.length - 1);
+    showToast(`Duplicated "${src.label}"`, 'info');
   };
 
-  const handleQuickFixQuality = () => {
-    const fixed = hardenAndValidateWorkoutPlan({
-      days,
-      experienceMode,
-      equipmentProfile,
-      injuries: injuriesNote,
-      targetDaysPerWeek,
-      targetDurationMin,
-      goal: profile?.goal,
-      musclePriorities,
-      catalog: allExercises,
-    });
-    setDays(fixed.days);
-    showToast(
-      fixed.autoAdjustments.length > 0
-        ? `Applied ${fixed.autoAdjustments.length} plan fix(es)`
-        : 'Normalized sets, rest, and movement targets',
-      'success'
-    );
-  };
-
-  const handleAiGenerate = async (overridePrompt?: string) => {
-    const activePrompt = (overridePrompt ?? naturalLanguagePrompt).trim();
-    if (overridePrompt !== undefined) setNaturalLanguagePrompt(overridePrompt);
-    setAiFilling(true);
-    try {
-      const progressContext = buildWorkoutProgressSnapshot({
-        profile,
-        activeWorkoutPlan,
-        workoutPlans,
-        workoutSessions,
-        progressLogs,
-        weeklyCheckIns,
-        mealLogs,
-      });
-      const parsedCommaList = (raw: string) =>
-        raw
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 10);
-
-      const generated = await generateWorkoutPlanWithAI({
-        goal: profile?.goal,
-        progressRate: profile?.progressRate,
-        activityLevel: profile?.activityLevel,
-        trainingType: profile?.trainingType,
-        trainingDaysPerWeek: targetDaysPerWeek,
-        workoutDurationMin: targetDurationMin,
-        weightKg: profile?.weightKg,
-        heightCm: profile?.heightCm,
-        bodyFatPct: profile?.bodyFatPct,
-        trainingPlace: deriveDefaultTrainingPlace(profile?.trainingType, profile?.trainingPlace),
-        injuries: injuriesNote || undefined,
-        experienceLevel: experienceMode,
-        equipmentProfile,
-        preferredStyle,
-        availableDays: availableDays.length > 0 ? availableDays : undefined,
-        musclePriorities: musclePriorities.length > 0 ? musclePriorities : undefined,
-        preferredExercises: parsedCommaList(preferredInput),
-        dislikedExercises: parsedCommaList(dislikedInput),
-        recoveryFeedback: { readiness },
-        ...(activePrompt ? { naturalLanguagePrompt: activePrompt } : {}),
-        progressContext,
-      });
-
-      setTitle(generated.title);
-      setGoalTag(generated.goalTag || preferredStyle || 'AI Personalized');
-      setWeeksCount(generated.weeksCount || 4);
-      if (generated.days.length > 0) {
-        setDays(generated.days);
-        setActiveDayIdx(0);
-      }
-      if (generated.intelligenceMeta) {
-        setGeneratedMeta(generated.intelligenceMeta);
-      }
-      showToast(
-        `${expProfile.label} plan generated — customize any exercise or Save!`,
-        'success'
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Could not generate workout plan with AI.',
-        'error'
-      );
-    } finally {
-      setAiFilling(false);
+  const handleDeleteDay = (idx: number) => {
+    if (days.length <= 1) {
+      showToast('A workout plan needs at least 1 day.', 'info');
+      return;
     }
+    const next = days.filter((_, i) => i !== idx).map((d, i) => ({ ...d, dayIndex: i }));
+    setDays(next);
+    setActiveDayIdx(Math.max(0, Math.min(safeDayIdx, next.length - 1)));
+  };
+
+  const handleMoveExercise = (exIdx: number, direction: -1 | 1) => {
+    if (!currentDay) return;
+    const targetIdx = exIdx + direction;
+    if (targetIdx < 0 || targetIdx >= currentDay.exercises.length) return;
+    updateCurrentDay((d) => {
+      const copy = [...d.exercises];
+      const [moved] = copy.splice(exIdx, 1);
+      copy.splice(targetIdx, 0, moved);
+      return { ...d, exercises: copy };
+    });
+  };
+
+  const handleAddFromCatalog = (ex: ExerciseDef) => {
+    updateCurrentDay((d) => ({
+      ...d,
+      exercises: [
+        ...d.exercises,
+        {
+          exerciseId: ex.id,
+          name: ex.name,
+          muscleGroup: ex.muscleGroup,
+          category: ex.category,
+          sets: 3,
+          reps: '10-12',
+          restSec: 90,
+        },
+      ],
+    }));
+    setPickerOpen(false);
+    showToast(`Added ${ex.name}`, 'success');
+  };
+
+  const handleAddCustomExercise = () => {
+    const trimmed = customExName.trim();
+    if (!trimmed) return;
+    updateCurrentDay((d) => ({
+      ...d,
+      exercises: [
+        ...d.exercises,
+        {
+          name: trimmed,
+          muscleGroup: customExMuscle,
+          sets: 3,
+          reps: '10-12',
+          restSec: 90,
+        },
+      ],
+    }));
+    setCustomExName('');
+    setCustomExOpen(false);
+    showToast(`Added ${trimmed}`, 'success');
   };
 
   const handleSave = async () => {
-    if (!firebaseUser || !title.trim()) return;
+    if (!firebaseUser) return;
     setSaving(true);
     try {
-      const canUpdateExisting =
-        Boolean(editingPlanId) &&
-        workoutPlans.some(
-          (p) => p.id === editingPlanId && p.ownerId === firebaseUser.uid
-        );
-
-      const intelligenceMeta: WorkoutPlanIntelligenceMeta = {
-        experienceMode,
-        equipmentProfile,
-        preferredStyle,
-        periodizationModel:
-          generatedMeta.periodizationModel || expProfile.periodizationModel,
-        ...(generatedMeta.coachSummary ? { coachSummary: generatedMeta.coachSummary } : {}),
-        ...(generatedMeta.adaptationNote ? { adaptationNote: generatedMeta.adaptationNote } : {}),
-        recoveryGuidance: generatedMeta.recoveryGuidance || expProfile.recoveryGuidance,
-        ...(typeof generatedMeta.deloadRecommended === 'boolean'
-          ? { deloadRecommended: generatedMeta.deloadRecommended }
-          : {}),
-        ...(generatedMeta.deloadNote ? { deloadNote: generatedMeta.deloadNote } : {}),
-        ...(naturalLanguagePrompt.trim()
-          ? { naturalLanguagePrompt: naturalLanguagePrompt.trim().slice(0, 400) }
-          : {}),
-        availableDays: availableDays.slice(0, 7),
-        musclePriorities: musclePriorities.slice(0, 8),
-        qualityReport: liveQualityReport,
-      };
-
-      await Promise.all(
-        workoutPlans
-          .filter(
-            (p) =>
-              !p.isTemplate &&
-              p.ownerId === firebaseUser.uid &&
-              p.status === 'active' &&
-              p.id !== (canUpdateExisting ? editingPlanId : undefined)
-          )
-          .map((p) => saveWorkoutPlan({ ...p, status: 'draft' }, p.id))
-      );
-
+      const cleanDays = stripVideoFieldsFromDays(days);
+      // Only deactivate other personal plans (never touch trainer-assigned plans)
+      for (const p of personalWorkoutPlans) {
+        if (p.id !== existingPlanId && p.status === 'active') {
+          await saveWorkoutPlan({ ...p, status: 'draft' }, p.id);
+        }
+      }
       await saveWorkoutPlan(
         {
           ownerId: firebaseUser.uid,
-          title: title.trim(),
-          goalTag,
-          level: experienceModeToDisplayLabel(experienceMode),
-          weeksCount,
+          title: title.trim() || 'My Workout Plan',
+          goalTag: goalTag.trim() || 'General fitness',
+          level: editingWorkoutPlan?.level || 'Intermediate',
+          weeksCount: Math.max(1, Math.min(52, weeksCount)),
+          folder: editingWorkoutPlan?.folder || 'Personal Plans',
           isTemplate: false,
           status: 'active',
-          days,
-          intelligenceMeta,
+          days: cleanDays,
         },
-        canUpdateExisting ? editingPlanId : undefined
+        existingPlanId
       );
-
-      await updateUserProfile(firebaseUser.uid, {
-        experienceLevel: experienceMode,
-        equipmentProfile,
-        preferredWorkoutDays: availableDays.slice(0, 7),
-        musclePriorities: musclePriorities.slice(0, 8),
-      }).catch(() => {});
-
       setEditingWorkoutPlan(null);
-      setSelectedPlanDayIndex(0);
-      showToast(
-        canUpdateExisting ? 'Workout plan updated & active!' : 'Workout plan saved & activated!',
-        'success'
-      );
+      showToast('Workout plan saved!', 'success');
       setCurrentView('client_workout');
-    } catch {
-      showToast('Could not save workout plan.', 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save workout plan.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
-      <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between gap-2">
+    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background pb-24 flex flex-col">
+      <header className="sticky top-0 z-20 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur border-b border-light-border dark:border-dark-border px-page-margin py-3 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
@@ -2928,835 +2648,411 @@ export const ClientPlanBuilderView: React.FC = () => {
             setCurrentView('client_workout');
           }}
           aria-label="Back"
-          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
+          className="w-10 h-10 rounded-full bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border flex items-center justify-center"
         >
           <Icon name="arrow_back" />
         </button>
-        <div className="min-w-0 flex-1 text-center">
-          <h1 className="font-headline text-title-md truncate">
-            {editingPlanId ? 'Edit workout plan' : 'Smart workout builder'}
-          </h1>
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
-            {expProfile.label} · {EQUIPMENT_PROFILE_LABELS[equipmentProfile]}
-          </p>
-        </div>
+        <h1 className="font-headline text-title-md">
+          {existingPlanId ? 'Edit Workout Plan' : 'New Workout Plan'}
+        </h1>
         <button
           type="button"
-          disabled={saving || !title.trim()}
+          disabled={saving}
           onClick={handleSave}
-          className="min-h-[44px] px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50 shrink-0 whitespace-nowrap"
+          className="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-60"
         >
           {saving ? 'Saving...' : 'Save'}
         </button>
       </header>
 
-      <main className="px-page-margin pb-12 flex-1 flex flex-col gap-4">
-        {/* 1. Experience Mode Selector */}
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-x-2 gap-y-1 flex-wrap">
-            <span className="text-label-sm font-semibold uppercase tracking-wider text-light-text-secondary dark:text-dark-text-secondary">
-              Experience mode
-            </span>
-            <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium tabular-nums whitespace-nowrap">
-              {expProfile.setsPerExerciseRange[0]}–{expProfile.setsPerExerciseRange[1]} sets · RPE{' '}
-              {expProfile.rpeRange[0]}–{expProfile.rpeRange[1]}
-            </span>
+      <main className="px-page-margin pt-4 flex flex-col gap-4">
+        {/* Plan Metadata */}
+        <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-3">
+          <div>
+            <label className="text-label-sm font-semibold block mb-1">Plan Name</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g., Push Pull Legs"
+              className="w-full min-h-[42px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-md font-semibold"
+            />
           </div>
-          <div className="grid grid-cols-2 min-[420px]:grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
-            {(['beginner', 'intermediate', 'advanced', 'custom'] as WorkoutExperienceLevel[]).map(
-              (mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setExperienceMode(mode)}
-                  className={`min-h-[38px] px-2 rounded-sm text-label-sm font-semibold whitespace-nowrap truncate ${
-                    experienceMode === mode
-                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                      : 'text-light-text-secondary dark:text-dark-text-secondary'
-                  }`}
-                >
-                  {EXPERIENCE_PROGRAMMING_PROFILES[mode].label}
-                </button>
-              )
-            )}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="text-label-sm font-semibold block mb-1">Goal</label>
+              <input
+                type="text"
+                value={goalTag}
+                onChange={(e) => setGoalTag(e.target.value)}
+                placeholder="Muscle gain, Strength..."
+                className="w-full min-h-[40px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+              />
+            </div>
+            <div>
+              <label className="text-label-sm font-semibold block mb-1">Weeks</label>
+              <input
+                type="number"
+                min={1}
+                max={24}
+                value={weeksCount}
+                onChange={(e) => setWeeksCount(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+                className="w-full min-h-[40px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm tabular-nums"
+              />
+            </div>
           </div>
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-            {expProfile.summary}
-          </p>
         </section>
 
-        {/* 2. Natural-Language Workout Builder + AI Generator */}
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 p-3.5 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-label-sm font-semibold uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text inline-flex items-center gap-1">
-              <Icon name="auto_awesome" className="text-[16px]" />
-              <span>Natural-language AI builder</span>
-            </span>
+        {/* Workout Days Pills */}
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {days.map((d, idx) => (
+              <button
+                key={`${idx}-${d.label}`}
+                type="button"
+                onClick={() => setActiveDayIdx(idx)}
+                className={`min-h-[38px] px-3 rounded-md text-label-sm font-semibold whitespace-nowrap border ${
+                  idx === safeDayIdx
+                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
+                    : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
             <button
               type="button"
-              onClick={() => setShowAdvancedConfig((v) => !v)}
-              className="text-label-sm font-semibold text-light-text-secondary dark:text-dark-text-secondary"
+              onClick={handleAddDay}
+              className="min-h-[38px] px-3 rounded-md border border-dashed border-light-border dark:border-dark-border text-label-sm font-semibold whitespace-nowrap"
             >
-              {showAdvancedConfig ? 'Hide settings' : 'Settings & equipment'}
+              + Add Day
             </button>
           </div>
 
-          <textarea
-            rows={2}
-            value={naturalLanguagePrompt}
-            onChange={(e) => setNaturalLanguagePrompt(e.target.value)}
-            placeholder="Describe your ideal workout (e.g., 5-day hypertrophy with chest & back priority, legs 2×/wk, 60-min sessions)..."
-            className="w-full rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-body-md resize-none"
-          />
-
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-            {BUILDER_NL_EXAMPLES.map((exPrompt, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setNaturalLanguagePrompt(exPrompt)}
-                className="px-2.5 py-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm text-light-text-secondary dark:text-dark-text-secondary whitespace-nowrap shrink-0"
-              >
-                {i === 0 ? '5-day hypertrophy' : i === 1 ? '3-day beginner dumbbells' : '4-day advanced strength'}
-              </button>
-            ))}
-          </div>
-
-          {showAdvancedConfig && (
-            <div className="pt-2.5 border-t border-light-border dark:border-dark-border flex flex-col gap-3">
-              <div>
-                <label className="text-label-sm font-semibold block mb-1.5">
-                  Equipment availability
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(Object.keys(EQUIPMENT_PROFILE_LABELS) as EquipmentProfile[]).map((eq) => (
-                    <button
-                      key={eq}
-                      type="button"
-                      onClick={() => setEquipmentProfile(eq)}
-                      className={`min-h-[38px] px-2.5 rounded-md border text-label-sm font-medium ${
-                        equipmentProfile === eq
-                          ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
-                          : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
-                      }`}
-                    >
-                      {EQUIPMENT_PROFILE_LABELS[eq]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
+          {currentDay && (
+            <div className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-3">
               <div className="grid grid-cols-2 gap-2">
-                <label className="min-w-0 text-label-sm">
-                  Training style
-                  <select
-                    value={preferredStyle}
-                    onChange={(e) => setPreferredStyle(e.target.value)}
-                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-                  >
-                    <option value="Hypertrophy">Hypertrophy</option>
-                    <option value="Strength">Strength</option>
-                    <option value="Powerbuilding">Powerbuilding</option>
-                    <option value="Fat Loss & Conditioning">Fat Loss & Conditioning</option>
-                    <option value="Athletic Mixed">Athletic Mixed</option>
-                    <option value="Mobility & Core">Mobility & Core</option>
-                  </select>
-                </label>
-                <label className="min-w-0 text-label-sm">
-                  Session duration (min)
-                  <select
-                    value={targetDurationMin}
-                    onChange={(e) => setTargetDurationMin(Number(e.target.value))}
-                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md tabular-nums"
-                  >
-                    {[30, 40, 45, 60, 75, 90].map((m) => (
-                      <option key={m} value={m}>
-                        {m} min
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-label-sm font-semibold">Available training days</span>
-                  <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                    {targetDaysPerWeek} days/wk
-                  </span>
-                </div>
-                <div className="grid grid-cols-7 gap-1">
-                  {BUILDER_WEEKDAYS.map((wd) => {
-                    const active = availableDays.includes(wd);
-                    return (
-                      <button
-                        key={wd}
-                        type="button"
-                        onClick={() => handleToggleDayTag(wd)}
-                        className={`min-h-[36px] rounded-sm text-label-sm font-semibold border ${
-                          active
-                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
-                            : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
-                        }`}
-                      >
-                        {wd}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <span className="text-label-sm font-semibold block mb-1">
-                  Muscle-group priorities
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {BUILDER_MUSCLES.map((mg) => {
-                    const active = musclePriorities.includes(mg);
-                    return (
-                      <button
-                        key={mg}
-                        type="button"
-                        onClick={() => handleToggleMusclePriority(mg)}
-                        className={`min-h-[36px] px-2.5 rounded-sm text-label-sm border ${
-                          active
-                            ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
-                            : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
-                        }`}
-                      >
-                        {mg}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <label className="min-w-0 text-label-sm">
-                  Injuries / restrictions
+                <div>
+                  <label className="text-[11px] font-semibold text-light-text-secondary dark:text-dark-text-secondary block mb-1">
+                    Day Name (Push, Pull, Legs...)
+                  </label>
                   <input
                     type="text"
-                    value={injuriesNote}
-                    onChange={(e) => setInjuriesNote(e.target.value)}
-                    placeholder="e.g., left shoulder, knees"
-                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                    value={currentDay.label}
+                    onChange={(e) =>
+                      updateCurrentDay((d) => ({ ...d, label: e.target.value }))
+                    }
+                    className="w-full min-h-[40px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm font-semibold"
                   />
-                </label>
-                <label className="min-w-0 text-label-sm">
-                  Recovery readiness
-                  <select
-                    value={readiness}
-                    onChange={(e) => setReadiness(e.target.value as typeof readiness)}
-                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
-                  >
-                    <option value="fresh">Fresh / High readiness</option>
-                    <option value="moderate">Moderate / Normal</option>
-                    <option value="fatigued">Fatigued / Sore</option>
-                  </select>
-                </label>
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-light-text-secondary dark:text-dark-text-secondary block mb-1">
+                    Focus
+                  </label>
+                  <input
+                    type="text"
+                    value={currentDay.focus}
+                    onChange={(e) =>
+                      updateCurrentDay((d) => ({ ...d, focus: e.target.value }))
+                    }
+                    placeholder="Chest & Triceps..."
+                    className="w-full min-h-[40px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+                  />
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <label className="min-w-0 text-label-sm">
-                  Include exercises
-                  <input
-                    type="text"
-                    value={preferredInput}
-                    onChange={(e) => setPreferredInput(e.target.value)}
-                    placeholder="Comma separated"
-                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
-                  />
-                </label>
-                <label className="min-w-0 text-label-sm">
-                  Avoid exercises
-                  <input
-                    type="text"
-                    value={dislikedInput}
-                    onChange={(e) => setDislikedInput(e.target.value)}
-                    placeholder="Comma separated"
-                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
-                  />
-                </label>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDuplicateDay(safeDayIdx)}
+                  className="min-h-[36px] px-3 rounded-md border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                >
+                  Duplicate Day
+                </button>
+                <button
+                  type="button"
+                  disabled={days.length <= 1}
+                  onClick={() => handleDeleteDay(safeDayIdx)}
+                  className="min-h-[36px] px-3 rounded-md border border-light-border dark:border-dark-border text-light-error dark:text-dark-error text-label-sm font-semibold disabled:opacity-40"
+                >
+                  Delete Day
+                </button>
               </div>
             </div>
           )}
-
-          <button
-            type="button"
-            disabled={aiFilling}
-            onClick={() => handleAiGenerate()}
-            className="w-full min-h-[44px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary px-3.5 flex items-center justify-center gap-2 text-label-md font-semibold disabled:opacity-60"
-          >
-            <Icon name="auto_awesome" className="text-[18px]" />
-            <span>
-              {aiFilling
-                ? `Building ${expProfile.label} plan...`
-                : naturalLanguagePrompt.trim()
-                  ? 'Generate plan from prompt & settings'
-                  : `Auto-fill ${expProfile.label} plan with AI`}
-            </span>
-          </button>
         </section>
 
-        {/* 3. Plan Title & Metadata */}
-        <div className="grid grid-cols-3 gap-2">
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Plan name"
-            className="col-span-2 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-3.5 py-2.5 font-headline text-title-md"
-          />
-          <label className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 flex flex-col justify-center text-label-sm">
-            <span className="text-light-text-secondary dark:text-dark-text-secondary">Weeks</span>
-            <input
-              type="number"
-              min={1}
-              max={16}
-              value={weeksCount}
-              onChange={(e) => setWeeksCount(Math.max(1, Math.min(16, Number(e.target.value) || 1)))}
-              className="w-full bg-transparent font-headline text-label-md tabular-nums focus:outline-none"
-            />
-          </label>
-        </div>
-
-        {/* 4. Day Tabs */}
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {days.map((d, i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => {
-                setActiveDayIdx(i);
-                setSwapExerciseIdx(null);
-              }}
-              className={`min-h-[40px] px-3 py-2 rounded-md text-label-md whitespace-nowrap border ${
-                i === activeDayIdx
-                  ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
-                  : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
-              }`}
-            >
-              {d.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={handleAddDay}
-            className="min-h-[40px] px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md whitespace-nowrap"
-          >
-            + Add day
-          </button>
-        </div>
-
-        {/* 5. Active Day Editor */}
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-              {currentDay.exercises.length} exercises · ~{liveQualityReport.estimatedAvgDurationMin} min avg
-            </span>
-            {days.length > 1 && (
-              <button
-                type="button"
-                onClick={() => handleRemoveDay(activeDayIdx)}
-                className="text-label-sm text-light-error dark:text-dark-error font-medium"
-              >
-                Remove day
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="text"
-              value={currentDay.label}
-              onChange={(e) =>
-                setDays((prev) =>
-                  prev.map((d, i) => (i === activeDayIdx ? { ...d, label: e.target.value } : d))
-                )
-              }
-              placeholder="Day label"
-              className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-            />
-            <input
-              type="text"
-              value={currentDay.focus}
-              onChange={(e) =>
-                setDays((prev) =>
-                  prev.map((d, i) => (i === activeDayIdx ? { ...d, focus: e.target.value } : d))
-                )
-              }
-              placeholder="Muscle focus"
-              className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
-            />
-          </div>
-
-          {currentDay.exercises.map((ex, ei) => {
-            const videoSource = ex.videoSource || 'calotrix_3d';
-            const showRpeFields = experienceMode === 'advanced' || experienceMode === 'custom' || ex.rpeTarget !== undefined;
-            const isSwappingHere = swapExerciseIdx === ei;
-            return (
+        {/* Exercises List for Active Day */}
+        {currentDay && (
+          <section className="flex flex-col gap-2.5">
+            {currentDay.exercises.map((ex, ei) => (
               <div
-                key={`${ex.name}-${ei}`}
-                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
+                key={`${ei}-${ex.exerciseId || ex.name}`}
+                className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-medium text-body-md truncate">{ex.name}</p>
-                    <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                      {ex.muscleGroup}
-                      {ex.progressionRule ? ` · ${ex.progressionRule}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setSwapExerciseIdx(isSwappingHere ? null : ei)}
-                      className="min-h-[32px] px-2 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium"
-                    >
-                      {isSwappingHere ? 'Close' : 'Swap'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDays((prev) =>
-                          prev.map((d, i) =>
-                            i === activeDayIdx
-                              ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
-                              : d
-                          )
-                        )
-                      }
-                      aria-label="Remove exercise"
-                      className="w-8 h-8 flex items-center justify-center text-light-text-secondary dark:text-dark-text-secondary"
-                    >
-                      <Icon name="close" className="text-[18px]" />
-                    </button>
-                  </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    aria-label={`Exercise ${ei + 1} name`}
+                    value={ex.name}
+                    onChange={(e) =>
+                      updateCurrentDay((d) => ({
+                        ...d,
+                        exercises: d.exercises.map((item, idx) =>
+                          idx === ei ? { ...item, name: e.target.value } : item
+                        ),
+                      }))
+                    }
+                    className="flex-1 min-h-[38px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-md font-semibold"
+                  />
+                  <button
+                    type="button"
+                    disabled={ei === 0}
+                    onClick={() => handleMoveExercise(ei, -1)}
+                    aria-label="Move exercise up"
+                    className="w-9 h-9 rounded-md border border-light-border dark:border-dark-border flex items-center justify-center disabled:opacity-30"
+                  >
+                    <Icon name="arrow_upward" className="text-[16px]" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ei === currentDay.exercises.length - 1}
+                    onClick={() => handleMoveExercise(ei, 1)}
+                    aria-label="Move exercise down"
+                    className="w-9 h-9 rounded-md border border-light-border dark:border-dark-border flex items-center justify-center disabled:opacity-30"
+                  >
+                    <Icon name="arrow_downward" className="text-[16px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateCurrentDay((d) => ({
+                        ...d,
+                        exercises: d.exercises.filter((_, idx) => idx !== ei),
+                      }))
+                    }
+                    aria-label="Remove exercise"
+                    className="w-9 h-9 rounded-md border border-light-border dark:border-dark-border text-light-error dark:text-dark-error flex items-center justify-center"
+                  >
+                    <Icon name="close" className="text-[16px]" />
+                  </button>
                 </div>
 
-                {isSwappingHere && (
-                  <div className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-2.5 flex flex-col gap-1.5">
-                    <p className="text-label-sm font-semibold">
-                      Compatible substitutes ({EQUIPMENT_PROFILE_LABELS[equipmentProfile]})
-                    </p>
-                    {inlineSwapCandidates.length === 0 ? (
-                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                        No matches for current equipment/injury filters.
-                      </p>
-                    ) : (
-                      inlineSwapCandidates.map((cand) => (
-                        <button
-                          key={cand.exercise.id}
-                          type="button"
-                          onClick={() => {
-                            setDays((prev) =>
-                              prev.map((d, i) =>
-                                i === activeDayIdx
-                                  ? {
-                                      ...d,
-                                      exercises: d.exercises.map((item, idx) =>
-                                        idx === ei
-                                          ? {
-                                              ...item,
-                                              exerciseId: cand.exercise.id,
-                                              name: cand.exercise.name,
-                                              muscleGroup: cand.exercise.muscleGroup,
-                                              movementPattern: cand.movementPattern,
-                                              sets: cand.suggestedSets,
-                                              reps: cand.suggestedReps,
-                                              restSec: cand.suggestedRestSec,
-                                              ...(cand.exercise.clipId
-                                                ? { videoSource: 'calotrix_3d' as const }
-                                                : {}),
-                                            }
-                                          : item
-                                      ),
-                                    }
-                                  : d
-                              )
-                            );
-                            setSwapExerciseIdx(null);
-                          }}
-                          className="p-2 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised text-left flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-label-md font-medium truncate">{cand.exercise.name}</p>
-                            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
-                              {cand.stimulusMatchLabel} · {cand.exercise.equipment}
-                            </p>
-                          </div>
-                          <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text shrink-0">
-                            Use
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-
-                <div className={`grid gap-2 ${showRpeFields ? 'grid-cols-4' : 'grid-cols-3'}`}>
-                  <label className="text-label-sm">
-                    Sets
+                <div className="grid grid-cols-4 gap-1.5">
+                  <div>
+                    <label className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary block mb-0.5">
+                      Sets
+                    </label>
                     <input
                       type="number"
+                      min={1}
+                      max={10}
                       value={ex.sets}
                       onChange={(e) =>
-                        setDays((prev) =>
-                          prev.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
+                        updateCurrentDay((d) => ({
+                          ...d,
+                          exercises: d.exercises.map((item, idx) =>
+                            idx === ei
+                              ? { ...item, sets: Math.max(1, Math.min(10, Number(e.target.value) || 1)) }
+                              : item
+                          ),
+                        }))
                       }
-                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                      className="w-full min-h-[38px] px-2 rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-center text-body-sm font-semibold tabular-nums"
                     />
-                  </label>
-                  <label className="text-label-sm">
-                    Reps
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary block mb-0.5">
+                      Reps
+                    </label>
                     <input
                       type="text"
                       value={ex.reps}
                       onChange={(e) =>
-                        setDays((prev) =>
-                          prev.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, reps: e.target.value } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
+                        updateCurrentDay((d) => ({
+                          ...d,
+                          exercises: d.exercises.map((item, idx) =>
+                            idx === ei ? { ...item, reps: e.target.value } : item
+                          ),
+                        }))
                       }
-                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                      placeholder="8-12"
+                      className="w-full min-h-[38px] px-2 rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-center text-body-sm font-semibold tabular-nums"
                     />
-                  </label>
-                  <label className="text-label-sm">
-                    Rest (s)
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary block mb-0.5">
+                      Target kg
+                    </label>
                     <input
                       type="number"
+                      step="0.5"
+                      min={0}
+                      value={ex.targetWeightKg || ''}
+                      placeholder="—"
+                      onChange={(e) =>
+                        updateCurrentDay((d) => ({
+                          ...d,
+                          exercises: d.exercises.map((item, idx) =>
+                            idx === ei
+                              ? {
+                                  ...item,
+                                  targetWeightKg:
+                                    Number(e.target.value) > 0 ? Number(e.target.value) : undefined,
+                                }
+                              : item
+                          ),
+                        }))
+                      }
+                      className="w-full min-h-[38px] px-2 rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-center text-body-sm font-semibold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary block mb-0.5">
+                      Rest (s)
+                    </label>
+                    <input
+                      type="number"
+                      min={15}
+                      max={300}
+                      step={15}
                       value={ex.restSec}
                       onChange={(e) =>
-                        setDays((prev) =>
-                          prev.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
+                        updateCurrentDay((d) => ({
+                          ...d,
+                          exercises: d.exercises.map((item, idx) =>
+                            idx === ei
+                              ? { ...item, restSec: Math.max(15, Math.min(300, Number(e.target.value) || 60)) }
+                              : item
+                          ),
+                        }))
                       }
-                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                      className="w-full min-h-[38px] px-2 rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-center text-body-sm font-semibold tabular-nums"
                     />
-                  </label>
-                  {showRpeFields && (
-                    <label className="text-label-sm">
-                      RPE
-                      <input
-                        type="number"
-                        step="0.5"
-                        min={5}
-                        max={10}
-                        value={ex.rpeTarget ?? 8}
-                        onChange={(e) => {
-                          const val = Math.max(5, Math.min(10, Number(e.target.value) || 8));
-                          setDays((prev) =>
-                            prev.map((d, i) =>
-                              i === activeDayIdx
-                                ? {
-                                    ...d,
-                                    exercises: d.exercises.map((item, idx) =>
-                                      idx === ei
-                                        ? { ...item, rpeTarget: val, rirTarget: Math.max(0, Math.round(10 - val)) }
-                                        : item
-                                    ),
-                                  }
-                                : d
-                            )
-                          );
-                        }}
-                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                      />
-                    </label>
-                  )}
-                </div>
-
-                <div className="pt-2 border-t border-light-border dark:border-dark-border flex flex-col gap-1.5">
-                  <div className="grid grid-cols-2 p-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDays((prev) =>
-                          prev.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, videoSource: 'calotrix_3d' } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
-                      }
-                      className={`py-1 rounded-sm text-label-sm font-semibold ${
-                        videoSource === 'calotrix_3d'
-                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                          : 'text-light-text-secondary dark:text-dark-text-secondary'
-                      }`}
-                    >
-                      Calotrix 3D
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDays((prev) =>
-                          prev.map((d, i) =>
-                            i === activeDayIdx
-                              ? {
-                                  ...d,
-                                  exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, videoSource: 'trainer' } : item
-                                  ),
-                                }
-                              : d
-                          )
-                        )
-                      }
-                      className={`py-1 rounded-sm text-label-sm font-semibold ${
-                        videoSource === 'trainer'
-                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                          : 'text-light-text-secondary dark:text-dark-text-secondary'
-                      }`}
-                    >
-                      Trainer video
-                    </button>
                   </div>
-                  <input
-                    type="url"
-                    value={ex.videoUrl || ''}
-                    onChange={(e) =>
-                      setDays((prev) =>
-                        prev.map((d, i) =>
-                          i === activeDayIdx
-                            ? {
-                                ...d,
-                                exercises: d.exercises.map((item, idx) =>
-                                  idx === ei ? { ...item, videoUrl: e.target.value } : item
-                                ),
-                              }
-                            : d
-                        )
-                      )
-                    }
-                    placeholder="Optional video URL (YouTube or MP4)"
-                    className="w-full rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
-                  />
                 </div>
               </div>
-            );
-          })}
+            ))}
 
-          <button
-            type="button"
-            onClick={() => setPickerOpen((v) => !v)}
-            className="min-h-[44px] rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold"
-          >
-            + Add exercise from library
-          </button>
-
-          {pickerOpen && (
-            <div className="flex flex-col gap-2 pt-2 border-t border-light-border dark:border-dark-border">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                  {pickerExercises.length} matching exercises
-                </span>
-                <label className="text-label-sm inline-flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={respectEquipmentInPicker}
-                    onChange={(e) => setRespectEquipmentInPicker(e.target.checked)}
-                  />
-                  <span>Match {EQUIPMENT_PROFILE_LABELS[equipmentProfile]}</span>
-                </label>
-              </div>
-              <input
-                type="search"
-                value={pickerSearch}
-                onChange={(e) => setPickerSearch(e.target.value)}
-                placeholder="Search 170+ exercises..."
-                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-3 py-2 text-label-md"
-              />
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {DIFFICULTY_FILTERS.map((diff) => (
-                  <button
-                    key={diff}
-                    type="button"
-                    onClick={() => setPickerDifficulty(diff)}
-                    className={`px-2 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
-                      pickerDifficulty === diff
-                        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
-                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
-                    }`}
-                  >
-                    {diff === 'All' ? 'All levels' : diff}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {['All', ...ALL_TARGET_MUSCLES].map((tm) => (
-                  <button
-                    key={tm}
-                    type="button"
-                    onClick={() => setPickerMuscle(tm)}
-                    className={`px-2 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
-                      pickerMuscle === tm
-                        ? 'bg-light-primary/15 dark:bg-dark-primary/15 border-light-primary dark:border-dark-primary text-light-primary-text dark:text-dark-primary-text font-semibold'
-                        : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
-                    }`}
-                  >
-                    {tm === 'All' ? 'All muscles' : tm}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto">
-                {pickerExercises.slice(0, 40).map((libEx) => (
-                  <button
-                    key={libEx.id}
-                    type="button"
-                    onClick={() => {
-                      setDays((prev) =>
-                        prev.map((d, i) =>
-                          i === activeDayIdx
-                            ? {
-                                ...d,
-                                exercises: [
-                                  ...d.exercises,
-                                  {
-                                    exerciseId: libEx.id,
-                                    name: libEx.name,
-                                    muscleGroup: libEx.muscleGroup,
-                                    sets: expProfile.setsPerExerciseRange[0],
-                                    reps: expProfile.repRangeDefault,
-                                    restSec: expProfile.restSecRange[0],
-                                    ...(experienceMode === 'advanced'
-                                      ? { rpeTarget: 8, rirTarget: 2 }
-                                      : {}),
-                                    videoSource: libEx.clipId ? 'calotrix_3d' : 'trainer',
-                                  },
-                                ],
-                              }
-                            : d
-                        )
-                      );
-                      setPickerOpen(false);
-                    }}
-                    className="p-2.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised text-left text-label-md flex justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium truncate">{libEx.name}</p>
-                      <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
-                        {libEx.difficulty} · {libEx.equipment} · {libEx.targetMuscles.slice(0, 2).join(', ')}
-                      </p>
-                    </div>
-                    <span className="text-light-text-secondary dark:text-dark-text-secondary shrink-0">
-                      {libEx.muscleGroup}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* 6. Live Plan Quality Validation Panel */}
-        <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setShowQualityPanel((v) => !v)}
-              className="flex items-center gap-2 text-left min-w-0"
-            >
-              <Icon
-                name={
-                  liveQualityReport.overallStatus === 'optimal'
-                    ? 'verified'
-                    : 'fact_check'
-                }
-                className={`text-[20px] shrink-0 ${
-                  liveQualityReport.overallStatus === 'optimal'
-                    ? 'text-light-success dark:text-dark-success'
-                    : 'text-light-warning dark:text-dark-warning'
-                }`}
-              />
-              <div>
-                <h2 className="font-headline text-title-md">Plan Quality Check</h2>
-                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                  {liveQualityReport.statusLabel} · {liveQualityReport.weeklySetsTotal} sets/wk · ~
-                  {liveQualityReport.estimatedAvgDurationMin} min avg
-                </p>
-              </div>
-            </button>
-            {liveQualityReport.checks.some((c) => c.status === 'warning' && c.autoFixAvailable) && (
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={handleQuickFixQuality}
-                className="min-h-[34px] px-2.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold shrink-0"
+                onClick={() => setPickerOpen(true)}
+                className="min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-semibold"
               >
-                Auto-fix
+                + From Library
               </button>
-            )}
-          </div>
-
-          {showQualityPanel && (
-            <div className="flex flex-col gap-2 pt-2 border-t border-light-border dark:border-dark-border">
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {Object.entries(liveQualityReport.weeklyVolumeByMuscle).map(([mg, sets]) => (
-                  <span key={mg}>
-                    {mg}:{' '}
-                    <strong className="text-light-text-primary dark:text-dark-text-primary">
-                      {sets}
-                    </strong>{' '}
-                    sets
-                  </span>
-                ))}
-              </div>
-              <ul className="flex flex-col gap-1.5 text-label-sm">
-                {liveQualityReport.checks.map((chk) => (
-                  <li key={chk.id} className="flex items-start gap-2">
-                    <Icon
-                      name={chk.status === 'pass' ? 'check_circle' : 'warning'}
-                      className={`text-[16px] mt-0.5 shrink-0 ${
-                        chk.status === 'pass'
-                          ? 'text-light-success dark:text-dark-success'
-                          : 'text-light-warning dark:text-dark-warning'
-                      }`}
-                    />
-                    <span className="text-light-text-secondary dark:text-dark-text-secondary">
-                      <strong className="text-light-text-primary dark:text-dark-text-primary">
-                        {chk.label}:
-                      </strong>{' '}
-                      {chk.detail}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <button
+                type="button"
+                onClick={() => setCustomExOpen((v) => !v)}
+                className="min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-dashed border-light-border dark:border-dark-border text-label-md font-semibold"
+              >
+                + Custom Exercise
+              </button>
             </div>
-          )}
-        </section>
+
+            {customExOpen && (
+              <div className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3 flex flex-col gap-2">
+                <input
+                  type="text"
+                  value={customExName}
+                  onChange={(e) => setCustomExName(e.target.value)}
+                  placeholder="Exercise name (e.g., Landmine Press)"
+                  className="w-full min-h-[40px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+                />
+                <div className="flex gap-2">
+                  <select
+                    value={customExMuscle}
+                    onChange={(e) => setCustomExMuscle(e.target.value)}
+                    className="flex-1 min-h-[40px] px-2.5 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+                  >
+                    {MUSCLE_GROUP_CHOICES.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddCustomExercise}
+                    className="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
       </main>
+
+      {/* Exercise Picker Sheet (No 3D/video controls) */}
+      {pickerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-[460px] h-[80vh] rounded-t-2xl sm:rounded-2xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-md">Add Exercise to {currentDay?.label}</h2>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                className="w-9 h-9 rounded-full bg-light-background dark:bg-dark-background flex items-center justify-center"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={libSearch}
+              onChange={(e) => setLibSearch(e.target.value)}
+              placeholder="Search exercise or muscle..."
+              className="w-full min-h-[42px] px-3 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-body-sm"
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={muscleFilter}
+                onChange={(e) => setMuscleFilter(e.target.value)}
+                className="min-h-[36px] px-2 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm"
+              >
+                <option value="All">All Muscles</option>
+                {ALL_EXERCISE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={equipmentFilter}
+                onChange={(e) => setEquipmentFilter(e.target.value)}
+                className="min-h-[36px] px-2 rounded-md bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-label-sm"
+              >
+                {EQUIPMENT_GROUP_FILTERS.map((eq) => (
+                  <option key={eq} value={eq}>
+                    {eq === 'All' ? 'All Equipment' : eq}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex-1 overflow-y-auto flex flex-col gap-1.5">
+              {filteredCatalog.slice(0, 60).map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => handleAddFromCatalog(ex)}
+                  className="p-3 rounded-lg bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border text-left flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-body-sm font-semibold truncate">{ex.name}</p>
+                    <p className="text-[11px] text-light-text-secondary dark:text-dark-text-secondary">
+                      {ex.category || ex.muscleGroup} · {ex.equipment}
+                    </p>
+                  </div>
+                  <Icon name="add" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

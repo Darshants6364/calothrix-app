@@ -7,15 +7,14 @@ import {
   EXERCISE_LIBRARY_DATA,
   matchesExerciseCategoryFilter,
 } from '../src/data/exercises.ts';
-import { isSafeExerciseVideoRef, validateExerciseDef } from '../src/shared/contracts/schemas.ts';
-import { EXERCISE_CATEGORIES, type ExerciseDef, type WorkoutPlanDay } from '../src/types/calotrix.ts';
 import {
-  getAvailableExerciseMediaOptions,
-  hasVerifiedExerciseDemo,
-  isExerciseMediaVerifiedForDisplay,
-  resolveExerciseVideoVariant,
-} from '../src/utils/exerciseMedia.ts';
-import { attach3dExerciseDemosToDays } from '../src/utils/trainerCopilot.ts';
+  isSafeExerciseVideoRef,
+  validateExerciseDef,
+  validateWorkoutPlan,
+  validateWorkoutSession,
+} from '../src/shared/contracts/schemas.ts';
+import { EXERCISE_CATEGORIES, type WorkoutPlanDay } from '../src/types/calotrix.ts';
+import { enrichWorkoutPlanDays } from '../src/utils/trainerCopilot.ts';
 import {
   findCatalogMatchByNameOrId,
   findExerciseSubstitutions,
@@ -23,7 +22,7 @@ import {
   searchAndFilterExercises,
 } from '../src/utils/workoutIntelligence.ts';
 
-describe('Phase 8 — 3D Exercise Library & Intelligence', () => {
+describe('Phase 8 — Exercise Library, V1 Simplification & Intelligence', () => {
   it('populates all 14 standardized categories with complete metadata across the catalog', () => {
     expect(EXERCISE_CATEGORIES).toHaveLength(14);
     expect(ALL_EXERCISE_CATEGORIES).toEqual([...EXERCISE_CATEGORIES]);
@@ -85,69 +84,97 @@ describe('Phase 8 — 3D Exercise Library & Intelligence', () => {
     expect(classifyExerciseEquipmentGroup('Bodyweight')).toBe('Bodyweight');
   });
 
-  it('resolves verified 3D videos honestly without fabricating URLs or bypassing QC', () => {
-    const bench = EXERCISE_LIBRARY_DATA.find((e) => e.id === 'ex-bench-press')!;
-    const incline = EXERCISE_LIBRARY_DATA.find((e) => e.id === 'ex-incline-db')!;
-    const ohp = EXERCISE_LIBRARY_DATA.find((e) => e.id === 'ex-ohp-barbell')!;
+  it('removes V2 workout video features and enforces V1 workout contracts and RLS separation', () => {
+    expect(fs.existsSync(path.resolve(process.cwd(), 'src/utils/exerciseMedia.ts'))).toBe(false);
 
-    expect(hasVerifiedExerciseDemo(bench)).toBe(true);
-    expect(hasVerifiedExerciseDemo(incline)).toBe(true);
-    expect(hasVerifiedExerciseDemo(ohp)).toBe(false);
+    const workoutViews = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/client/WorkoutViews.tsx'),
+      'utf8'
+    );
+    expect(workoutViews).not.toContain('ExerciseVideoPanel');
+    expect(workoutViews).not.toContain('exerciseMedia');
+    expect(workoutViews).not.toContain('preload="metadata"');
+    expect(workoutViews).toContain('MuscleActivationMap');
 
-    const benchMale = resolveExerciseVideoVariant({
-      exercise: bench,
-      source: 'calotrix_3d',
-      gender: 'male',
-      angle: 'default',
+    const trainerBuilders = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/trainer/TrainerBuilders.tsx'),
+      'utf8'
+    );
+    expect(trainerBuilders).not.toContain('uploadExerciseVideoFile');
+    expect(trainerBuilders).not.toContain('exerciseMedia');
+
+    const storageService = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/services/storageService.ts'),
+      'utf8'
+    );
+    expect(storageService).not.toContain('uploadExerciseVideoFile');
+    expect(storageService).not.toContain("'exercise_video'");
+
+    const validatedPlan = validateWorkoutPlan({
+      title: 'V1 Push Pull',
+      days: [
+        {
+          dayIndex: 0,
+          label: 'Push',
+          focus: 'Chest & Triceps',
+          durationMin: 45,
+          exercises: [
+            {
+              name: 'Dumbbell Bench Press',
+              muscleGroup: 'Chest',
+              sets: 3,
+              reps: '10-12',
+              targetWeightKg: 12,
+              restSec: 90,
+              videoUrl: 'https://cdn.example.com/bench.mp4',
+              videoSource: 'calotrix_3d',
+              preferredPresenter: 'male',
+            },
+          ],
+        },
+      ],
     });
-    expect(benchMale.status).toBe('ready');
-    expect(benchMale.rawUrl).toContain('bench-press.mp4');
+    expect(validatedPlan.ok).toBe(true);
+    if (validatedPlan.ok) {
+      const ex = validatedPlan.data.days[0].exercises[0] as unknown as Record<string, unknown>;
+      expect(ex.targetWeightKg).toBe(12);
+      expect(ex.videoUrl).toBeUndefined();
+      expect(ex.videoSource).toBeUndefined();
+      expect(ex.preferredPresenter).toBeUndefined();
+    }
 
-    // No fake female or side angle URL fabricated when missing
-    const benchFemale = resolveExerciseVideoVariant({
-      exercise: bench,
-      source: 'calotrix_3d',
-      gender: 'female',
-      angle: 'default',
+    const validatedSession = validateWorkoutSession({
+      userId: 'client_1',
+      title: 'Push',
+      sessionDate: '2026-12-10',
+      durationSec: 2100,
+      exercises: [
+        {
+          name: 'Dumbbell Bench Press',
+          muscleGroup: 'Chest',
+          sets: [
+            {
+              setNumber: 1,
+              weightKg: 10,
+              reps: 12,
+              targetReps: '12',
+              targetWeightKg: 10,
+              completed: true,
+            },
+          ],
+        },
+      ],
     });
-    expect(benchFemale.status).toBe('unavailable');
-    expect(benchFemale.rawUrl).toBeNull();
+    expect(validatedSession.ok).toBe(true);
+    if (validatedSession.ok) {
+      expect(validatedSession.data.exercises[0].sets[0].targetReps).toBe('12');
+      expect(validatedSession.data.exercises[0].sets[0].targetWeightKg).toBe(10);
+    }
 
-    const ohpResolved = resolveExerciseVideoVariant({
-      exercise: ohp,
-      source: 'calotrix_3d',
-      gender: 'male',
-      angle: 'default',
-    });
-    expect(ohpResolved.status).toBe('unavailable');
-    expect(ohpResolved.rawUrl).toBeNull();
-
-    // Pending review or rejected exercises are blocked from display even with video refs
-    const pendingEx: ExerciseDef = {
-      ...ohp,
-      maleVideoRef: 'https://cdn.example.com/ohp-male.mp4',
-      femaleVideoRef: 'https://cdn.example.com/ohp-female.mp4',
-      frontViewRef: 'https://cdn.example.com/ohp-front.mp4',
-      verificationStatus: 'pending_review',
-      anatomyAccurateVerified: false,
-      movementAccurateVerified: false,
-    };
-    expect(isExerciseMediaVerifiedForDisplay(pendingEx)).toBe(false);
-    expect(getAvailableExerciseMediaOptions(pendingEx).hasVerified3d).toBe(false);
-    expect(
-      resolveExerciseVideoVariant({ exercise: pendingEx, source: 'calotrix_3d' }).status
-    ).toBe('unverified');
-
-    const verifiedMultiEx: ExerciseDef = {
-      ...pendingEx,
-      verificationStatus: 'verified',
-      anatomyAccurateVerified: true,
-      movementAccurateVerified: true,
-    };
-    const multiOpts = getAvailableExerciseMediaOptions(verifiedMultiEx);
-    expect(multiOpts.hasVerified3d).toBe(true);
-    expect(multiOpts.availableGenders).toEqual(['male', 'female']);
-    expect(multiOpts.availableAngles).toEqual(['default', 'front']);
+    const schemaSql = fs.readFileSync(path.resolve(process.cwd(), 'supabase/schema.sql'), 'utf8');
+    expect(schemaSql).toContain('create policy "workout_plans_select" on public.workout_plans');
+    expect(schemaSql).toContain('or client_id = auth.uid()::text');
+    expect(schemaSql).toContain("coalesce(trainer_id, '') = ''");
 
     // Contract schema downgrades verified -> pending_review unless both QC checks are true
     const invalidVerified = validateExerciseDef({
@@ -166,15 +193,11 @@ describe('Phase 8 — 3D Exercise Library & Intelligence', () => {
       expect(invalidVerified.data.verificationStatus).toBe('pending_review');
     }
 
-    // Unsafe URLs are rejected
     expect(isSafeExerciseVideoRef('javascript:alert(1)')).toBe(false);
-    expect(isSafeExerciseVideoRef('data:video/mp4;base64,AAAA')).toBe(false);
     expect(isSafeExerciseVideoRef('https://cdn.example.com/clip.mp4')).toBe(true);
-    expect(isSafeExerciseVideoRef('storage://users/u1/media/exercise_video/demo.mp4')).toBe(true);
-    expect(isSafeExerciseVideoRef('bench-press')).toBe(true);
   });
 
-  it('keeps storage/R2 URLs encapsulated out of UI components and keeps library views lazy', () => {
+  it('keeps storage/R2 URLs encapsulated out of UI components', () => {
     const componentsDir = path.resolve(process.cwd(), 'src/components');
     const walk = (dir: string): string[] =>
       fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -187,13 +210,6 @@ describe('Phase 8 — 3D Exercise Library & Intelligence', () => {
       expect(content).not.toContain('r2.dev');
       expect(content).not.toContain('storage.googleapis.com');
     }
-
-    const workoutViewsContent = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/components/client/WorkoutViews.tsx'),
-      'utf8'
-    );
-    expect(workoutViewsContent).toContain('preload="metadata"');
-    expect(workoutViewsContent).toContain('MuscleActivationMap');
   });
 
   it('improves smart substitutions and AI alias-to-catalog matching with whySelected rationales', () => {
@@ -256,10 +272,10 @@ describe('Phase 8 — 3D Exercise Library & Intelligence', () => {
     expect(hardened.days[0].exercises[1].exerciseId).toBe('ex-ohp-barbell');
     expect(hardened.days[0].exercises[1].category).toBe('Shoulders');
 
-    const attached = attach3dExerciseDemosToDays(aiDays);
-    expect(attached.unmatchedExercises).toEqual([]);
-    expect(attached.days[0].exercises[0].exerciseId).toBe('ex-bench-press');
-    expect(attached.days[0].exercises[0].videoSource).toBe('calotrix_3d');
-    expect(attached.days[0].exercises[1].category).toBe('Shoulders');
+    const enriched = enrichWorkoutPlanDays(aiDays);
+    expect(enriched.unmatchedExercises).toEqual([]);
+    expect(enriched.days[0].exercises[0].exerciseId).toBe('ex-bench-press');
+    expect(enriched.days[0].exercises[0]).not.toHaveProperty('videoSource');
+    expect(enriched.days[0].exercises[1].category).toBe('Shoulders');
   });
 });

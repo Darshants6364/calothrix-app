@@ -458,7 +458,7 @@ STRICT SAFETY, PRIVACY & AUTHORSHIP RULES:
 2. NEVER reference or invent data from hidden/unshared client scopes (e.g., if Food, Workouts, Weight, or Photos sharing is disabled). Explicitly acknowledge hidden scopes when relevant.
 3. Private trainer coaching notes are STRICTLY EXCLUDED — never mention or fabricate private notes.
 4. Distinguish missing/unlogged client data from verified low adherence. Cite time periods and numbers from the authorized data provided.
-5. For workouts, prefer exact exercise names from the verified catalog below so 3D exercise demos map cleanly. For nutrition, prefer verified Indian & everyday catalog foods with explicit cooked vs raw weights and realistic macros.
+5. For workouts, prefer exact exercise names from the verified catalog below. For nutrition, prefer verified Indian & everyday catalog foods with explicit cooked vs raw weights and realistic macros.
 
 ${params.selectedClientSummaryBlock ? `SELECTED CLIENT CONTEXT (SHARED SCOPES ONLY):\n${params.selectedClientSummaryBlock}\n` : ''}
 ${params.rosterSummaryBlock ? `AUTHORIZED ROSTER CONTEXT:\n${params.rosterSummaryBlock}\n` : ''}

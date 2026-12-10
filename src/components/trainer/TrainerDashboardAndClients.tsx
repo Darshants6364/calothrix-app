@@ -697,6 +697,7 @@ export const TrainerClientDetailView: React.FC = () => {
     setSelectedClientLink,
     setCurrentView,
     openTrainerCopilot,
+    openTrainerWorkoutBuilder,
     showToast,
   } = useApp();
 
@@ -1750,6 +1751,15 @@ export const TrainerClientDetailView: React.FC = () => {
                       <p className="font-medium text-body-md">{plan.title}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {kind === 'workout' && (
+                        <button
+                          type="button"
+                          onClick={() => openTrainerWorkoutBuilder(plan)}
+                          className="px-2.5 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                        >
+                          Edit Plan
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => exportPlanAsPng(plan, kind)}
@@ -1861,14 +1871,34 @@ export const TrainerClientDetailView: React.FC = () => {
                   </p>
                 ) : (
                   cWorkouts.map((w) => (
-                    <div key={w.id} className="p-3 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised flex flex-col gap-2">
-                      <div className="flex justify-between">
+                    <div key={w.id} className="p-3.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex flex-col gap-2.5">
+                      <div className="flex justify-between items-start gap-2">
                         <div>
                           <p className="font-medium text-body-md">{w.title}</p>
-                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">{w.sessionDate}</p>
+                          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                            {w.sessionDate} · {Math.max(1, Math.round((w.durationSec || 0) / 60))} min
+                            {w.prsCount > 0 ? ` · ${w.prsCount} PR${w.prsCount > 1 ? 's' : ''}` : ''}
+                          </p>
                         </div>
                         <span className="font-headline tabular-nums">{w.totalVolumeKg.toLocaleString()} kg</span>
                       </div>
+                      {w.exercises.length > 0 && (
+                        <div className="flex flex-col gap-1.5 pt-1 border-t border-light-border/60 dark:border-dark-border/60">
+                          {w.exercises.map((ex, ei) => (
+                            <div key={`${ex.name}-${ei}`} className="text-label-sm">
+                              <span className="font-semibold">{ex.name}: </span>
+                              <span className="text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                                {ex.sets
+                                  .filter((st) => st.completed)
+                                  .map((st) =>
+                                    st.weightKg > 0 ? `${st.reps}×${st.weightKg}kg` : `${st.reps} reps`
+                                  )
+                                  .join(', ') || 'No completed sets'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {w.trainerComment && (
                         <p className="text-label-sm rounded-sm bg-light-surface dark:bg-dark-surface border border-light-primary/35 dark:border-dark-primary/35 px-2.5 py-1.5">
                           Coach comment: {w.trainerComment}

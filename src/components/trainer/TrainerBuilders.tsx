@@ -13,7 +13,7 @@ import {
   saveRecipe,
   saveWorkoutPlan,
 } from '../../services/firestoreService.ts';
-import { uploadExerciseVideoFile, uploadMediaFile } from '../../services/storageService.ts';
+import { uploadMediaFile } from '../../services/storageService.ts';
 import {
   DEFAULT_MEAL_SLOTS,
   DietMealSlotItem,
@@ -27,13 +27,12 @@ import {
   TrainerEditPermission,
   WorkoutPlanDay,
 } from '../../types/calotrix.ts';
-import { hasVerifiedExerciseDemo } from '../../utils/exerciseMedia.ts';
 import { compressImageFile, todayDateIso } from '../../utils/image.ts';
 import { exportPlanAsPdf, exportPlanAsPng } from '../../utils/planExport.ts';
 import {
   adjustDietPlanMacrosDeterministic,
   adjustWorkoutWeeklyVolumeDeterministic,
-  attach3dExerciseDemosToDays,
+  enrichWorkoutPlanDays,
   buildDietMealAlternativesDeterministic,
   recalculateDietDayTotals,
   replaceIngredientInDietDraftDeterministic,
@@ -56,30 +55,46 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
     allExercises,
     builderWorkoutPreset,
     setBuilderWorkoutPreset,
+    editingWorkoutPlan,
+    setEditingWorkoutPlan,
     setCurrentView,
     showToast,
   } = useApp();
 
+  const editingTrainerPlan =
+    editingWorkoutPlan && firebaseUser && editingWorkoutPlan.trainerId === firebaseUser.uid
+      ? editingWorkoutPlan
+      : null;
+
   const activeClients = trainerClientLinks.filter((l) => l.status === 'active');
-  const [title, setTitle] = useState('Hypertrophy Upper / Lower');
-  const [goalTag, setGoalTag] = useState('Muscle gain');
-  const [level, setLevel] = useState('Intermediate');
-  const [weeksCount, setWeeksCount] = useState(4);
-  const [startDate, setStartDate] = useState(todayDateIso());
-  const [selectedClientIds, setSelectedClientIds] = useState<string[]>(
-    selectedClientLink?.clientId ? [selectedClientLink.clientId] : []
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(() => editingTrainerPlan?.id || null);
+  const [title, setTitle] = useState(() => editingTrainerPlan?.title || 'Hypertrophy Upper / Lower');
+  const [goalTag, setGoalTag] = useState(() => editingTrainerPlan?.goalTag || 'Muscle gain');
+  const [level, setLevel] = useState(() => editingTrainerPlan?.level || 'Intermediate');
+  const [weeksCount, setWeeksCount] = useState(() => editingTrainerPlan?.weeksCount || 4);
+  const [startDate, setStartDate] = useState(() => editingTrainerPlan?.startDate || todayDateIso());
+  const [selectedClientIds, setSelectedClientIds] = useState<string[]>(() =>
+    editingTrainerPlan?.clientId
+      ? [editingTrainerPlan.clientId]
+      : selectedClientLink?.clientId
+        ? [selectedClientLink.clientId]
+        : []
   );
-  const [days, setDays] = useState<WorkoutPlanDay[]>([
-    {
-      dayIndex: 0,
-      label: 'Day 1 · Upper Push',
-      focus: 'Chest & Shoulders',
-      durationMin: 45,
-      exercises: [
-        { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', sets: 4, reps: '8-10', restSec: 90, videoSource: 'calotrix_3d' },
-      ],
-    },
-  ]);
+  const [days, setDays] = useState<WorkoutPlanDay[]>(() =>
+    editingTrainerPlan?.days?.length
+      ? editingTrainerPlan.days
+      : [
+          {
+            dayIndex: 0,
+            label: 'Day 1 · Upper Push',
+            focus: 'Chest & Shoulders',
+            durationMin: 45,
+            exercises: [
+              { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', sets: 4, reps: '8-10', restSec: 90 },
+            ],
+          },
+        ]
+  );
   const [history, setHistory] = useState<WorkoutPlanDay[][]>([]);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
@@ -94,8 +109,25 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
   const [equipmentFilter, setEquipmentFilter] = useState('All');
   const [targetMuscleFilter, setTargetMuscleFilter] = useState('All');
   const [difficultyFilter, setDifficultyFilter] = useState<'All' | ExerciseDifficulty>('All');
-  const [uploadingVideoExIdx, setUploadingVideoExIdx] = useState<number | null>(null);
+  const [customExOpen, setCustomExOpen] = useState(false);
+  const [customExName, setCustomExName] = useState('');
+  const [customExMuscle, setCustomExMuscle] = useState('Chest');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!editingWorkoutPlan || !firebaseUser || editingWorkoutPlan.trainerId !== firebaseUser.uid) return;
+    setEditingPlanId(editingWorkoutPlan.id);
+    setTitle(editingWorkoutPlan.title);
+    setGoalTag(editingWorkoutPlan.goalTag || 'Muscle gain');
+    setLevel(editingWorkoutPlan.level || 'Intermediate');
+    setWeeksCount(Math.max(1, editingWorkoutPlan.weeksCount || 4));
+    if (editingWorkoutPlan.startDate) setStartDate(editingWorkoutPlan.startDate);
+    if (editingWorkoutPlan.clientId) setSelectedClientIds([editingWorkoutPlan.clientId]);
+    if (editingWorkoutPlan.days?.length) {
+      setDays(editingWorkoutPlan.days);
+      setActiveDayIdx(0);
+    }
+  }, [editingWorkoutPlan, firebaseUser]);
 
   const commitDays = (next: WorkoutPlanDay[]) => {
     setHistory((h) => [...h.slice(-15), days]);
@@ -111,11 +143,51 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
       sets: 3,
       reps: '10-12',
       restSec: 90,
-      videoSource: hasVerifiedExerciseDemo(ex) ? 'calotrix_3d' : 'trainer',
     };
     commitDays(
       days.map((d, i) => (i === activeDayIdx ? { ...d, exercises: [...d.exercises, newItem] } : d))
     );
+  };
+
+  const handleMoveExercise = (exIdx: number, direction: -1 | 1) => {
+    const day = days[activeDayIdx];
+    if (!day) return;
+    const targetIdx = exIdx + direction;
+    if (targetIdx < 0 || targetIdx >= day.exercises.length) return;
+    commitDays(
+      days.map((d, i) => {
+        if (i !== activeDayIdx) return d;
+        const copy = [...d.exercises];
+        const [moved] = copy.splice(exIdx, 1);
+        copy.splice(targetIdx, 0, moved);
+        return { ...d, exercises: copy };
+      })
+    );
+  };
+
+  const handleDuplicateDay = (dayIdx: number) => {
+    const src = days[dayIdx];
+    if (!src) return;
+    const copy: WorkoutPlanDay = {
+      ...src,
+      dayIndex: days.length,
+      label: `${src.label} (Copy)`,
+      exercises: src.exercises.map((e) => ({ ...e })),
+    };
+    const next = [...days, copy].map((d, idx) => ({ ...d, dayIndex: idx }));
+    commitDays(next);
+    setActiveDayIdx(next.length - 1);
+    showToast(`Duplicated "${src.label}"`, 'info');
+  };
+
+  const handleDeleteDay = (dayIdx: number) => {
+    if (days.length <= 1) {
+      showToast('Workout plan must have at least 1 day.', 'info');
+      return;
+    }
+    const next = days.filter((_, idx) => idx !== dayIdx).map((d, idx) => ({ ...d, dayIndex: idx }));
+    commitDays(next);
+    setActiveDayIdx(Math.max(0, Math.min(activeDayIdx, next.length - 1)));
   };
 
   const filteredLibrary = useMemo(
@@ -151,7 +223,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
     setLevel(builderWorkoutPreset.level || 'Intermediate');
     setWeeksCount(Math.max(1, builderWorkoutPreset.weeksCount || 4));
     if (builderWorkoutPreset.days.length > 0) {
-      setDays(attach3dExerciseDemosToDays(builderWorkoutPreset.days).days);
+      setDays(enrichWorkoutPlanDays(builderWorkoutPreset.days).days);
       setActiveDayIdx(0);
     }
     setBuilderWorkoutPreset(null);
@@ -284,7 +356,30 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
           days,
         });
         showToast('Saved to workout templates', 'success');
+        setEditingWorkoutPlan(null);
         setCurrentView('trainer_templates');
+      } else if (editingPlanId && selectedClientIds.length === 1 && selectedClientIds[0] === editingWorkoutPlan?.clientId) {
+        // Update existing client-assigned plan in place (preserves client workout history)
+        await saveWorkoutPlan(
+          {
+            ownerId: firebaseUser.uid,
+            trainerId: firebaseUser.uid,
+            clientId: selectedClientIds[0],
+            title: title.trim(),
+            goalTag,
+            level,
+            weeksCount,
+            folder: goalTag,
+            isTemplate: false,
+            status: 'active',
+            startDate,
+            days,
+          },
+          editingPlanId
+        );
+        setEditingWorkoutPlan(null);
+        setEditingPlanId(null);
+        showToast('Updated assigned workout plan (client history preserved)', 'success');
       } else {
         await bulkAssignWorkoutPlan({
           plan: {
@@ -302,6 +397,8 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
           clientIds: selectedClientIds,
           startDate,
         });
+        setEditingWorkoutPlan(null);
+        setEditingPlanId(null);
         showToast(
           `Assigned workout plan to ${selectedClientIds.length} client${selectedClientIds.length > 1 ? 's' : ''}!`,
           'success'
@@ -407,10 +504,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
                 className="p-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border hover:border-light-primary dark:hover:border-dark-primary text-left flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
-                  <p className="text-label-md font-medium truncate">
-                    {ex.name}
-                    {hasVerifiedExerciseDemo(ex) ? ' · 3D' : ''}
-                  </p>
+                  <p className="text-label-md font-medium truncate">{ex.name}</p>
                   <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
                     {ex.category || ex.muscleGroup} · {ex.equipment} · {ex.difficulty}
                   </p>
@@ -463,11 +557,29 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
             </button>
           </div>
 
+          {editingPlanId && (
+            <div className="rounded-md bg-light-primary/10 dark:bg-dark-primary/10 border border-light-primary/40 dark:border-dark-primary/40 px-3 py-2 flex items-center justify-between gap-2">
+              <p className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text">
+                Editing existing assigned plan — saving updates this plan while preserving client workout history.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPlanId(null);
+                  setEditingWorkoutPlan(null);
+                }}
+                className="text-label-sm underline shrink-0"
+              >
+                Exit edit
+              </button>
+            </div>
+          )}
+
           {aiDrawerOpen && (
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-headline text-label-md">
-                  AI Workout Copilot · Catalog 3D-mapped &amp; requires your review before applying
+                  AI Workout Copilot · Review &amp; customize before assigning
                 </p>
                 <div className="flex gap-1.5">
                   <button
@@ -551,7 +663,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
                         setGoalTag(pendingWorkoutDraft.payload.goalTag || goalTag);
                         setLevel(pendingWorkoutDraft.payload.level || level);
                         setWeeksCount(Math.max(1, pendingWorkoutDraft.payload.weeksCount || 4));
-                        commitDays(attach3dExerciseDemosToDays(pendingWorkoutDraft.payload.days).days);
+                        commitDays(enrichWorkoutPlanDays(pendingWorkoutDraft.payload.days).days);
                         setActiveDayIdx(0);
                         if (firebaseUser) {
                           const st = loadTrainerCopilotState(firebaseUser.uid);
@@ -585,7 +697,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
             <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary/40 dark:border-dark-primary/40 p-3 flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <p className="text-label-md font-semibold">
-                  3D Catalog Alternatives for {swapPicker.targetName}
+                  Catalog Alternatives for {swapPicker.targetName}
                 </p>
                 <button type="button" onClick={() => setSwapPicker(null)} className="text-label-sm">
                   Close
@@ -614,7 +726,7 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
                     }}
                     className="px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-light-primary text-label-sm font-medium"
                   >
-                    {alt.name} ({alt.videoSource === 'calotrix_3d' ? '3D' : 'Custom'})
+                    {alt.name} ({alt.muscleGroup})
                   </button>
                 ))}
               </div>
@@ -652,171 +764,130 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex flex-col gap-2.5">
-            {(days[activeDayIdx]?.exercises || []).map((ex, ei) => {
-              const videoSource = ex.videoSource || 'calotrix_3d';
-              return (
-                <div
-                  key={`${ex.name}-${ei}`}
-                  className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-medium text-body-md">{ex.name}</p>
-                      {ex.whySelected && (
-                        <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-                          {ex.whySelected}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={aiLoading}
-                        onClick={() => handleAiExerciseSwap(ex, ei)}
-                        className="px-2 py-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
-                      >
-                        AI Swap (3D)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          commitDays(
-                            days.map((d, i) =>
-                              i === activeDayIdx
-                                ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
-                                : d
-                            )
-                          )
-                        }
-                      >
-                        <Icon name="close" className="text-[18px]" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-label-sm">
-                      Sets
-                      <input
-                        type="number"
-                        value={ex.sets}
-                        onChange={(e) =>
-                          commitDays(
-                            days.map((d, i) =>
-                              i === activeDayIdx
-                                ? {
-                                    ...d,
-                                    exercises: d.exercises.map((item, idx) =>
-                                      idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
-                                    ),
-                                  }
-                                : d
-                            )
-                          )
-                        }
-                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                      />
-                    </label>
-                    <label className="text-label-sm">
-                      Reps
-                      <input
-                        type="text"
-                        value={ex.reps}
-                        onChange={(e) =>
-                          commitDays(
-                            days.map((d, i) =>
-                              i === activeDayIdx
-                                ? {
-                                    ...d,
-                                    exercises: d.exercises.map((item, idx) =>
-                                      idx === ei ? { ...item, reps: e.target.value } : item
-                                    ),
-                                  }
-                                : d
-                            )
-                          )
-                        }
-                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                      />
-                    </label>
-                    <label className="text-label-sm">
-                      Rest (s)
-                      <input
-                        type="number"
-                        value={ex.restSec}
-                        onChange={(e) =>
-                          commitDays(
-                            days.map((d, i) =>
-                              i === activeDayIdx
-                                ? {
-                                    ...d,
-                                    exercises: d.exercises.map((item, idx) =>
-                                      idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
-                                    ),
-                                  }
-                                : d
-                            )
-                          )
-                        }
-                        className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
-                      />
-                    </label>
-                  </div>
+          {/* Day Rename / Duplicate / Delete Controls */}
+          {days[activeDayIdx] && (
+            <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-wrap items-end gap-2">
+              <label className="flex-1 min-w-[140px] text-label-sm">
+                Day name
+                <input
+                  type="text"
+                  value={days[activeDayIdx].label}
+                  onChange={(e) =>
+                    commitDays(
+                      days.map((d, i) => (i === activeDayIdx ? { ...d, label: e.target.value } : d))
+                    )
+                  }
+                  className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md font-semibold"
+                />
+              </label>
+              <label className="flex-1 min-w-[140px] text-label-sm">
+                Focus
+                <input
+                  type="text"
+                  value={days[activeDayIdx].focus}
+                  onChange={(e) =>
+                    commitDays(
+                      days.map((d, i) => (i === activeDayIdx ? { ...d, focus: e.target.value } : d))
+                    )
+                  }
+                  className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => handleDuplicateDay(activeDayIdx)}
+                className="min-h-[36px] px-2.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold"
+              >
+                Duplicate day
+              </button>
+              <button
+                type="button"
+                disabled={days.length <= 1}
+                onClick={() => handleDeleteDay(activeDayIdx)}
+                className="min-h-[36px] px-2.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-light-error dark:text-dark-error text-label-sm font-semibold disabled:opacity-40"
+              >
+                Delete day
+              </button>
+            </div>
+          )}
 
-                  <div className="pt-2 border-t border-light-border dark:border-dark-border grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <div className="sm:col-span-4 grid grid-cols-2 p-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          commitDays(
-                            days.map((d, i) =>
-                              i === activeDayIdx
-                                ? {
-                                    ...d,
-                                    exercises: d.exercises.map((item, idx) =>
-                                      idx === ei ? { ...item, videoSource: 'calotrix_3d' } : item
-                                    ),
-                                  }
-                                : d
-                            )
+          <div className="flex flex-col gap-2.5">
+            {(days[activeDayIdx]?.exercises || []).map((ex, ei) => (
+              <div
+                key={`${ei}-${ex.exerciseId || ex.name}`}
+                className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    value={ex.name}
+                    aria-label={`Exercise ${ei + 1} name`}
+                    onChange={(e) =>
+                      commitDays(
+                        days.map((d, i) =>
+                          i === activeDayIdx
+                            ? {
+                                ...d,
+                                exercises: d.exercises.map((item, idx) =>
+                                  idx === ei ? { ...item, name: e.target.value } : item
+                                ),
+                              }
+                            : d
+                        )
+                      )
+                    }
+                    className="flex-1 min-w-0 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1 font-medium text-body-md"
+                  />
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={ei === 0}
+                      onClick={() => handleMoveExercise(ei, -1)}
+                      aria-label="Move exercise up"
+                      className="p-1 rounded border border-light-border dark:border-dark-border disabled:opacity-30"
+                    >
+                      <Icon name="arrow_upward" className="text-[16px]" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ei === (days[activeDayIdx]?.exercises.length || 0) - 1}
+                      onClick={() => handleMoveExercise(ei, 1)}
+                      aria-label="Move exercise down"
+                      className="p-1 rounded border border-light-border dark:border-dark-border disabled:opacity-30"
+                    >
+                      <Icon name="arrow_downward" className="text-[16px]" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiLoading}
+                      onClick={() => handleAiExerciseSwap(ex, ei)}
+                      className="px-2 py-0.5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text"
+                    >
+                      Swap
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitDays(
+                          days.map((d, i) =>
+                            i === activeDayIdx
+                              ? { ...d, exercises: d.exercises.filter((_, idx) => idx !== ei) }
+                              : d
                           )
-                        }
-                        className={`py-1 rounded-sm text-label-sm font-semibold ${
-                          videoSource === 'calotrix_3d'
-                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                            : 'text-light-text-secondary dark:text-dark-text-secondary'
-                        }`}
-                      >
-                        Calotrix 3D
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          commitDays(
-                            days.map((d, i) =>
-                              i === activeDayIdx
-                                ? {
-                                    ...d,
-                                    exercises: d.exercises.map((item, idx) =>
-                                      idx === ei ? { ...item, videoSource: 'trainer' } : item
-                                    ),
-                                  }
-                                : d
-                            )
-                          )
-                        }
-                        className={`py-1 rounded-sm text-label-sm font-semibold ${
-                          videoSource === 'trainer'
-                            ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                            : 'text-light-text-secondary dark:text-dark-text-secondary'
-                        }`}
-                      >
-                        Trainer video
-                      </button>
-                    </div>
+                        )
+                      }
+                      aria-label="Remove exercise"
+                    >
+                      <Icon name="close" className="text-[18px]" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <label className="text-label-sm">
+                    Sets
                     <input
-                      type="url"
-                      value={ex.videoUrl || ''}
+                      type="number"
+                      value={ex.sets}
                       onChange={(e) =>
                         commitDays(
                           days.map((d, i) =>
@@ -824,66 +895,149 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
                               ? {
                                   ...d,
                                   exercises: d.exercises.map((item, idx) =>
-                                    idx === ei ? { ...item, videoUrl: e.target.value } : item
+                                    idx === ei ? { ...item, sets: Number(e.target.value) || 1 } : item
                                   ),
                                 }
                               : d
                           )
                         )
                       }
-                      placeholder="Trainer video URL or upload MP4/WebM"
-                      className="sm:col-span-5 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
                     />
-                    <label className="sm:col-span-3 min-h-[34px] px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-medium inline-flex items-center justify-center gap-1 cursor-pointer">
-                      <Icon name="upload_file" className="text-[16px]" />
-                      <span>{uploadingVideoExIdx === ei ? 'Uploading...' : 'Upload clip'}</span>
-                      <input
-                        type="file"
-                        accept="video/mp4,video/webm,video/quicktime,video/x-m4v"
-                        disabled={uploadingVideoExIdx === ei}
-                        className="sr-only"
-                        onChange={async (ev) => {
-                          const file = ev.target.files?.[0];
-                          ev.target.value = '';
-                          if (!file || !firebaseUser) return;
-                          setUploadingVideoExIdx(ei);
-                          try {
-                            const storageRef = await uploadExerciseVideoFile({
-                              ownerId: firebaseUser.uid,
-                              file,
-                              clientId: selectedClientIds[0] || '',
-                              sharedWithClient: true,
-                            });
-                            commitDays(
-                              days.map((d, i) =>
-                                i === activeDayIdx
-                                  ? {
-                                      ...d,
-                                      exercises: d.exercises.map((item, idx) =>
-                                        idx === ei
-                                          ? { ...item, videoSource: 'trainer', videoUrl: storageRef }
-                                          : item
-                                      ),
-                                    }
-                                  : d
-                              )
-                            );
-                            showToast('Compressed clip uploaded and attached to exercise', 'success');
-                          } catch (err) {
-                            showToast(
-                              err instanceof Error ? err.message : 'Could not upload exercise video.',
-                              'error'
-                            );
-                          } finally {
-                            setUploadingVideoExIdx(null);
-                          }
-                        }}
-                      />
-                    </label>
-                  </div>
+                  </label>
+                  <label className="text-label-sm">
+                    Reps
+                    <input
+                      type="text"
+                      value={ex.reps}
+                      onChange={(e) =>
+                        commitDays(
+                          days.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, reps: e.target.value } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                    />
+                  </label>
+                  <label className="text-label-sm">
+                    Target kg
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      placeholder="Optional"
+                      value={ex.targetWeightKg || ''}
+                      onChange={(e) =>
+                        commitDays(
+                          days.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei
+                                      ? {
+                                          ...item,
+                                          targetWeightKg:
+                                            Number(e.target.value) > 0 ? Number(e.target.value) : undefined,
+                                        }
+                                      : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                    />
+                  </label>
+                  <label className="text-label-sm">
+                    Rest (s)
+                    <input
+                      type="number"
+                      value={ex.restSec}
+                      onChange={(e) =>
+                        commitDays(
+                          days.map((d, i) =>
+                            i === activeDayIdx
+                              ? {
+                                  ...d,
+                                  exercises: d.exercises.map((item, idx) =>
+                                    idx === ei ? { ...item, restSec: Number(e.target.value) || 60 } : item
+                                  ),
+                                }
+                              : d
+                          )
+                        )
+                      }
+                      className="w-full mt-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2 py-1 tabular-nums"
+                    />
+                  </label>
                 </div>
-              );
-            })}
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setCustomExOpen((v) => !v)}
+              className="self-start px-3 py-1.5 rounded-md border border-dashed border-light-border dark:border-dark-border text-label-sm font-semibold"
+            >
+              + Add custom exercise
+            </button>
+            {customExOpen && (
+              <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={customExName}
+                  onChange={(e) => setCustomExName(e.target.value)}
+                  placeholder="Exercise name..."
+                  className="flex-1 min-w-[160px] rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                />
+                <select
+                  value={customExMuscle}
+                  onChange={(e) => setCustomExMuscle(e.target.value)}
+                  className="rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                >
+                  {['Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core', 'Full Body'].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = customExName.trim();
+                    if (!clean) return;
+                    commitDays(
+                      days.map((d, i) =>
+                        i === activeDayIdx
+                          ? {
+                              ...d,
+                              exercises: [
+                                ...d.exercises,
+                                { name: clean, muscleGroup: customExMuscle, sets: 3, reps: '10-12', restSec: 90 },
+                              ],
+                            }
+                          : d
+                      )
+                    );
+                    setCustomExName('');
+                    setCustomExOpen(false);
+                  }}
+                  className="px-3 py-1.5 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-sm font-semibold"
+                >
+                  Add
+                </button>
+              </div>
+            )}
           </div>
         </section>
 
@@ -985,9 +1139,11 @@ export const TrainerWorkoutBuilderView: React.FC = () => {
             onClick={() => handleSave(false)}
             className="w-full min-h-[44px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md disabled:opacity-50"
           >
-            {selectedClientIds.length > 1
-              ? `Bulk assign (${selectedClientIds.length})`
-              : 'Assign to client'}
+            {editingPlanId && selectedClientIds.length === 1 && selectedClientIds[0] === editingWorkoutPlan?.clientId
+              ? 'Update assigned plan'
+              : selectedClientIds.length > 1
+                ? `Bulk assign (${selectedClientIds.length})`
+                : 'Assign to client'}
           </button>
           <button
             type="button"

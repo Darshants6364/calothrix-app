@@ -136,11 +136,11 @@ export function inferTrainerCopilotIntent(params: {
   return params.hasClientSelected ? 'client_analysis' : 'assistant_chat';
 }
 
-export function matchWorkoutExerciseWith3d(rawId?: string, rawName?: string): ExerciseDef | null {
+export function matchWorkoutExercise(rawId?: string, rawName?: string): ExerciseDef | null {
   return findCatalogMatchByNameOrId(rawId, rawName, EXERCISE_LIBRARY_DATA);
 }
 
-export function attach3dExerciseDemosToDays(days: WorkoutPlanDay[]): {
+export function enrichWorkoutPlanDays(days: WorkoutPlanDay[]): {
   days: WorkoutPlanDay[];
   unmatchedExercises: string[];
 } {
@@ -149,13 +149,10 @@ export function attach3dExerciseDemosToDays(days: WorkoutPlanDay[]): {
     ...day,
     dayIndex: Number.isFinite(day.dayIndex) ? day.dayIndex : dIdx,
     exercises: (day.exercises || []).map((ex) => {
-      const matched = matchWorkoutExerciseWith3d(ex.exerciseId, ex.name);
+      const matched = matchWorkoutExercise(ex.exerciseId, ex.name);
       if (!matched) {
         unmatched.push(ex.name);
-        return {
-          ...ex,
-          videoSource: ex.videoSource === 'trainer' ? 'trainer' : 'calotrix_3d',
-        } as PlanExercise;
+        return { ...ex } as PlanExercise;
       }
       return {
         ...ex,
@@ -171,7 +168,6 @@ export function attach3dExerciseDemosToDays(days: WorkoutPlanDay[]): {
           : {
               whySelected: `Selected for ${matched.primaryMuscle || matched.targetMuscles[0] || matched.muscleGroup} using ${matched.equipment}.`,
             }),
-        videoSource: matched.clipId ? ('calotrix_3d' as const) : ('trainer' as const),
       };
     }),
   }));
@@ -565,7 +561,7 @@ export function buildCopilotExerciseSubstitutionPayload(params: {
   injuries?: string;
   reason?: string;
 }): TrainerCopilotExerciseSubPayload {
-  const matched = matchWorkoutExerciseWith3d(undefined, params.targetExerciseName);
+  const matched = matchWorkoutExercise(undefined, params.targetExerciseName);
   const subs = findExerciseSubstitutions({
     targetExercise: {
       exerciseId: matched?.id,
@@ -589,7 +585,6 @@ export function buildCopilotExerciseSubstitutionPayload(params: {
     reps: '8-12',
     restSec: 90,
     movementPattern: s.movementPattern,
-    videoSource: s.exercise.clipId ? 'calotrix_3d' : 'trainer',
     notes: s.reason,
   }));
 
@@ -602,14 +597,13 @@ export function buildCopilotExerciseSubstitutionPayload(params: {
       sets: 3,
       reps: '10-12',
       restSec: 90,
-      videoSource: fallbackEx.clipId ? 'calotrix_3d' : 'trainer',
     });
   }
 
   return {
     targetExerciseName: matched?.name || params.targetExerciseName,
     dayIndex: Math.max(0, params.dayIndex),
-    reason: params.reason || 'Biomechanically aligned catalog replacement with 3D form demo.',
+    reason: params.reason || 'Biomechanically aligned catalog replacement.',
     selectedAlternativeIndex: 0,
     alternatives,
   };
@@ -1021,7 +1015,6 @@ export function buildDeterministicClientWorkoutPlanFallback(params: {
           reps: profile.goal === 'build_muscle' ? '8-10' : '10-12',
           restSec: profile.goal === 'lose_fat' ? 60 : 90,
           whySelected: `Selected for ${candidate.primaryMuscle || candidate.muscleGroup} (${candidate.equipment}) tuned to ${profile.experienceMode} recovery capacity.`,
-          videoSource: candidate.clipId ? 'calotrix_3d' : 'trainer',
         });
       }
     }
@@ -1034,5 +1027,5 @@ export function buildDeterministicClientWorkoutPlanFallback(params: {
     };
   });
 
-  return attach3dExerciseDemosToDays(days).days;
+  return enrichWorkoutPlanDays(days).days;
 }

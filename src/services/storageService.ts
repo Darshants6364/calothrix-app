@@ -7,18 +7,9 @@ export type MediaCategory =
   | 'checkin_front'
   | 'checkin_side'
   | 'checkin_back'
-  | 'chat'
-  | 'exercise_video';
+  | 'chat';
 
 const urlCache = new Map<string, { url: string; expiresAt: number }>();
-
-const ALLOWED_VIDEO_MIME_TYPES = new Set([
-  'video/mp4',
-  'video/webm',
-  'video/quicktime',
-  'video/x-m4v',
-]);
-const MAX_EXERCISE_VIDEO_BYTES = 25 * 1024 * 1024;
 
 function dataUrlToBlob(dataUrl: string, mimeType: string): Blob {
   const parts = dataUrl.split(',');
@@ -64,7 +55,7 @@ export async function uploadMediaFile(params: {
   clientId?: string;
   sharedWithTrainer?: boolean;
   sharedWithClient?: boolean;
-  category: Exclude<MediaCategory, 'exercise_video'>;
+  category: MediaCategory;
   mimeType: string;
   dataUrl: string;
 }): Promise<string> {
@@ -115,36 +106,6 @@ export async function syncStorageCheckInSharing(uid: string, sharePhotos: boolea
   }
 }
 
-export async function uploadExerciseVideoFile(params: {
-  ownerId: string;
-  file: File;
-  clientId?: string;
-  sharedWithClient?: boolean;
-}): Promise<string> {
-  const mime = (params.file.type || '').toLowerCase();
-  if (!ALLOWED_VIDEO_MIME_TYPES.has(mime)) {
-    throw new Error('Use compressed MP4, WebM, MOV, or M4V video clips for fast mobile playback.');
-  }
-  if (params.file.size > MAX_EXERCISE_VIDEO_BYTES) {
-    throw new Error('Exercise video must be under 25 MB for mobile bandwidth efficiency.');
-  }
-  const ext = mime.includes('webm') ? 'webm' : mime.includes('quicktime') ? 'mov' : 'mp4';
-  const fileId = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
-  const storagePath = `users/${params.ownerId}/media/exercise_video/${fileId}`;
-
-  const { error } = await supabase.storage
-    .from(SUPABASE_STORAGE_BUCKET)
-    .upload(storagePath, params.file, {
-      contentType: mime,
-      cacheControl: '604800',
-      upsert: true,
-    });
-  if (error) {
-    throw error;
-  }
-  return `storage://${storagePath}`;
-}
-
 export async function deleteUserStorageMedia(uid: string): Promise<void> {
   const categories: MediaCategory[] = [
     'meal',
@@ -153,7 +114,6 @@ export async function deleteUserStorageMedia(uid: string): Promise<void> {
     'checkin_side',
     'checkin_back',
     'chat',
-    'exercise_video',
   ];
   for (const cat of categories) {
     try {
