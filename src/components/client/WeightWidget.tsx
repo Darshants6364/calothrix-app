@@ -363,7 +363,9 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
   const [manualText, setManualText] = useState<string>(baseDisplayWeight.toFixed(1));
   const [saving, setSaving] = useState(false);
   const [pulseKey, setPulseKey] = useState(0);
+  const [highlightedFocus, setHighlightedFocus] = useState(false);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
+  const widgetRef = useRef<HTMLElement | null>(null);
 
   // Sync draft and slider anchor when server logs/profile update while not actively editing
   useEffect(() => {
@@ -381,6 +383,36 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
       });
     }
   }, [editingManual]);
+
+  useEffect(() => {
+    let timerId: number | undefined;
+    let highlightTimerId: number | undefined;
+
+    const triggerFocusScroll = () => {
+      let shouldFocus = false;
+      try {
+        shouldFocus = window.sessionStorage.getItem('calotrix_focus_weight_widget') === '1';
+        if (shouldFocus) window.sessionStorage.removeItem('calotrix_focus_weight_widget');
+      } catch {
+        shouldFocus = false;
+      }
+      if (!shouldFocus) return;
+
+      timerId = window.setTimeout(() => {
+        widgetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlightedFocus(true);
+        highlightTimerId = window.setTimeout(() => setHighlightedFocus(false), 1400);
+      }, 60);
+    };
+
+    triggerFocusScroll();
+    window.addEventListener('calotrix:focus-weight-widget', triggerFocusScroll);
+    return () => {
+      window.removeEventListener('calotrix:focus-weight-widget', triggerFocusScroll);
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      if (highlightTimerId !== undefined) window.clearTimeout(highlightTimerId);
+    };
+  }, []);
 
   const handleStep = (delta: number) => {
     if (saving) return;
@@ -543,8 +575,14 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
 
   return (
     <section
+      id="today-weight-widget"
+      ref={widgetRef}
       aria-label="Today's Weight tracker"
-      className="w-full rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-gutter-md flex flex-col gap-3.5"
+      className={`w-full scroll-mt-4 rounded-lg bg-light-surface dark:bg-dark-surface border p-gutter-md flex flex-col gap-3.5 transition-shadow duration-300 ${
+        highlightedFocus
+          ? 'border-light-success dark:border-dark-success ring-2 ring-light-success/35 dark:ring-dark-success/35'
+          : 'border-light-border dark:border-dark-border'
+      }`}
     >
       {/* Card Header: Title + Subtitle (no duplicate comparison) + Saved Status / Action */}
       <div className="flex items-start justify-between gap-2.5">
@@ -1037,7 +1075,7 @@ export const WeightHistorySheet: React.FC<WeightHistorySheetProps> = ({ open, on
                 <button
                   type="button"
                   onClick={() => setEditingTarget((v) => !v)}
-                  className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text hover:underline"
+                  className="text-label-sm font-semibold text-light-success dark:text-dark-success hover:underline"
                 >
                   {editingTarget ? 'Cancel' : insights.targetWeightKg !== null ? 'Edit' : 'Set'}
                 </button>
@@ -1204,7 +1242,7 @@ export const WeightHistorySheet: React.FC<WeightHistorySheetProps> = ({ open, on
                       <path
                         d={chartGeometry.areaPath}
                         fill={`url(#wt-hist-grad-${chartGradId})`}
-                        className="text-light-primary-text dark:text-dark-primary"
+                        className="text-light-success dark:text-dark-success"
                       />
                       <polyline
                         fill="none"
@@ -1213,7 +1251,7 @@ export const WeightHistorySheet: React.FC<WeightHistorySheetProps> = ({ open, on
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         points={chartGeometry.polyline}
-                        className="text-light-primary-text dark:text-dark-primary"
+                        className="text-light-success dark:text-dark-success"
                       />
                     </>
                   )}
@@ -1233,8 +1271,8 @@ export const WeightHistorySheet: React.FC<WeightHistorySheetProps> = ({ open, on
                           r={isSelected ? 4.8 : 3.2}
                           className={
                             isSelected
-                              ? 'fill-light-primary dark:fill-dark-primary stroke-light-text dark:stroke-dark-text'
-                              : 'fill-light-surface dark:fill-dark-surface stroke-light-primary-text dark:stroke-dark-primary'
+                              ? 'fill-light-success dark:fill-dark-success stroke-light-surface dark:stroke-dark-surface'
+                              : 'fill-light-surface dark:fill-dark-surface stroke-light-success dark:stroke-dark-success'
                           }
                           strokeWidth="2"
                         />
@@ -1270,7 +1308,7 @@ export const WeightHistorySheet: React.FC<WeightHistorySheetProps> = ({ open, on
                   onClose();
                   setCurrentView('client_progress');
                 }}
-                className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text hover:underline"
+                className="text-label-sm font-semibold text-light-success dark:text-dark-success hover:underline"
               >
                 Full Progress tab →
               </button>

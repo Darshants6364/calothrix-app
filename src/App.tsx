@@ -429,7 +429,6 @@ const AppRouter: React.FC = () => {
         {renderScreen()}
       </Suspense>
       <QuickAddSheet
-        onOpenWeightModal={() => setWeightModalOpen(true)}
         onOpenBarcodeModal={() => setBarcodeModalOpen(true)}
       />
       <LogWeightModal open={weightModalOpen} onClose={() => setWeightModalOpen(false)} />

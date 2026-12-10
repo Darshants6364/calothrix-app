@@ -6,10 +6,8 @@ import {
   createCustomFood,
   createMealLog,
   createProgressLog,
-  getWaterLogStats,
   markAllNotificationsRead,
   markNotificationRead,
-  setWaterMlLog,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
 import { AppView, FoodItem, MealSlot, SmartMealRecommendation } from '../../types/calotrix.ts';
@@ -151,9 +149,8 @@ export const ClientBottomNav: React.FC<{ active: AppView }> = ({ active }) => {
 };
 
 export const QuickAddSheet: React.FC<{
-  onOpenWeightModal: () => void;
   onOpenBarcodeModal: () => void;
-}> = ({ onOpenWeightModal, onOpenBarcodeModal }) => {
+}> = ({ onOpenBarcodeModal }) => {
   const {
     quickAddOpen,
     setQuickAddOpen,
@@ -166,7 +163,6 @@ export const QuickAddSheet: React.FC<{
     recipes,
     allFoods,
     dietResolution,
-    waterLogs,
     clientLinks,
     mealSlotConfigs,
     showToast,
@@ -193,10 +189,6 @@ export const QuickAddSheet: React.FC<{
   if (!quickAddOpen) return null;
 
   const activeLink = clientLinks.find((l) => l.status === 'active');
-  const todayWaterStats = getWaterLogStats(
-    waterLogs.find((w) => w.logDate === selectedDate) || null,
-    profile?.waterGoalMl
-  );
 
   const todayLogs = mealLogs.filter((l) => l.logDate === selectedDate && l.status !== 'skipped');
   const eatenKcal = todayLogs.reduce((s, l) => s + l.calories, 0);
@@ -350,27 +342,9 @@ export const QuickAddSheet: React.FC<{
           </button>
           <button
             type="button"
-            onClick={async () => {
-              if (!firebaseUser) return;
-              const prevMl = todayWaterStats.consumedMl;
-              const nextMl = Math.min(10000, prevMl + 250);
-              await setWaterMlLog({
-                userId: firebaseUser.uid,
-                logDate: selectedDate,
-                amountMl: nextMl,
-                goalMl: todayWaterStats.goalMl,
-                lastAddedMl: 250,
-              });
+            onClick={() => {
               setQuickAddOpen(false);
-              showToast(`Added 250 ml water (${nextMl} ml)`, 'success', async () => {
-                await setWaterMlLog({
-                  userId: firebaseUser.uid,
-                  logDate: selectedDate,
-                  amountMl: prevMl,
-                  goalMl: todayWaterStats.goalMl,
-                  lastAddedMl: 0,
-                });
-              });
+              setCurrentView('client_water');
             }}
             className="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex flex-col items-center justify-center gap-2"
           >
@@ -380,8 +354,14 @@ export const QuickAddSheet: React.FC<{
           <button
             type="button"
             onClick={() => {
+              try {
+                window.sessionStorage.setItem('calotrix_focus_weight_widget', '1');
+              } catch {
+                // Ignore storage failures in restricted contexts
+              }
               setQuickAddOpen(false);
-              onOpenWeightModal();
+              setCurrentView('client_home');
+              window.dispatchEvent(new Event('calotrix:focus-weight-widget'));
             }}
             className="min-h-[88px] p-3 rounded-lg bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex flex-col items-center justify-center gap-2"
           >
