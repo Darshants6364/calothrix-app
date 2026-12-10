@@ -41,23 +41,38 @@ const WeightRangeSlider: React.FC<{
   const minKg = Math.max(MIN_WEIGHT_KG, roundWeight1(anchorKg - 5));
   const maxKg = Math.min(MAX_WEIGHT_KG, roundWeight1(anchorKg + 5));
   const clampedValue = Math.max(minKg, Math.min(maxKg, roundWeight1(valueKg)));
+  const span = Math.max(WEIGHT_STEP_KG, maxKg - minKg);
+  const progressPct = Math.max(0, Math.min(100, ((clampedValue - minKg) / span) * 100));
 
   return (
     <div className="w-full max-w-[236px] mx-auto pt-0.5 flex flex-col items-center">
-      <input
-        type="range"
-        min={minKg}
-        max={maxKg}
-        step={WEIGHT_STEP_KG}
-        disabled={disabled}
-        value={clampedValue}
-        onChange={(e) => {
-          const parsed = clampWeightKg(parseFloat(e.target.value));
-          if (parsed !== null) onChange(parsed);
-        }}
-        aria-label={`Adjust weight between ${minKg.toFixed(1)} and ${maxKg.toFixed(1)} kilograms`}
-        className="w-full calotrix-slider bg-light-surface-raised dark:bg-dark-surface-raised disabled:opacity-45"
-      />
+      <div className={`relative w-full h-7 flex items-center ${disabled ? 'opacity-45' : ''}`}>
+        <div className="w-full h-1.5 rounded-full bg-light-surface-raised dark:bg-dark-surface-raised overflow-hidden">
+          <div
+            className="h-full rounded-full bg-light-success dark:bg-dark-success transition-[width] duration-75"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-light-surface dark:bg-dark-surface border-[2.5px] border-light-success dark:border-dark-success shadow-sm transition-[left] duration-75"
+          style={{ left: `calc(${progressPct}% - ${(progressPct / 100) * 20}px)` }}
+        />
+        <input
+          type="range"
+          min={minKg}
+          max={maxKg}
+          step={WEIGHT_STEP_KG}
+          disabled={disabled}
+          value={clampedValue}
+          onChange={(e) => {
+            const parsed = clampWeightKg(parseFloat(e.target.value));
+            if (parsed !== null) onChange(parsed);
+          }}
+          aria-label={`Adjust weight between ${minKg.toFixed(1)} and ${maxKg.toFixed(1)} kilograms`}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+        />
+      </div>
     </div>
   );
 };

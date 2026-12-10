@@ -5,12 +5,12 @@ import {
   useTrainerCoaching,
   useWorkoutSchedule,
 } from '../../hooks/index.ts';
-import { createMealLog, getWaterLogStats, setWaterMlLog, updateMealLogStatus } from '../../services/firestoreService.ts';
+import { createMealLog, getWaterLogStats, updateMealLogStatus } from '../../services/firestoreService.ts';
 import { MealLog, MealSlot } from '../../types/calotrix.ts';
 import { formatReadableDate } from '../../utils/image.ts';
 import { EXPERIENCE_PROGRAMMING_PROFILES } from '../../utils/workoutIntelligence.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
-import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
+import { WaterGlassIcon } from './WaterView.tsx';
 import { HomeWeightWidget, WeightHistorySheet } from './WeightWidget.tsx';
 
 export const ClientHome: React.FC = () => {
@@ -493,36 +493,8 @@ export const ClientHome: React.FC = () => {
 
           <button
             type="button"
-            onClick={async () => {
-              if (!firebaseUser) return;
-              const prevMl = waterConsumedMl;
-              const nextMl = Math.min(10000, prevMl + QUICK_WATER_SIP_ML);
-              try {
-                await setWaterMlLog({
-                  userId: firebaseUser.uid,
-                  logDate: today,
-                  amountMl: nextMl,
-                  goalMl: waterGoalMl,
-                  lastAddedMl: QUICK_WATER_SIP_ML,
-                });
-                showToast(
-                  `Added ${QUICK_WATER_SIP_ML} ml water (${nextMl} ml today)`,
-                  'success',
-                  async () => {
-                    await setWaterMlLog({
-                      userId: firebaseUser.uid,
-                      logDate: today,
-                      amountMl: prevMl,
-                      goalMl: waterGoalMl,
-                      lastAddedMl: 0,
-                    });
-                  }
-                );
-              } catch {
-                showToast('Could not log water.', 'error');
-              }
-            }}
-            aria-label={`Add ${QUICK_WATER_SIP_ML} ml water`}
+            onClick={() => setCurrentView('client_water')}
+            aria-label="Open water tracker to add water"
             className="min-h-[44px] px-4 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border hover:border-light-fat/60 dark:hover:border-dark-fat/60 font-semibold text-label-md text-light-text dark:text-dark-text inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap active:scale-95 transition-transform"
           >
             <Icon name="add" className="text-[18px]" />

@@ -292,7 +292,7 @@ export const ClientWaterView: React.FC = () => {
     [currentLog, profile?.waterGoalMl]
   );
 
-  const [sipMl, setSipMl] = useState<number>(250);
+  const [sipMl, setSipMl] = useState<number>(QUICK_WATER_SIP_ML);
   const [saving, setSaving] = useState(false);
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);

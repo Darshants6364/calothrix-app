@@ -3,8 +3,8 @@ import { resolveMediaSrc } from '../../services/storageService.ts';
 
 export const CALOTRIX_ICON_SRC = '/assets/aistudio/Neon_C_Arc_Logo_Trio_a91b4d7c.png';
 export const CALOTRIX_APP_ICON_SRC = '/assets/aistudio/calotrix-macro-c-app-icon_1x_1e4fec73.png';
-export const CALOTRIX_LOCKUP_SRC = '/assets/aistudio/calotrix-macro-c-lockup-on-dark_1x_f9e2156e.png';
-export const CALOTRIX_LOCKUP_LIGHT_SRC = '/assets/aistudio/calotrix-logo-transparent_4x_aa82dce1.png';
+export const CALOTRIX_LOCKUP_SRC = '/assets/aistudio/calothrix-macro-c-lockup-on-dark_1x_dc38c6f8.png';
+export const CALOTRIX_LOCKUP_LIGHT_SRC = '/assets/aistudio/calothrix-macro-c-lockup-on-light_1x_4693e749.png';
 
 export const CalotrixLogo: React.FC<{
   variant?: 'icon' | 'lockup';
