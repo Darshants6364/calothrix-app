@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
 import {
   useNutritionSummary,
@@ -11,8 +11,10 @@ import { formatReadableDate } from '../../utils/image.ts';
 import { EXPERIENCE_PROGRAMMING_PROFILES } from '../../utils/workoutIntelligence.ts';
 import { Avatar, CalotrixLogo, ClientBottomNav, Icon, NotificationBellButton } from '../shared/CommonUI.tsx';
 import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
+import { HomeWeightWidget, WeightHistorySheet } from './WeightWidget.tsx';
 
 export const ClientHome: React.FC = () => {
+  const [weightHistoryOpen, setWeightHistoryOpen] = useState(false);
   const {
     profile,
     firebaseUser,
@@ -527,9 +529,16 @@ export const ClientHome: React.FC = () => {
             <span>Add</span>
           </button>
         </section>
+
+        {/* Weight Tracker — directly below Water Hydration */}
+        <HomeWeightWidget onOpenHistory={() => setWeightHistoryOpen(true)} />
       </main>
 
       <ClientBottomNav active="client_home" />
+      <WeightHistorySheet
+        open={weightHistoryOpen}
+        onClose={() => setWeightHistoryOpen(false)}
+      />
     </div>
   );
 };

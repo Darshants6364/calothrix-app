@@ -1226,7 +1226,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     registerTable('progress_logs', async () => {
-      const { data, error } = await supabase.from('progress_logs').select('*').eq('user_id', uid).limit(180);
+      const { data, error } = await supabase
+        .from('progress_logs')
+        .select('*')
+        .eq('user_id', uid)
+        .order('log_date', { ascending: false })
+        .limit(365);
       if (error || cancelled) return;
       setProgressLogs(
         (data || [])

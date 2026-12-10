@@ -931,11 +931,13 @@ export interface ProgressLog {
   sharedWithTrainer?: boolean;
   logDate: string;
   weightKg: number;
+  unit?: 'kg' | 'lbs';
   waistCm?: number;
   chestCm?: number;
   armsCm?: number;
   notes?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface WeeklyCheckIn {
