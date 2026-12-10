@@ -151,6 +151,18 @@ input[type="range"].calotrix-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
+:root:not(.dark) input[type="range"].calotrix-slider::-webkit-slider-thumb {
+  background: #12A66A;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 1px 6px rgba(17, 21, 27, 0.22);
+}
+
+:root:not(.dark) input[type="range"].calotrix-slider::-moz-range-thumb {
+  background: #12A66A;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 1px 6px rgba(17, 21, 27, 0.22);
+}
+
 :focus-visible {
   outline: 2px solid #C6F24E;
   outline-offset: 2px;

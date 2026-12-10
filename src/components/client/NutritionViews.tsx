@@ -11,7 +11,6 @@ import {
   deleteSavedMeal,
   getWaterLogStats,
   saveRecipe,
-  setWaterMlLog,
   toggleFoodFavorite,
   toggleRecipeBookmark,
   updateSavedMeal,
@@ -53,7 +52,7 @@ import {
   type UserNutritionPreferences,
 } from '../../utils/nutritionIntelligence.ts';
 import { ClientBottomNav, ConfirmDialog, Icon, MediaImage } from '../shared/CommonUI.tsx';
-import { QUICK_WATER_SIP_ML, WaterGlassIcon } from './WaterView.tsx';
+import { WaterGlassIcon } from './WaterView.tsx';
 
 function toSlotSlug(label: string): string {
   const clean = label
@@ -1345,28 +1344,9 @@ export const ClientNutritionView: React.FC<{
           </button>
           <button
             type="button"
-            onClick={async () => {
-              if (!firebaseUser) return;
-              const prevMl = waterStats.consumedMl;
-              const nextMl = Math.min(10000, prevMl + QUICK_WATER_SIP_ML);
-              await setWaterMlLog({
-                userId: firebaseUser.uid,
-                logDate: today,
-                amountMl: nextMl,
-                goalMl: waterStats.goalMl,
-                lastAddedMl: QUICK_WATER_SIP_ML,
-              });
-              showToast(`Added ${QUICK_WATER_SIP_ML} ml water (${nextMl} ml)`, 'success', async () => {
-                await setWaterMlLog({
-                  userId: firebaseUser.uid,
-                  logDate: today,
-                  amountMl: prevMl,
-                  goalMl: waterStats.goalMl,
-                  lastAddedMl: 0,
-                });
-              });
-            }}
-            className="min-h-[44px] px-3.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+            onClick={() => setCurrentView('client_water')}
+            aria-label="Open water tracker to add water"
+            className="min-h-[44px] px-3.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border hover:border-light-fat/60 dark:hover:border-dark-fat/60 text-label-md font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap active:scale-95 transition-transform"
           >
             <Icon name="add" className="text-[18px]" />
             <span>Add</span>
