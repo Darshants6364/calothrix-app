@@ -1829,36 +1829,275 @@ export async function saveWorkoutSession(input: Omit<WorkoutSession, 'id' | 'cre
 }
 
 // --- Progress Logs & Check-Ins ---
-export async function createProgressLog(input: Omit<ProgressLog, 'id' | 'createdAt'>): Promise<string> {
-  const id = generateId('prog');
+async function syncLatestProfileWeightFromLogs(userId: string): Promise<number | null> {
   try {
-    const logDate = safeIsoDate(input.logDate);
-    const weightKg = safeFiniteNumber(input.weightKg, 70, 20, 400);
-    const payload: Record<string, unknown> = {
-      id,
+    const { data, error } = await supabase
+      .from('progress_logs')
+      .select('weight_kg, log_date')
+      .eq('user_id', userId)
+      .order('log_date', { ascending: false })
+      .limit(1);
+    if (error || !data || data.length === 0) return null;
+    const latestKg = Number((data[0] as { weight_kg?: unknown }).weight_kg);
+    if (!Number.isFinite(latestKg) || latestKg < 20 || latestKg > 400) return null;
+    const rounded = Math.round(latestKg * 10) / 10;
+    await supabase
+      .from('users')
+      .update(domainToRow('users', { weightKg: rounded, updatedAt: serverNowMarker() }))
+      .eq('uid', userId);
+    emitTableChange('users');
+    return rounded;
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertDailyWeightLog(input: {
+  userId: string;
+  trainerId?: string;
+  sharedWithTrainer?: boolean;
+  logDate?: string;
+  weightKg: number;
+  unit?: 'kg' | 'lbs';
+  waistCm?: number;
+  chestCm?: number;
+  armsCm?: number;
+  notes?: string;
+}): Promise<{ id: string; isUpdate: boolean; previousWeightKg: number | null; logDate: string }> {
+  const logDate = safeIsoDate(input.logDate);
+  const weightKg = Math.round(safeFiniteNumber(input.weightKg, 70, 20, 400) * 10) / 10;
+  const unit: 'kg' | 'lbs' = input.unit === 'lbs' ? 'lbs' : 'kg';
+  const deterministicId = sanitizeId(`wt_${input.userId}_${logDate}`);
+
+  try {
+    const { data: existingRows, error: fetchErr } = await supabase
+      .from('progress_logs')
+      .select('*')
+      .eq('user_id', input.userId)
+      .eq('log_date', logDate)
+      .order('created_at', { ascending: false });
+    if (fetchErr) throw fetchErr;
+
+    const existingList = (existingRows || []).map((r) =>
+      rowToDomain<ProgressLog>('progress_logs', r as Record<string, unknown>)
+    );
+
+    if (existingList.length > 0) {
+      const primary = existingList[0];
+      const mergedWaist =
+        input.waistCm !== undefined && Number.isFinite(Number(input.waistCm))
+          ? Number(input.waistCm)
+          : existingList.find((x) => x.waistCm !== undefined)?.waistCm;
+      const mergedChest =
+        input.chestCm !== undefined && Number.isFinite(Number(input.chestCm))
+          ? Number(input.chestCm)
+          : existingList.find((x) => x.chestCm !== undefined)?.chestCm;
+      const mergedArms =
+        input.armsCm !== undefined && Number.isFinite(Number(input.armsCm))
+          ? Number(input.armsCm)
+          : existingList.find((x) => x.armsCm !== undefined)?.armsCm;
+      const mergedNotes =
+        input.notes !== undefined
+          ? clamp(input.notes, 500)
+          : existingList.find((x) => x.notes)?.notes;
+
+      const updatePayload: Record<string, unknown> = {
+        trainerId: clamp(input.trainerId ?? primary.trainerId, 128),
+        sharedWithTrainer:
+          input.sharedWithTrainer !== undefined
+            ? Boolean(input.sharedWithTrainer)
+            : Boolean(primary.sharedWithTrainer),
+        logDate,
+        weightKg,
+        unit,
+        updatedAt: serverNowMarker(),
+      };
+      if (mergedWaist !== undefined) updatePayload.waistCm = mergedWaist;
+      if (mergedChest !== undefined) updatePayload.chestCm = mergedChest;
+      if (mergedArms !== undefined) updatePayload.armsCm = mergedArms;
+      if (mergedNotes) updatePayload.notes = mergedNotes;
+
+      const { error: updErr } = await supabase
+        .from('progress_logs')
+        .update(domainToRow('progress_logs', updatePayload))
+        .eq('id', primary.id)
+        .eq('user_id', input.userId);
+      if (updErr) throw updErr;
+
+      // Remove any legacy duplicate entries for the same date after merging measurements
+      if (existingList.length > 1) {
+        const dupIds = existingList.slice(1).map((d) => d.id);
+        await supabase.from('progress_logs').delete().in('id', dupIds).eq('user_id', input.userId);
+      }
+
+      emitTableChange('progress_logs');
+      await syncLatestProfileWeightFromLogs(input.userId);
+      syncDailyAdherence(input.userId, logDate).catch(() => {});
+      return {
+        id: primary.id,
+        isUpdate: true,
+        previousWeightKg: primary.weightKg ?? null,
+        logDate,
+      };
+    }
+
+    const insertPayload: Record<string, unknown> = {
+      id: deterministicId,
       userId: input.userId,
       trainerId: clamp(input.trainerId, 128),
       sharedWithTrainer: Boolean(input.sharedWithTrainer),
       logDate,
       weightKg,
+      unit,
       createdAt: serverNowMarker(),
+      updatedAt: serverNowMarker(),
     };
     if (input.waistCm !== undefined && Number.isFinite(Number(input.waistCm))) {
-      payload.waistCm = Number(input.waistCm);
+      insertPayload.waistCm = Number(input.waistCm);
     }
     if (input.chestCm !== undefined && Number.isFinite(Number(input.chestCm))) {
-      payload.chestCm = Number(input.chestCm);
+      insertPayload.chestCm = Number(input.chestCm);
     }
     if (input.armsCm !== undefined && Number.isFinite(Number(input.armsCm))) {
-      payload.armsCm = Number(input.armsCm);
+      insertPayload.armsCm = Number(input.armsCm);
     }
-    const { error } = await supabase.from('progress_logs').insert(domainToRow('progress_logs', payload));
+    if (input.notes) {
+      insertPayload.notes = clamp(input.notes, 500);
+    }
+
+    const { error: upsertErr } = await supabase
+      .from('progress_logs')
+      .upsert(domainToRow('progress_logs', insertPayload), { onConflict: 'id' });
+    if (upsertErr) throw upsertErr;
+
+    emitTableChange('progress_logs');
+    await syncLatestProfileWeightFromLogs(input.userId);
+    syncDailyAdherence(input.userId, logDate).catch(() => {});
+    trackEvent('weight_logged', { unit, logDate });
+    return {
+      id: deterministicId,
+      isUpdate: false,
+      previousWeightKg: null,
+      logDate,
+    };
+  } catch (error) {
+    handleDatabaseError(error, OperationType.WRITE, `progress_logs/${deterministicId}`);
+  }
+}
+
+export async function createProgressLog(input: Omit<ProgressLog, 'id' | 'createdAt'>): Promise<string> {
+  const res = await upsertDailyWeightLog({
+    userId: input.userId,
+    trainerId: input.trainerId,
+    sharedWithTrainer: input.sharedWithTrainer,
+    logDate: input.logDate,
+    weightKg: input.weightKg,
+    unit: input.unit,
+    waistCm: input.waistCm,
+    chestCm: input.chestCm,
+    armsCm: input.armsCm,
+    notes: input.notes,
+  });
+  return res.id;
+}
+
+export async function updateProgressLogEntry(input: {
+  id: string;
+  userId: string;
+  logDate: string;
+  previousLogDate?: string;
+  weightKg: number;
+  unit?: 'kg' | 'lbs';
+  trainerId?: string;
+  sharedWithTrainer?: boolean;
+}): Promise<string> {
+  const targetDate = safeIsoDate(input.logDate);
+  const weightKg = Math.round(safeFiniteNumber(input.weightKg, 70, 20, 400) * 10) / 10;
+  const unit: 'kg' | 'lbs' = input.unit === 'lbs' ? 'lbs' : 'kg';
+
+  try {
+    // If moving to a different date, ensure no duplicate row collides on targetDate
+    const { data: sameDateRows, error: sameDateErr } = await supabase
+      .from('progress_logs')
+      .select('*')
+      .eq('user_id', input.userId)
+      .eq('log_date', targetDate);
+    if (sameDateErr) throw sameDateErr;
+
+    const collision = (sameDateRows || []).find((r) => (r as { id?: string }).id !== input.id);
+    if (collision) {
+      const collisionId = String((collision as { id: string }).id);
+      const { error: mergeErr } = await supabase
+        .from('progress_logs')
+        .update(
+          domainToRow('progress_logs', {
+            weightKg,
+            unit,
+            updatedAt: serverNowMarker(),
+          })
+        )
+        .eq('id', collisionId)
+        .eq('user_id', input.userId);
+      if (mergeErr) throw mergeErr;
+      await supabase.from('progress_logs').delete().eq('id', input.id).eq('user_id', input.userId);
+      emitTableChange('progress_logs');
+      await syncLatestProfileWeightFromLogs(input.userId);
+      syncDailyAdherence(input.userId, targetDate).catch(() => {});
+      if (input.previousLogDate && input.previousLogDate !== targetDate) {
+        syncDailyAdherence(input.userId, input.previousLogDate).catch(() => {});
+      }
+      return collisionId;
+    }
+
+    const { error: updErr } = await supabase
+      .from('progress_logs')
+      .update(
+        domainToRow('progress_logs', {
+          logDate: targetDate,
+          weightKg,
+          unit,
+          ...(input.trainerId !== undefined ? { trainerId: clamp(input.trainerId, 128) } : {}),
+          ...(input.sharedWithTrainer !== undefined
+            ? { sharedWithTrainer: Boolean(input.sharedWithTrainer) }
+            : {}),
+          updatedAt: serverNowMarker(),
+        })
+      )
+      .eq('id', input.id)
+      .eq('user_id', input.userId);
+    if (updErr) throw updErr;
+
+    emitTableChange('progress_logs');
+    await syncLatestProfileWeightFromLogs(input.userId);
+    syncDailyAdherence(input.userId, targetDate).catch(() => {});
+    if (input.previousLogDate && input.previousLogDate !== targetDate) {
+      syncDailyAdherence(input.userId, input.previousLogDate).catch(() => {});
+    }
+    return input.id;
+  } catch (error) {
+    handleDatabaseError(error, OperationType.UPDATE, `progress_logs/${input.id}`);
+  }
+}
+
+export async function deleteProgressLogEntry(params: {
+  id: string;
+  userId: string;
+  logDate?: string;
+}): Promise<void> {
+  try {
+    const { error } = await supabase
+      .from('progress_logs')
+      .delete()
+      .eq('id', params.id)
+      .eq('user_id', params.userId);
     if (error) throw error;
     emitTableChange('progress_logs');
-    syncDailyAdherence(input.userId, logDate).catch(() => {});
-    return id;
+    await syncLatestProfileWeightFromLogs(params.userId);
+    if (params.logDate) {
+      syncDailyAdherence(params.userId, params.logDate).catch(() => {});
+    }
   } catch (error) {
-    handleDatabaseError(error, OperationType.CREATE, `progress_logs/${id}`);
+    handleDatabaseError(error, OperationType.DELETE, `progress_logs/${params.id}`);
   }
 }
 

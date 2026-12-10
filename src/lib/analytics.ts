@@ -5,6 +5,7 @@ export type CalotrixAnalyticsEvent =
   | 'signup'
   | 'onboarding_complete'
   | 'meal_logged'
+  | 'weight_logged'
   | 'ai_scan'
   | 'workout_completed'
   | 'paywall_view'

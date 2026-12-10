@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "vitest run src/utils/adherence.test.ts src/utils/nutritionCalculator.test.ts src/shared/contracts/schemas.test.ts server/securityAndAi.test.ts server/assistantPhase2.test.ts server/workoutIntelligencePhase3.test.ts server/nutritionIntelligencePhase4.test.ts server/trainerIntelligencePhase5.test.ts server/trainerCopilotPhase6.test.ts server/weeklyAdaptivePhase7.test.ts server/exerciseLibraryPhase8.test.ts server/phase9UxWorkflows.test.ts server/aiQualityEvalPhase10.test.ts server/productionReadinessPhase10.test.ts server/mobileProduction.test.ts",
+    "test": "vitest run src/utils/adherence.test.ts src/utils/nutritionCalculator.test.ts src/utils/weightIntelligence.test.ts src/shared/contracts/schemas.test.ts server/securityAndAi.test.ts server/assistantPhase2.test.ts server/workoutIntelligencePhase3.test.ts server/nutritionIntelligencePhase4.test.ts server/trainerIntelligencePhase5.test.ts server/trainerCopilotPhase6.test.ts server/weeklyAdaptivePhase7.test.ts server/exerciseLibraryPhase8.test.ts server/phase9UxWorkflows.test.ts server/aiQualityEvalPhase10.test.ts server/productionReadinessPhase10.test.ts server/mobileProduction.test.ts",
     "mobile:check-env": "node scripts/check-mobile-env.mjs",
     "cap:sync": "node scripts/check-mobile-env.mjs && npm run build && npx cap sync",
     "cap:android": "npx cap open android",
