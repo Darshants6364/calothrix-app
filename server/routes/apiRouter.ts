@@ -31,6 +31,13 @@ import {
 } from '../services/billingService.ts';
 import { dispatchInAppNotificationRest } from '../services/notificationService.ts';
 import {
+  isValidDeviceToken,
+  normalizePlatform,
+  registerDeviceToken,
+  unregisterDeviceToken,
+} from '../services/pushService.ts';
+import { processRevenueCatWebhook } from '../services/revenueCatService.ts';
+import {
   analyzeMealPhoto,
   generateAiDietPlan,
   importCoachPlan,
@@ -224,6 +231,52 @@ export function createApiRouter(): express.Router {
     const rawBody = req.rawBody ?? JSON.stringify(req.body || {});
     const result = await processRazorpayWebhookEvent({ rawBody, signatureHeader });
     res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/billing/revenuecat-webhook', async (req, res) => {
+    const result = await processRevenueCatWebhook({
+      authorizationHeader:
+        typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined,
+      body: req.body,
+    });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/devices/register', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const token = req.body?.token;
+    const platform = normalizePlatform(req.body?.platform);
+    if (!isValidDeviceToken(token) || !platform) {
+      res.status(400).json({ error: 'A valid device token and platform are required.' });
+      return;
+    }
+    const appVersion = typeof req.body?.appVersion === 'string' ? req.body.appVersion : undefined;
+    const result = await registerDeviceToken({ uid, token, platform, appVersion });
+    if (!result.ok) {
+      // table_missing means the device_tokens migration has not been applied yet.
+      res.status(503).json({ ok: false, error: 'Push registration is unavailable.', reason: result.reason });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  router.post('/devices/unregister', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const token = req.body?.token;
+    if (!isValidDeviceToken(token)) {
+      res.status(400).json({ error: 'A valid device token is required.' });
+      return;
+    }
+    const result = await unregisterDeviceToken({ uid, token });
+    res.json({ ok: result.ok, ...(result.reason ? { reason: result.reason } : {}) });
   });
 
   router.post('/invites/validate', async (req, res) => {
@@ -693,6 +746,7 @@ export function createApiRouter(): express.Router {
         ['workout_sessions', 'userId'],
         ['daily_adherence', 'userId'],
         ['notifications', 'userId'],
+        ['device_tokens', 'userId'],
         ['notification_rate_limits', 'senderId'],
         ['ai_scans', 'userId'],
         ['ai_assistant_messages', 'userId'],

@@ -18,6 +18,7 @@ import {
   updateUserProfile,
 } from '../../services/firestoreService.ts';
 import { uploadMediaFile } from '../../services/storageService.ts';
+import { apiUrl } from '../../services/api/apiClient.ts';
 import {
   AiDetectedFoodItem,
   BLUEPRINT_LIMITS,
@@ -2796,7 +2797,7 @@ export const ClientAiMealPhotoView: React.FC<{
     }
 
     try {
-      const res = await fetch(`/api/barcode/${encodeURIComponent(cleanCode)}`);
+      const res = await fetch(apiUrl(`/api/barcode/${encodeURIComponent(cleanCode)}`));
       if (res.ok) {
         const data = (await res.json()) as {
           found?: boolean;

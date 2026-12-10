@@ -15,6 +15,7 @@ import {
 } from './OnboardingShared.tsx';
 import { SelfOnboardingWizard } from './SelfOnboardingWizard.tsx';
 import { TrainerInviteScreen } from './TrainerInviteScreen.tsx';
+import { ResetPasswordScreen } from './ResetPasswordScreen.tsx';
 
 export const OnboardingFlow: React.FC = () => {
   const {
@@ -359,6 +360,10 @@ export const OnboardingFlow: React.FC = () => {
         </div>
       </OnboardingShell>
     );
+  }
+
+  if (currentView === 'auth_reset_password') {
+    return <ResetPasswordScreen />;
   }
 
   // DEDICATED EXISTING USER SIGN IN

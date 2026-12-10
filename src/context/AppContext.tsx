@@ -18,6 +18,22 @@ import {
   type AppAuthUser,
 } from '../lib/supabase.ts';
 import { apiRequest } from '../services/api/apiClient.ts';
+import { getAuthRedirectUrl, isNativeApp } from '../lib/platform.ts';
+import {
+  DEEP_LINK_AUTH_ERROR_EVENT,
+  DEEP_LINK_AUTH_SUCCESS_EVENT,
+  DEEP_LINK_INVITE_EVENT,
+  startNativeOAuth,
+  takePendingInviteDeepLink,
+  type InviteDeepLinkDetail,
+} from '../lib/nativeAuth.ts';
+import {
+  PUSH_OPEN_EVENT,
+  registerPushForUser,
+  unregisterPushForUser,
+  type PushOpenDetail,
+} from '../lib/push.ts';
+import { logOutPurchasesUser } from '../lib/purchases.ts';
 import { rowToDomain } from '../shared/supabaseMappers.ts';
 import { captureError, identifyUser, resetAnalyticsUser, trackEvent } from '../lib/analytics.ts';
 import {
@@ -192,6 +208,8 @@ interface AppContextValue {
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  updatePassword: (newPassword: string) => Promise<void>;
+  passwordRecoveryActive: boolean;
   resendEmailVerification: () => Promise<void>;
   reloadFirebaseUser: () => Promise<void>;
   startPhoneOtp: (phoneE164: string, containerId: string) => Promise<void>;
@@ -353,6 +371,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
+  // Mirrors of the invite params for long-lived auth callbacks (they close over the first render)
+  // and for native deep links that arrive after mount.
+  const pendingInviteRef = useRef<{ invite: string; coach: string }>({
+    invite: pendingInviteId,
+    coach: pendingCoachParam,
+  });
+  // Set when the user lands from a password-recovery link; routing waits on the reset screen.
+  const passwordRecoveryRef = useRef(false);
+  const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
+
   const [currentView, setCurrentView] = useState<AppView>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
       return 'admin_dashboard';
@@ -459,6 +487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const clearPendingInviteContext = () => {
     setPendingCoachParam('');
     setPendingInviteId('');
+    pendingInviteRef.current = { invite: '', coach: '' };
     try {
       if (typeof window !== 'undefined' && window.location.search) {
         const url = new URL(window.location.href);
@@ -555,13 +584,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
 
   const routeAfterProfileLoad = (p: UserProfile, adminFlag = isAdmin) => {
-    if (isAdminPathRequested()) {
+    if (passwordRecoveryRef.current) {
+      setCurrentView('auth_reset_password');
+    } else if (isAdminPathRequested()) {
       setCurrentView('admin_dashboard');
     } else if (!p.dpdpConsentAt) {
       setCurrentView('dpdp_consent');
     } else if (!p.onboardingCompleted) {
       setCurrentView('onboarding_entry');
-    } else if (pendingInviteId || pendingCoachParam) {
+    } else if (
+      pendingInviteId ||
+      pendingCoachParam ||
+      pendingInviteRef.current.invite ||
+      pendingInviteRef.current.coach
+    ) {
       setCurrentView('connect_trainer');
     } else if (p.activeMode === 'trainer') {
       setCurrentView('trainer_today');
@@ -863,8 +899,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         autoTriggeredWeekRef.current = '';
         resetAnalyticsUser();
         const hasInviteParams =
-          typeof window !== 'undefined' &&
-          (window.location.search.includes('invite=') || window.location.search.includes('coach='));
+          Boolean(pendingInviteRef.current.invite || pendingInviteRef.current.coach) ||
+          (typeof window !== 'undefined' &&
+            (window.location.search.includes('invite=') || window.location.search.includes('coach=')));
         setCurrentView(
           isAdminPathRequested()
             ? 'admin_dashboard'
@@ -913,6 +950,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        passwordRecoveryRef.current = true;
+        setPasswordRecoveryActive(true);
+        setCurrentView('auth_reset_password');
+      }
       if (event === 'TOKEN_REFRESHED' && activeUid && session?.user?.id === activeUid) {
         const mapped = toAppAuthUser(session.user);
         setCachedAuthUser(mapped);
@@ -945,6 +987,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('online', tryFlush);
     return () => window.removeEventListener('online', tryFlush);
   }, [firebaseUser, emailVerificationPending, verifiedTick]);
+
+  // Native deep links: trainer invites, auth callback results (OAuth / email confirm / recovery)
+  useEffect(() => {
+    const applyInvite = (detail: InviteDeepLinkDetail | null) => {
+      if (!detail || (!detail.invite && !detail.coach)) return;
+      pendingInviteRef.current = { invite: detail.invite, coach: detail.coach };
+      setPendingInviteId(detail.invite);
+      setPendingCoachParam(detail.coach);
+      setCurrentView(getCachedAuthUser() ? 'connect_trainer' : 'trainer_invite');
+    };
+    const onInvite = (e: Event) => applyInvite((e as CustomEvent<InviteDeepLinkDetail>).detail);
+    const onAuthError = (e: Event) => {
+      const message = (e as CustomEvent<{ message?: string }>).detail?.message;
+      showToast(message || 'That sign-in link could not be used. Please try again.', 'error');
+    };
+    const onAuthSuccess = (e: Event) => {
+      const type = (e as CustomEvent<{ type?: string }>).detail?.type;
+      if (type === 'signup' || type === 'email') showToast('Email verified. Welcome to Calotrix!', 'success');
+    };
+    const onPushOpen = (e: Event) => {
+      const target = (e as CustomEvent<PushOpenDetail>).detail?.targetView || '';
+      if (!getCachedAuthUser()) return;
+      if (/^(client|trainer)_[a-z_]+$/.test(target)) setCurrentView(target as AppView);
+    };
+    applyInvite(takePendingInviteDeepLink());
+    window.addEventListener(PUSH_OPEN_EVENT, onPushOpen);
+    window.addEventListener(DEEP_LINK_INVITE_EVENT, onInvite);
+    window.addEventListener(DEEP_LINK_AUTH_ERROR_EVENT, onAuthError);
+    window.addEventListener(DEEP_LINK_AUTH_SUCCESS_EVENT, onAuthSuccess);
+    return () => {
+      window.removeEventListener(PUSH_OPEN_EVENT, onPushOpen);
+      window.removeEventListener(DEEP_LINK_INVITE_EVENT, onInvite);
+      window.removeEventListener(DEEP_LINK_AUTH_ERROR_EVENT, onAuthError);
+      window.removeEventListener(DEEP_LINK_AUTH_SUCCESS_EVENT, onAuthSuccess);
+    };
+  }, [showToast]);
+
+  // Native push: register this device once the user is signed in and has consented.
+  useEffect(() => {
+    if (!firebaseUser || emailVerificationPending || !profile?.dpdpConsentAt) return;
+    void registerPushForUser().catch((err) => captureError(err, { scope: 'push_register' }));
+  }, [firebaseUser?.uid, emailVerificationPending, Boolean(profile?.dpdpConsentAt)]);
 
   const isTrainerActive = Boolean(
     profile?.role === 'trainer' || profile?.role === 'both' || profile?.activeMode === 'trainer'
@@ -1529,6 +1613,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signInWithOAuthProvider = async (provider: 'google' | 'apple') => {
     if (!ensurePreAuthConsent()) return;
+    if (isNativeApp()) {
+      try {
+        await startNativeOAuth(provider);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Sign-in could not be started.', 'error');
+      }
+      return;
+    }
     const isInIframe = (() => {
       try {
         return typeof window !== 'undefined' && window.self !== window.top;
@@ -1593,7 +1685,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         password,
         options: {
           data: name.trim() ? { full_name: name.trim() } : undefined,
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: getAuthRedirectUrl(),
         },
       });
       if (error) throw error;
@@ -1618,7 +1710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: window.location.origin,
+        redirectTo: getAuthRedirectUrl(),
       });
       if (error) throw error;
       showToast('Password reset link sent to your email.', 'success');
@@ -1626,6 +1718,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const msg = err instanceof Error ? err.message : 'Could not send reset email.';
       showToast(msg, 'error');
     }
+  };
+
+  const updatePassword = async (newPassword: string) => {
+    if (newPassword.length < 8) {
+      showToast('Use at least 8 characters for your new password.', 'error');
+      throw new Error('Password too short');
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      showToast(error.message || 'Could not update your password.', 'error');
+      throw error;
+    }
+    passwordRecoveryRef.current = false;
+    setPasswordRecoveryActive(false);
+    showToast('Password updated. You are signed in.', 'success');
+    if (profile) routeAfterProfileLoad(profile);
+    else setCurrentView('welcome');
   };
 
   const resendEmailVerification = async () => {
@@ -1638,6 +1747,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const { error } = await supabase.auth.resend({
         type: 'signup',
         email,
+        options: { emailRedirectTo: getAuthRedirectUrl() },
       });
       if (error) throw error;
       showToast('Verification link resent to your email.', 'success');
@@ -1744,6 +1854,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOutUser = async () => {
     setPreAuthConsentAccepted(false);
     resetOnboardingDraft();
+    passwordRecoveryRef.current = false;
+    setPasswordRecoveryActive(false);
+    await unregisterPushForUser().catch(() => {});
+    await logOutPurchasesUser().catch(() => {});
     await supabase.auth.signOut().catch(() => {});
     setCachedAuthUser(null);
     resetAnalyticsUser();
@@ -2402,6 +2516,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signInWithEmail,
       signUpWithEmail,
       sendPasswordReset,
+      updatePassword,
+      passwordRecoveryActive,
       resendEmailVerification,
       reloadFirebaseUser,
       startPhoneOtp,

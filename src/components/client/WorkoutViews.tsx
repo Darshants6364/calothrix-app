@@ -60,6 +60,7 @@ import {
 } from '../../utils/workoutProgress.ts';
 import { ClientBottomNav, ConfirmDialog, EmptyState, Icon } from '../shared/CommonUI.tsx';
 import { MuscleActivationMap } from './MuscleActivationMap.tsx';
+import { hapticImpact } from '../../lib/haptics.ts';
 
 const DEFAULT_DAY_EXERCISES: PlanExercise[] = [
   { exerciseId: 'ex-bench-press', name: 'Bench press (barbell)', muscleGroup: 'Chest', category: 'Chest', sets: 4, reps: '8-10', restSec: 90, videoSource: 'calotrix_3d' },
@@ -1633,6 +1634,14 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   const [elapsedSec, setElapsedSec] = useState(() => initialDraft?.elapsedSec || 0);
   const [draftRestored, setDraftRestored] = useState(() => Boolean(initialDraft));
   const [restSec, setRestSec] = useState(0);
+  // Timers are wall-clock based so they stay correct after the phone locks or the app is
+  // backgrounded (WebView intervals are suspended there).
+  const elapsedAnchorRef = useRef(Date.now() - (initialDraft?.elapsedSec || 0) * 1000);
+  const restEndsAtRef = useRef(0);
+  const startRest = (sec: number) => {
+    restEndsAtRef.current = sec > 0 ? Date.now() + sec * 1000 : 0;
+    setRestSec(Math.max(0, sec));
+  };
   const [restMuted, setRestMuted] = useState(() => Boolean(profile?.restTimerMuted));
   const prevRestSecRef = useRef(0);
   const restSkippedRef = useRef(false);
@@ -1654,11 +1663,20 @@ export const ClientWorkoutPlayerView: React.FC = () => {
   }, [profile?.restTimerMuted]);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setElapsedSec((s) => s + 1);
-      setRestSec((r) => (r > 0 ? r - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      const now = Date.now();
+      setElapsedSec(Math.max(0, Math.floor((now - elapsedAnchorRef.current) / 1000)));
+      const end = restEndsAtRef.current;
+      setRestSec(end > now ? Math.ceil((end - now) / 1000) : 0);
+    };
+    const timer = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('calotrix:app-resume', tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('calotrix:app-resume', tick);
+    };
   }, []);
 
   useEffect(() => {
@@ -1720,6 +1738,12 @@ export const ClientWorkoutPlayerView: React.FC = () => {
       )) ||
     allExercises[0];
 
+  // Only offer the video toggle when this exercise actually has a verified clip or trainer video.
+  const playerMedia = matchedLibEx
+    ? getAvailableExerciseMediaOptions(matchedLibEx, matchedPlanEx?.videoUrl || matchedLibEx.trainerVideoUrl)
+    : null;
+  const playerHasMedia = Boolean(playerMedia?.hasVerified3d || playerMedia?.hasTrainerVideo);
+
   const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const secs = String(elapsedSec % 60).padStart(2, '0');
 
@@ -1733,7 +1757,8 @@ export const ClientWorkoutPlayerView: React.FC = () => {
         );
         if (!ex.sets[setIdx].completed) {
           restSkippedRef.current = false;
-          setRestSec(defaultRest);
+          startRest(defaultRest);
+          void hapticImpact('medium');
         }
         return { ...ex, sets: nextSets };
       })
@@ -1855,6 +1880,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
                 if (firebaseUser) clearWorkoutDraft(firebaseUser.uid);
                 setExLogs(buildFreshExLogs());
                 setExIndex(0);
+                elapsedAnchorRef.current = Date.now();
                 setElapsedSec(0);
                 setDraftRestored(false);
               }}
@@ -1877,6 +1903,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {playerHasMedia && (
             <button
               type="button"
               onClick={() => setShowVideo((v) => !v)}
@@ -1889,6 +1916,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
               <Icon name="play_circle" className="text-[16px]" />
               <span>Video</span>
             </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1906,7 +1934,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           </div>
         </div>
 
-        {showVideo && (
+        {showVideo && playerHasMedia && (
           <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3">
             <ExerciseVideoPanel
               exercise={matchedLibEx}
@@ -2170,7 +2198,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setRestSec((r) => r + 30)}
+              onClick={() => startRest(restSec + 30)}
               className="px-3 py-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md font-medium"
             >
               +30s
@@ -2179,7 +2207,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
               type="button"
               onClick={() => {
                 restSkippedRef.current = true;
-                setRestSec(0);
+                startRest(0);
               }}
               className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
             >

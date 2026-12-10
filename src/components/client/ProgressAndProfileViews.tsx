@@ -4,13 +4,24 @@ import { calculateMacroTargets } from '../../data/catalog.ts';
 import { useEntitlements } from '../../hooks/useEntitlements.ts';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
 import { trackEvent } from '../../lib/analytics.ts';
-import { supabase } from '../../lib/supabase.ts';
+import { emitTableChange, supabase } from '../../lib/supabase.ts';
 import { generateWeeklySummaryWithAI } from '../../services/aiService.ts';
 import {
   createBillingOrderApi,
   getBillingStatusApi,
   startProTrialApi,
+  verifyBillingPaymentApi,
 } from '../../services/api/index.ts';
+import { getAppPlatform, isNativeApp } from '../../lib/platform.ts';
+import {
+  isNativePurchasesAvailable,
+  loadNativePlans,
+  purchaseNativePlan,
+  restoreNativePurchases,
+  type NativePlanOption,
+} from '../../lib/purchases.ts';
+import { openRazorpayCheckout } from '../../lib/razorpayCheckout.ts';
+import { hapticSuccess } from '../../lib/haptics.ts';
 import {
   createProgressLog,
   createWeeklyCheckIn,
@@ -2394,11 +2405,17 @@ export const ClientSettingsView: React.FC = () => {
 
 // 5. Client Paywall (Server-Verified 7-Day Trial & Checkout)
 export const ClientPaywallView: React.FC = () => {
-  const { firebaseUser, profile, setCurrentView, showToast } = useApp();
+  const { firebaseUser, profile, setCurrentView, showToast, openLegalView } = useApp();
   const entitlements = useEntitlements(profile);
   const [selectedPlan, setSelectedPlan] = useState<'yearly' | 'monthly'>('yearly');
   const [submitting, setSubmitting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [gatewayConfigured, setGatewayConfigured] = useState<boolean>(false);
+  const nativeStore = isNativeApp();
+  const nativeStoreReady = isNativePurchasesAvailable();
+  const [nativePlans, setNativePlans] = useState<NativePlanOption[]>([]);
+  const [nativePlansState, setNativePlansState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [awaitingActivation, setAwaitingActivation] = useState(false);
 
   useEffect(() => {
     trackEvent('paywall_view');
@@ -2406,6 +2423,57 @@ export const ClientPaywallView: React.FC = () => {
       .then((res) => setGatewayConfigured(Boolean(res.gatewayConfigured)))
       .catch(() => setGatewayConfigured(false));
   }, []);
+
+  const uid = firebaseUser?.uid || '';
+  useEffect(() => {
+    if (!nativeStoreReady || !uid) return;
+    let cancelled = false;
+    setNativePlansState('loading');
+    loadNativePlans(uid)
+      .then((plans) => {
+        if (cancelled) return;
+        setNativePlans(plans);
+        setNativePlansState(plans.length ? 'ready' : 'error');
+      })
+      .catch(() => {
+        if (!cancelled) setNativePlansState('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeStoreReady, uid]);
+
+  // Pro is granted server-side (webhook / signature verification). Poll briefly until it lands.
+  const waitForProActivation = async (): Promise<boolean> => {
+    setAwaitingActivation(true);
+    try {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        try {
+          const status = await getBillingStatusApi();
+          if (status.entitlements?.isPro && !status.entitlements.trialActive) {
+            emitTableChange('users');
+            return true;
+          }
+        } catch {
+          // keep polling
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      emitTableChange('users');
+      return false;
+    } finally {
+      setAwaitingActivation(false);
+    }
+  };
+
+  const planPrice = (plan: 'yearly' | 'monthly') => {
+    if (nativeStore) {
+      return nativePlans.find((p) => p.plan === plan)?.priceString || '';
+    }
+    return plan === 'yearly' ? '₹2,999' : '₹399';
+  };
+  const selectedNative = nativePlans.find((p) => p.plan === selectedPlan);
+  const nativeCheckoutBlocked = nativeStore && entitlements.trialUsed && !selectedNative;
 
   const activatePro = async () => {
     if (!firebaseUser || submitting) return;
@@ -2419,24 +2487,122 @@ export const ClientPaywallView: React.FC = () => {
         return;
       }
 
-      const orderRes = await createBillingOrderApi(selectedPlan);
-      if (orderRes.configured && orderRes.orderId) {
-        showToast(`Checkout initialized (${orderRes.orderId}). Complete payment to activate.`, 'info');
+      if (nativeStore) {
+        if (!selectedNative) {
+          showToast('Store plans are unavailable right now. Try again shortly.', 'error');
+          return;
+        }
+        const outcome = await purchaseNativePlan(firebaseUser.uid, selectedNative.packageId);
+        if (outcome === 'cancelled') return;
+        hapticSuccess();
+        trackEvent('subscribe', { plan: selectedPlan, source: 'store' });
+        const active = await waitForProActivation();
+        showToast(
+          active
+            ? 'Welcome to Calotrix Pro'
+            : 'Purchase complete. Pro will unlock within a minute — pull to refresh if it does not.',
+          'success'
+        );
+        if (active) setCurrentView('client_settings');
+        return;
       }
+
+      const orderRes = await createBillingOrderApi(selectedPlan);
+      if (!orderRes.configured || !orderRes.orderId || !orderRes.keyId) {
+        showToast('Online payments are not available yet. Please try again later.', 'info');
+        return;
+      }
+      const result = await openRazorpayCheckout({
+        keyId: orderRes.keyId,
+        orderId: orderRes.orderId,
+        amountPaise: orderRes.amountPaise || 0,
+        currency: orderRes.currency || 'INR',
+        description: selectedPlan === 'yearly' ? 'Pro — yearly' : 'Pro — monthly',
+        prefill: {
+          name: firebaseUser.displayName || undefined,
+          email: firebaseUser.email || undefined,
+          contact: firebaseUser.phoneNumber || undefined,
+        },
+      });
+      if (result.status === 'dismissed') return;
+      await verifyBillingPaymentApi({
+        planId: selectedPlan,
+        orderId: result.orderId,
+        paymentId: result.paymentId,
+        signature: result.signature,
+      });
+      trackEvent('subscribe', { plan: selectedPlan, source: 'razorpay' });
+      emitTableChange('users');
+      showToast('Payment verified. Welcome to Calotrix Pro', 'success');
+      setCurrentView('client_settings');
     } catch (err) {
-      showToast(
-        err instanceof Error
-          ? err.message
-          : 'Live payment checkout requires merchant credentials configured on the server.',
-        'info'
-      );
+      showToast(err instanceof Error ? err.message : 'Payment could not be completed.', 'error');
     } finally {
       setSubmitting(false);
     }
   };
 
+  const restore = async () => {
+    if (!firebaseUser || restoring) return;
+    setRestoring(true);
+    try {
+      if (nativeStoreReady) {
+        const hasStoreEntitlement = await restoreNativePurchases(firebaseUser.uid);
+        if (!hasStoreEntitlement) {
+          showToast('No active subscription found for this store account.', 'info');
+          return;
+        }
+        const active = await waitForProActivation();
+        showToast(
+          active ? 'Subscription restored' : 'Subscription found. Pro will unlock within a minute.',
+          'success'
+        );
+        if (active) setCurrentView('client_settings');
+        return;
+      }
+      const status = await getBillingStatusApi();
+      emitTableChange('users');
+      showToast(
+        status.entitlements?.isPro ? 'Your Pro membership is active' : 'No active Pro membership on this account.',
+        'info'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not restore purchases.', 'error');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const ctaLabel = awaitingActivation
+    ? 'Activating Pro...'
+    : submitting
+      ? 'Processing...'
+      : entitlements.isPro && !entitlements.trialActive
+        ? 'Pro membership active'
+        : !entitlements.trialUsed
+          ? 'Start 7-day free trial'
+          : nativeStore
+            ? selectedNative
+              ? `Subscribe for ${selectedNative.priceString}${selectedPlan === 'yearly' ? '/yr' : '/mo'}`
+              : nativePlansState === 'loading'
+                ? 'Loading plans...'
+                : 'Plans unavailable'
+            : `Continue with ₹${selectedPlan === 'yearly' ? '2,999/yr' : '399/mo'}`;
+
+  const infoNote = entitlements.trialActive && entitlements.trialExpiresAtIso
+    ? `7-day trial active through ${entitlements.trialExpiresAtIso.slice(0, 10)}.`
+    : entitlements.trialExpired
+      ? 'Your 7-day trial has ended. Subscribe to keep Pro features.'
+      : nativeStore && !nativeStoreReady && entitlements.trialUsed
+        ? 'In-app subscriptions are not available in this build yet.'
+        : nativeStore && nativePlansState === 'error' && entitlements.trialUsed
+          ? 'Could not load plans from the store. Check your connection and reopen this screen.'
+          : !nativeStore && !gatewayConfigured && entitlements.trialUsed
+            ? 'Online payments are not available yet.'
+            : '';
+
   return (
-    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin py-gutter-xl gap-6">
+    <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin py-gutter-xl gap-6 pt-[max(env(safe-area-inset-top),24px)] pb-[max(env(safe-area-inset-bottom),24px)]">
       <header className="flex items-center justify-between">
         <button
           type="button"
@@ -2465,7 +2631,7 @@ export const ClientPaywallView: React.FC = () => {
 
         <ul className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-4 flex flex-col gap-3">
           {[
-            'Unlimited Gemini AI meal photo recognition',
+            'Unlimited AI meal photo recognition',
             'Detailed 90-day macro & volume analytics',
             'Custom split templates & PR history',
             'Your connected trainer plan always stays free',
@@ -2478,46 +2644,46 @@ export const ClientPaywallView: React.FC = () => {
         </ul>
 
         <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => setSelectedPlan('yearly')}
-            className={`p-4 rounded-lg border text-left ${
-              selectedPlan === 'yearly'
-                ? 'bg-light-surface dark:bg-dark-surface border-light-primary dark:border-dark-primary'
-                : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
-            }`}
-          >
-            <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-semibold">
-              BEST VALUE · SAVE 37%
-            </span>
-            <p className="font-display text-headline-lg mt-1 tabular-nums">₹2,999</p>
-            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">per year</p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSelectedPlan('monthly')}
-            className={`p-4 rounded-lg border text-left ${
-              selectedPlan === 'monthly'
-                ? 'bg-light-surface dark:bg-dark-surface border-light-primary dark:border-dark-primary'
-                : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
-            }`}
-          >
-            <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary font-semibold">
-              FLEXIBLE
-            </span>
-            <p className="font-display text-headline-lg mt-1 tabular-nums">₹399</p>
-            <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">per month</p>
-          </button>
+          {(['yearly', 'monthly'] as const).map((plan) => {
+            const price = planPrice(plan);
+            const active = selectedPlan === plan;
+            return (
+              <button
+                key={plan}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedPlan(plan)}
+                className={`p-4 rounded-lg border text-left bg-light-surface dark:bg-dark-surface ${
+                  active
+                    ? 'border-light-primary dark:border-dark-primary ring-1 ring-light-primary dark:ring-dark-primary'
+                    : 'border-light-border dark:border-dark-border'
+                }`}
+              >
+                <span
+                  className={`text-label-sm font-semibold ${
+                    plan === 'yearly'
+                      ? 'text-light-primary-text dark:text-dark-primary-text'
+                      : 'text-light-text-secondary dark:text-dark-text-secondary'
+                  }`}
+                >
+                  {plan === 'yearly' ? (nativeStore ? 'BEST VALUE' : 'BEST VALUE · SAVE 37%') : 'FLEXIBLE'}
+                </span>
+                {price ? (
+                  <p className="font-display text-headline-lg mt-1 tabular-nums">{price}</p>
+                ) : (
+                  <div className="h-7 w-20 mt-2 rounded bg-light-surface-raised dark:bg-dark-surface-raised animate-pulse" />
+                )}
+                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  {plan === 'yearly' ? 'per year' : 'per month'}
+                </p>
+              </button>
+            );
+          })}
         </div>
 
-        {(entitlements.trialActive || entitlements.trialExpired || !gatewayConfigured) && (
+        {infoNote && (
           <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border p-3 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-            {entitlements.trialActive && entitlements.trialExpiresAtIso
-              ? `7-day trial active through ${entitlements.trialExpiresAtIso.slice(0, 10)}.`
-              : entitlements.trialExpired
-                ? 'Your 7-day trial has ended. Server-verified payment is required to continue Pro.'
-                : '7-day trial is verified server-side. Paid renewals require live Razorpay merchant credentials.'}
+            {infoNote}
           </div>
         )}
       </main>
@@ -2525,38 +2691,39 @@ export const ClientPaywallView: React.FC = () => {
       <footer className="flex flex-col gap-2">
         <button
           type="button"
-          disabled={submitting || entitlements.isPro}
+          disabled={
+            submitting ||
+            awaitingActivation ||
+            (entitlements.isPro && !entitlements.trialActive) ||
+            nativeCheckoutBlocked
+          }
           onClick={activatePro}
           className="w-full min-h-[48px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-body-md disabled:opacity-50"
         >
-          {submitting
-            ? 'Verifying...'
-            : entitlements.isPro
-              ? 'Pro membership active'
-              : entitlements.trialUsed
-                ? `Continue with ₹${selectedPlan === 'yearly' ? '2,999/yr' : '399/mo'}`
-                : 'Start 7-day free trial'}
+          {ctaLabel}
         </button>
         <button
           type="button"
-          onClick={async () => {
-            try {
-              const status = await getBillingStatusApi();
-              showToast(
-                status.entitlements?.isPro
-                  ? 'Verified active Pro entitlement'
-                  : 'Membership verified: Free tier active',
-                'info'
-              );
-            } catch {
-              showToast('Checked account membership status', 'info');
-            }
-            setCurrentView('client_settings');
-          }}
-          className="min-h-[40px] text-label-md text-light-text-secondary dark:text-dark-text-secondary"
+          disabled={restoring}
+          onClick={restore}
+          className="min-h-[40px] text-label-md text-light-text-secondary dark:text-dark-text-secondary disabled:opacity-50"
         >
-          Restore purchases
+          {restoring ? 'Restoring...' : 'Restore purchases'}
         </button>
+        {nativeStore && (
+          <p className="text-[11px] leading-snug text-center text-light-text-secondary dark:text-dark-text-secondary px-2">
+            Subscriptions renew automatically until cancelled in your{' '}
+            {getAppPlatform() === 'ios' ? 'App Store' : 'Google Play'} account settings. Payment is
+            charged to your store account at confirmation.{' '}
+            <button type="button" className="underline" onClick={() => openLegalView('terms_of_service', 'client_paywall')}>
+              Terms
+            </button>{' '}
+            ·{' '}
+            <button type="button" className="underline" onClick={() => openLegalView('privacy_policy', 'client_paywall')}>
+              Privacy
+            </button>
+          </p>
+        )}
       </footer>
     </div>
   );

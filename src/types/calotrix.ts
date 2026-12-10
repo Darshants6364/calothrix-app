@@ -129,6 +129,7 @@ export type AppView =
   | 'trainer_invite'
   | 'auth_account'
   | 'auth_signin'
+  | 'auth_reset_password'
   | 'trainer_auth'
   | 'role_choice'
   | 'onboarding_your_body'
@@ -217,7 +218,7 @@ export interface UserProfile {
   proTrialUsed?: boolean;
   proTrialExpiresAt?: unknown;
   proPaymentRef?: string;
-  proPlanSource?: 'trial' | 'razorpay' | 'admin' | 'trainer_perks';
+  proPlanSource?: 'trial' | 'razorpay' | 'admin' | 'trainer_perks' | 'revenuecat';
   coachAlerts?: boolean;
   activeTrainerId?: string;
   mealSlots?: MealSlotConfig[];

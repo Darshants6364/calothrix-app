@@ -6,6 +6,7 @@ import {
   upsertTableRow,
 } from '../config/supabaseStore.ts';
 import { verifyTrainerClientRelationship } from './authPermissionsService.ts';
+import { sendPushToUser } from './pushService.ts';
 
 export interface NotificationDispatchInput {
   userId: string;
@@ -116,6 +117,17 @@ export async function dispatchInAppNotificationRest(params: {
   } catch {
     return { dispatched: false, reason: 'commit_rejected' };
   }
+
+  // Native push is best-effort and never blocks or fails the in-app notification.
+  void sendPushToUser(input.userId, {
+    title,
+    body,
+    data: {
+      notificationId,
+      ...(typeof notifRow.targetView === 'string' ? { targetView: notifRow.targetView } : {}),
+      ...(typeof notifRow.relatedId === 'string' ? { relatedId: notifRow.relatedId } : {}),
+    },
+  }).catch(() => {});
 
   return { dispatched: true, notificationId };
 }
