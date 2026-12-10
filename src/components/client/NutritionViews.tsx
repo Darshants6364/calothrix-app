@@ -420,13 +420,13 @@ export const ClientNutritionView: React.FC<{
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-gutter-md">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="font-display text-headline-lg">Nutrition</h1>
-            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-headline-lg truncate">Nutrition</h1>
+            <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
               {formatReadableDate(today)}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -436,25 +436,27 @@ export const ClientNutritionView: React.FC<{
                 })
               }
               aria-label="Ask AI nutrition coach"
-              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1"
+              className="min-h-[44px] px-2.5 sm:px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              <Icon name="psychology" className="text-[18px]" />
-              <span>AI Coach</span>
+              <Icon name="psychology" className="text-[18px] shrink-0" />
+              <span>AI</span>
+              <span className="hidden min-[390px]:inline">Coach</span>
             </button>
             <button
               type="button"
               onClick={() => setCurrentView('client_create_recipe')}
-              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center gap-1"
+              aria-label="Create recipe"
+              className="min-h-[44px] w-11 sm:w-auto sm:px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
             >
-              <Icon name="menu_book" className="text-[18px]" />
-              <span>Recipe</span>
+              <Icon name="menu_book" className="text-[18px] shrink-0" />
+              <span className="hidden sm:inline">Recipe</span>
             </button>
             <button
               type="button"
               onClick={() => setCurrentView('client_ai_photo')}
-              className="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold inline-flex items-center gap-1"
+              className="min-h-[44px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              <Icon name="photo_camera" className="text-[18px]" />
+              <Icon name="photo_camera" className="text-[18px] shrink-0" />
               <span>Snap</span>
             </button>
           </div>
@@ -465,7 +467,7 @@ export const ClientNutritionView: React.FC<{
           <button
             type="button"
             onClick={() => setMode('eaten')}
-            className={`py-2 rounded-sm text-label-md font-semibold ${
+            className={`min-h-[40px] py-2 px-2 rounded-sm text-label-md font-semibold whitespace-nowrap truncate ${
               mode === 'eaten'
                 ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                 : 'text-light-text-secondary dark:text-dark-text-secondary'
@@ -476,7 +478,7 @@ export const ClientNutritionView: React.FC<{
           <button
             type="button"
             onClick={() => setMode('plan')}
-            className={`py-2 rounded-sm text-label-md font-semibold ${
+            className={`min-h-[40px] py-2 px-2 rounded-sm text-label-md font-semibold whitespace-nowrap truncate ${
               mode === 'plan'
                 ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                 : 'text-light-text-secondary dark:text-dark-text-secondary'
@@ -487,7 +489,7 @@ export const ClientNutritionView: React.FC<{
         </div>
 
         {/* 7-day Date Strip */}
-        <div className="grid grid-cols-7 gap-1.5">
+        <div className="grid grid-cols-7 gap-1 min-[390px]:gap-1.5">
           {weekDates.map((d) => {
             const active = d.iso === today;
             return (
@@ -495,13 +497,13 @@ export const ClientNutritionView: React.FC<{
                 key={d.iso}
                 type="button"
                 onClick={() => setSelectedDate(d.iso)}
-                className={`py-2 rounded-md border flex flex-col items-center gap-0.5 ${
+                className={`min-w-0 py-2 rounded-md border flex flex-col items-center gap-0.5 ${
                   active
                     ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
                     : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border text-light-text-secondary dark:text-dark-text-secondary'
                 }`}
               >
-                <span className="text-label-sm">{d.dayShort}</span>
+                <span className="text-[11px] leading-tight truncate">{d.dayShort}</span>
                 <span className="font-headline text-label-md tabular-nums">{d.dateNum}</span>
               </button>
             );
@@ -633,18 +635,23 @@ export const ClientNutritionView: React.FC<{
         {/* Inline Dietary Preferences, Allergies, Pantry & Budget */}
         {prefsOpen && (
           <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-primary dark:border-dark-primary p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-headline text-title-md">Dietary prefs, allergies &amp; kitchen</h2>
-              <button type="button" onClick={() => setPrefsOpen(false)} aria-label="Close preferences">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-headline text-title-md min-w-0 truncate">Dietary prefs, allergies &amp; kitchen</h2>
+              <button
+                type="button"
+                onClick={() => setPrefsOpen(false)}
+                aria-label="Close preferences"
+                className="w-9 h-9 flex items-center justify-center shrink-0 rounded-md"
+              >
                 <Icon name="close" className="text-[18px]" />
               </button>
             </div>
-            <label className="flex flex-col gap-1 text-label-sm">
+            <label className="min-w-0 flex flex-col gap-1 text-label-sm">
               Dietary preference
               <select
                 value={dietTypeDraft}
                 onChange={(e) => setDietTypeDraft(e.target.value)}
-                className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
+                className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
               >
                 {COMMON_DIET_TYPES.map((dt) => (
                   <option key={dt.id} value={dt.label}>
@@ -684,19 +691,19 @@ export const ClientNutritionView: React.FC<{
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 text-label-sm">
+              <label className="min-w-0 flex flex-col gap-1 text-label-sm">
                 Affordability priority
                 <select
                   value={budgetDraft}
                   onChange={(e) => setBudgetDraft(e.target.value as BudgetPreference)}
-                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-2 text-label-sm"
+                  className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-2 text-label-sm"
                 >
                   <option value="budget_friendly">Budget-friendly</option>
                   <option value="balanced">Balanced</option>
                   <option value="flexible">Flexible</option>
                 </select>
               </label>
-              <label className="flex flex-col gap-1 text-label-sm">
+              <label className="min-w-0 flex flex-col gap-1 text-label-sm">
                 Daily budget ₹ (optional)
                 <input
                   type="number"
@@ -704,7 +711,7 @@ export const ClientNutritionView: React.FC<{
                   value={budgetInrDraft}
                   onChange={(e) => setBudgetInrDraft(e.target.value)}
                   placeholder="e.g. 250"
-                  className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                  className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
                 />
               </label>
             </div>
@@ -842,8 +849,8 @@ export const ClientNutritionView: React.FC<{
         {/* Plan Mode: Trainer Authority Banner + AI Diet Plan Generator */}
         {mode === 'plan' && (
           <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
                 <p className="font-headline text-title-md truncate">
                   {assignedDiet ? assignedDiet.title : 'No active diet plan yet'}
                 </p>
@@ -864,7 +871,7 @@ export const ClientNutritionView: React.FC<{
               <button
                 type="button"
                 onClick={() => setDietGenOpen((v) => !v)}
-                className="px-3 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold shrink-0"
+                className="min-h-[40px] px-3 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold whitespace-nowrap shrink-0"
               >
                 {dietGenOpen ? 'Close' : 'AI Diet Plan'}
               </button>
@@ -877,7 +884,7 @@ export const ClientNutritionView: React.FC<{
                     key={dIdx}
                     type="button"
                     onClick={() => setPlanDayIdx(dIdx)}
-                    className={`px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap ${
+                    className={`min-h-[36px] px-2.5 py-1 rounded-sm text-label-sm border whitespace-nowrap shrink-0 ${
                       planDayIdx === dIdx
                         ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
                         : 'bg-light-surface-raised dark:bg-dark-surface-raised border-light-border dark:border-dark-border'
@@ -897,12 +904,12 @@ export const ClientNutritionView: React.FC<{
                   </p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="text-label-sm flex flex-col gap-1">
+                  <label className="min-w-0 text-label-sm flex flex-col gap-1">
                     Goal
                     <select
                       value={genGoal}
                       onChange={(e) => setGenGoal(e.target.value)}
-                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                      className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
                     >
                       <option value="lose_fat">Fat Loss</option>
                       <option value="build_muscle">Muscle Gain</option>
@@ -910,12 +917,12 @@ export const ClientNutritionView: React.FC<{
                       <option value="recomposition">Body Recomposition</option>
                     </select>
                   </label>
-                  <label className="text-label-sm flex flex-col gap-1">
+                  <label className="min-w-0 text-label-sm flex flex-col gap-1">
                     Detail level
                     <select
                       value={genMode}
                       onChange={(e) => setGenMode(e.target.value as DietCustomizationLevel)}
-                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                      className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
                     >
                       <option value="beginner">Beginner-friendly staples</option>
                       <option value="advanced">Advanced macro &amp; timing</option>
@@ -923,12 +930,12 @@ export const ClientNutritionView: React.FC<{
                   </label>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="text-label-sm flex flex-col gap-1">
+                  <label className="min-w-0 text-label-sm flex flex-col gap-1">
                     Meals per day
                     <select
                       value={genMealsCount}
                       onChange={(e) => setGenMealsCount(Number(e.target.value))}
-                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                      className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
                     >
                       <option value={3}>3 meals</option>
                       <option value={4}>4 meals</option>
@@ -936,14 +943,14 @@ export const ClientNutritionView: React.FC<{
                       <option value={6}>6 meals</option>
                     </select>
                   </label>
-                  <label className="text-label-sm flex flex-col gap-1">
+                  <label className="min-w-0 text-label-sm flex flex-col gap-1">
                     Notes (optional)
                     <input
                       type="text"
                       value={genNotes}
                       onChange={(e) => setGenNotes(e.target.value)}
                       placeholder="e.g. South Indian, quick cook"
-                      className="rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                      className="w-full min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
                     />
                   </label>
                 </div>
@@ -1007,7 +1014,7 @@ export const ClientNutritionView: React.FC<{
                         prev.map((s, i) => (i === idx ? { ...s, label: e.target.value } : s))
                       )
                     }
-                    className="flex-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                    className="flex-1 min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
                   />
                   <input
                     type="text"
@@ -1017,14 +1024,14 @@ export const ClientNutritionView: React.FC<{
                         prev.map((s, i) => (i === idx ? { ...s, timeLabel: e.target.value } : s))
                       )
                     }
-                    className="w-24 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm tabular-nums"
+                    className="w-20 min-[390px]:w-24 shrink-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm tabular-nums"
                   />
                   {draftSlots.length > 1 && (
                     <button
                       type="button"
                       onClick={() => setDraftSlots((prev) => prev.filter((_, i) => i !== idx))}
                       aria-label={`Remove ${slotItem.label}`}
-                      className="text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
+                      className="w-9 h-9 flex items-center justify-center shrink-0 text-light-text-secondary dark:text-dark-text-secondary hover:text-light-error dark:hover:text-dark-error"
                     >
                       <Icon name="close" className="text-[18px]" />
                     </button>
@@ -1052,14 +1059,14 @@ export const ClientNutritionView: React.FC<{
                 value={customSlotName}
                 onChange={(e) => setCustomSlotName(e.target.value)}
                 placeholder="Custom slot (e.g. Tea)"
-                className="flex-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                className="flex-1 min-w-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
               />
               <input
                 type="text"
                 value={customSlotTime}
                 onChange={(e) => setCustomSlotTime(e.target.value)}
                 placeholder="5:30 pm"
-                className="w-24 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
+                className="w-20 min-[390px]:w-24 shrink-0 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2 py-1.5 text-label-sm"
               />
               <button
                 type="button"
@@ -1074,7 +1081,7 @@ export const ClientNutritionView: React.FC<{
                   }
                   setCustomSlotName('');
                 }}
-                className="px-3 py-1.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold"
+                className="px-3 py-1.5 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold shrink-0 whitespace-nowrap"
               >
                 Add
               </button>
@@ -1768,16 +1775,16 @@ export const ClientFoodSearchView: React.FC<{
             type="button"
             onClick={() => setCurrentView('client_nutrition')}
             aria-label="Back to nutrition"
-            className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
           >
             <Icon name="arrow_back" />
           </button>
-          <h1 className="font-headline text-title-md">Add food</h1>
+          <h1 className="font-headline text-title-md min-w-0 flex-1 text-center truncate">Add food</h1>
           <select
             value={slot}
             onChange={(e) => setSlot(e.target.value as MealSlot)}
             aria-label="Select meal slot"
-            className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md font-medium max-w-[140px]"
+            className="min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md font-medium max-w-[140px] shrink-0"
           >
             {mealSlotConfigs.map((s) => (
               <option key={s.id} value={s.id}>
@@ -3101,21 +3108,21 @@ export const ClientAiMealPhotoView: React.FC<{
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/75" />
 
           {/* Top Bar */}
-          <header className="relative z-20 px-4 pt-4 pb-2 flex items-center justify-between">
+          <header className="relative z-20 px-4 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-2 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setCurrentView('client_nutrition')}
               aria-label="Close camera"
-              className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-md text-white flex items-center justify-center active:scale-95 transition-transform"
+              className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-md text-white flex items-center justify-center active:scale-95 transition-transform shrink-0"
             >
               <Icon name="close" className="text-[22px]" />
             </button>
 
-            <div className="flex flex-col items-center">
-              <span className="font-display text-[22px] font-bold tracking-tight text-white drop-shadow-sm">
+            <div className="flex flex-col items-center min-w-0">
+              <span className="font-display text-[22px] font-bold tracking-tight text-white drop-shadow-sm truncate">
                 Calotrix
               </span>
-              <span className="text-label-sm text-white/75">
+              <span className="text-label-sm text-white/75 truncate max-w-full">
                 {activeSlotMeta?.label || 'Meal'}
               </span>
             </div>
@@ -3228,37 +3235,37 @@ export const ClientAiMealPhotoView: React.FC<{
 
           {/* Floating 4-Card Mode Selector Row (Food Scan | Label | Barcode | Photos) */}
           <div className="relative z-20 px-3 pb-4">
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-4 gap-1.5 min-[390px]:gap-2">
               <button
                 type="button"
                 onClick={() => setScanMode('food')}
-                className={`min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all ${
+                className={`min-h-[70px] rounded-xl px-1 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all min-w-0 ${
                   scanMode === 'food'
                     ? 'bg-white/20 border-2 border-white text-white shadow-md'
                     : 'bg-black/45 border border-white/20 text-white/85 hover:bg-black/60'
                 }`}
               >
                 <Icon name="center_focus_weak" className="text-[22px]" />
-                <span className="text-label-sm font-medium whitespace-nowrap">Food Scan</span>
+                <span className="text-[11px] min-[390px]:text-label-sm font-medium whitespace-nowrap truncate max-w-full">Food Scan</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setScanMode('label')}
-                className={`min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all ${
+                className={`min-h-[70px] rounded-xl px-1 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all min-w-0 ${
                   scanMode === 'label'
                     ? 'bg-white/20 border-2 border-white text-white shadow-md'
                     : 'bg-black/45 border border-white/20 text-white/85 hover:bg-black/60'
                 }`}
               >
                 <Icon name="dehaze" className="text-[22px]" />
-                <span className="text-label-sm font-medium whitespace-nowrap">Label</span>
+                <span className="text-[11px] min-[390px]:text-label-sm font-medium whitespace-nowrap truncate max-w-full">Label</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setScanMode('barcode')}
-                className={`min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all ${
+                className={`min-h-[70px] rounded-xl px-1 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-all min-w-0 ${
                   scanMode === 'barcode'
                     ? 'bg-white/20 border-2 border-white text-white shadow-md'
                     : 'bg-black/45 border border-white/20 text-white/85 hover:bg-black/60'
@@ -3272,16 +3279,16 @@ export const ClientAiMealPhotoView: React.FC<{
                     strokeLinecap="round"
                   />
                 </svg>
-                <span className="text-label-sm font-medium whitespace-nowrap">Barcode</span>
+                <span className="text-[11px] min-[390px]:text-label-sm font-medium whitespace-nowrap truncate max-w-full">Barcode</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => galleryInputRef.current?.click()}
-                className="min-h-[70px] rounded-xl px-1.5 py-2.5 backdrop-blur-md bg-black/45 border border-white/20 text-white/85 hover:bg-black/60 flex flex-col items-center justify-center gap-1.5 transition-all"
+                className="min-h-[70px] rounded-xl px-1 py-2.5 backdrop-blur-md bg-black/45 border border-white/20 text-white/85 hover:bg-black/60 flex flex-col items-center justify-center gap-1.5 transition-all min-w-0"
               >
                 <Icon name="photo_library" className="text-[22px]" />
-                <span className="text-label-sm font-medium whitespace-nowrap">Photos</span>
+                <span className="text-[11px] min-[390px]:text-label-sm font-medium whitespace-nowrap truncate max-w-full">Photos</span>
               </button>
             </div>
           </div>
@@ -3333,17 +3340,17 @@ export const ClientAiMealPhotoView: React.FC<{
           type="button"
           onClick={handleRetake}
           aria-label="Retake photo"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="arrow_back" />
         </button>
-        <h1 className="font-headline text-title-md">
+        <h1 className="font-headline text-title-md min-w-0 flex-1 text-center truncate">
           {scanMode === 'label' ? 'Nutrition label review' : 'Snap a meal'}
         </h1>
         <select
           value={mealSlot}
           onChange={(e) => setMealSlot(e.target.value as MealSlot)}
-          className="rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md max-w-[140px]"
+          className="min-h-[44px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md max-w-[140px] shrink-0"
         >
           {mealSlotConfigs.map((s) => (
             <option key={s.id} value={s.id}>
@@ -3631,13 +3638,13 @@ export const ClientCoachMealsView: React.FC = () => {
           type="button"
           onClick={() => setCurrentView('client_home')}
           aria-label="Back"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="arrow_back" />
         </button>
-        <div>
-          <h1 className="font-headline text-headline-lg">Today&apos;s meals from coach</h1>
-          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-headline text-headline-lg truncate">Today&apos;s meals from coach</h1>
+          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
             {activeLink ? `Plan by ${activeLink.trainerName}` : assignedDiet?.title || 'Coach nutrition plan'}
             {dietResolution.isTrainerAssigned
               ? ` · ${
@@ -4016,12 +4023,12 @@ export const ClientRecipeDetailView: React.FC = () => {
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <div className="relative h-56 bg-light-surface-raised dark:bg-dark-surface-raised">
         <MediaImage src={recipe.photoUrl} alt={recipe.title} className="w-full h-full object-cover" />
-        <div className="absolute top-4 left-4 right-4 flex items-center justify-between">
+        <div className="absolute top-[max(1rem,env(safe-area-inset-top,0px))] left-4 right-4 flex items-center justify-between">
           <button
             type="button"
             onClick={() => setCurrentView('client_nutrition')}
             aria-label="Back"
-            className="w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center shrink-0"
           >
             <Icon name="arrow_back" />
           </button>
@@ -4029,7 +4036,7 @@ export const ClientRecipeDetailView: React.FC = () => {
             type="button"
             onClick={() => firebaseUser && toggleRecipeBookmark(firebaseUser.uid, recipe.id, !isBookmarked)}
             aria-label="Bookmark recipe"
-            className="w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-black/60 text-white flex items-center justify-center shrink-0"
           >
             <Icon name={isBookmarked ? 'bookmark' : 'bookmark_border'} filled={isBookmarked} />
           </button>
@@ -4303,17 +4310,17 @@ export const ClientCreateRecipeView: React.FC = () => {
 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
-      <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between">
+      <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setCurrentView('client_nutrition')}
           aria-label="Back"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="arrow_back" />
         </button>
-        <h1 className="font-headline text-title-md">Create recipe</h1>
-        <div className="w-10" />
+        <h1 className="font-headline text-title-md min-w-0 flex-1 text-center truncate">Create recipe</h1>
+        <div className="w-11 shrink-0" />
       </header>
 
       <form onSubmit={handleSave} className="px-page-margin pb-10 flex-1 flex flex-col gap-4">

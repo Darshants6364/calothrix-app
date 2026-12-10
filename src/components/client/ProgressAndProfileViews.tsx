@@ -305,8 +305,8 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="font-display text-headline-lg">Progress</h1>
-          <div className="flex items-center gap-2">
+          <h1 className="font-display text-headline-lg min-w-0 flex-1 truncate">Progress</h1>
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -315,16 +315,18 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
                   initialPrompt: 'How was my previous week and what should I improve this week?',
                 })
               }
-              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1"
+              aria-label="Ask AI progress coach"
+              className="min-h-[44px] px-2.5 sm:px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Icon name="psychology" className="text-[18px]" />
-              <span>AI Coach</span>
+              <span>AI</span>
+              <span className="hidden min-[390px]:inline">Coach</span>
             </button>
             {onOpenWeightModal && (
               <button
                 type="button"
                 onClick={onOpenWeightModal}
-                className="min-h-[40px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
+                className="min-h-[44px] px-3 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold whitespace-nowrap shrink-0"
               >
                 + Log weight
               </button>
@@ -342,8 +344,8 @@ export const ClientProgressView: React.FC<{ onOpenWeightModal?: () => void }> = 
               key={r.id}
               type="button"
               onClick={() => setRange(r.id as typeof range)}
-              className={`py-2 rounded-sm text-label-md font-semibold ${
-                range === r.id ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : ''
+              className={`min-h-[40px] px-2 rounded-sm text-label-md font-semibold whitespace-nowrap truncate ${
+                range === r.id ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : 'text-light-text-secondary dark:text-dark-text-secondary'
               }`}
             >
               {r.label}
@@ -1095,13 +1097,13 @@ export const ClientWeeklyCheckInView: React.FC = () => {
           type="button"
           onClick={() => setCurrentView('client_progress')}
           aria-label="Back"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="arrow_back" />
         </button>
-        <div>
-          <h1 className="font-headline text-headline-lg">Week {weeklyCheckIns.length + 1} check-in</h1>
-          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-headline text-headline-lg truncate">Week {weeklyCheckIns.length + 1} check-in</h1>
+          <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary truncate">
             {activeLink ? `Shared with ${activeLink.trainerName}` : 'Saved to your progress history'}
           </p>
         </div>
@@ -1296,20 +1298,20 @@ export const ClientCoachChatView: React.FC = () => {
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex items-center justify-between border-b border-light-border dark:border-dark-border">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setCurrentView('client_home')}
             aria-label="Back"
-            className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
           >
             <Icon name="arrow_back" />
           </button>
-          <div>
-            <h1 className="font-headline text-title-md">
+          <div className="min-w-0 flex-1">
+            <h1 className="font-headline text-title-md truncate">
               {activeLink ? activeLink.trainerName : 'Coach Chat'}
             </h1>
-            <p className="text-label-sm text-light-success dark:text-dark-success">
+            <p className="text-label-sm text-light-success dark:text-dark-success truncate">
               {activeLink ? 'Connected coach' : 'No trainer linked'}
             </p>
           </div>
@@ -1577,11 +1579,11 @@ export const ClientSettingsView: React.FC = () => {
           type="button"
           onClick={() => setCurrentView('client_home')}
           aria-label="Back"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="arrow_back" />
         </button>
-        <h1 className="font-headline text-headline-lg">Profile &amp; settings</h1>
+        <h1 className="font-headline text-headline-lg min-w-0 flex-1 truncate">Profile &amp; settings</h1>
       </header>
 
       <main className="px-page-margin pb-12 flex-1 flex flex-col gap-4">
@@ -2603,22 +2605,22 @@ export const ClientPaywallView: React.FC = () => {
 
   return (
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col justify-between px-page-margin py-gutter-xl gap-6 pt-[max(env(safe-area-inset-top),24px)] pb-[max(env(safe-area-inset-bottom),24px)]">
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setCurrentView('client_settings')}
           aria-label="Close"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="close" />
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <CalotrixLogo variant="lockup" className="h-5" />
           <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text font-semibold">
             Pro
           </span>
         </div>
-        <div className="w-10" />
+        <div className="w-11 shrink-0" />
       </header>
 
       <main className="flex-1 flex flex-col gap-5">

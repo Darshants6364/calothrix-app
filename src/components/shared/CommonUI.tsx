@@ -48,7 +48,7 @@ export const ToastBanner: React.FC = () => {
       : 'border-light-border dark:border-dark-border text-light-text dark:text-dark-text';
 
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-auto">
+    <div className="fixed top-[calc(1rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md pointer-events-auto">
       <div
         role="status"
         className={`rounded-md bg-light-surface dark:bg-dark-surface border ${toneClasses} px-4 py-3 shadow-lg flex items-center justify-between gap-3`}
@@ -297,7 +297,7 @@ export const QuickAddSheet: React.FC<{
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-add-title"
-        className="w-full max-w-[430px] rounded-t-xl bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border p-gutter-lg flex flex-col gap-gutter-md"
+        className="w-full max-w-[430px] max-h-[90dvh] overflow-y-auto rounded-t-xl bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border p-gutter-lg pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] flex flex-col gap-gutter-md"
       >
         <div className="w-10 h-1 rounded-full bg-light-border dark:bg-dark-border mx-auto" />
         <div className="flex items-center justify-between">
@@ -958,7 +958,10 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
   );
 };
 
-export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ settingsView }) => {
+export const NotificationBellButton: React.FC<{ settingsView?: AppView; compact?: boolean }> = ({
+  settingsView,
+  compact = false,
+}) => {
   const {
     firebaseUser,
     notifications,
@@ -992,11 +995,13 @@ export const NotificationBellButton: React.FC<{ settingsView?: AppView }> = ({ s
         onClick={() => setOpen((v) => !v)}
         aria-label={`Notifications (${unreadNotificationCount} unread)`}
         aria-expanded={open}
-        className="relative w-11 h-11 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+        className={`relative ${
+          compact ? 'w-9 h-9' : 'w-11 h-11'
+        } rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center shrink-0`}
       >
-        <Icon name="notifications" className="text-[20px]" />
+        <Icon name="notifications" className={compact ? 'text-[18px]' : 'text-[20px]'} />
         {unreadNotificationCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
             {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
           </span>
         )}

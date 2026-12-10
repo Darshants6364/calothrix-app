@@ -7,8 +7,13 @@ export interface AuthenticatedUser {
   phone_number: string | null;
 }
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+function readSupabaseUrl(): string {
+  return (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+}
+
+function readSupabaseServiceKey(): string {
+  return (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+}
 
 export const SUPABASE_STORAGE_BUCKET = (
   process.env.SUPABASE_STORAGE_BUCKET ||
@@ -17,24 +22,42 @@ export const SUPABASE_STORAGE_BUCKET = (
 ).trim();
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    SUPABASE_URL &&
-      SUPABASE_SERVICE_ROLE_KEY &&
-      !SUPABASE_URL.includes('placeholder.supabase.co')
-  );
+  const url = readSupabaseUrl();
+  const key = readSupabaseServiceKey();
+  return Boolean(url && key && !url.includes('placeholder.supabase.co'));
 }
 
-const resolvedUrl = SUPABASE_URL || 'https://placeholder.supabase.co';
-const resolvedServiceKey = SUPABASE_SERVICE_ROLE_KEY || 'placeholder-service-key';
+let cachedUrl = '';
+let cachedKey = '';
+let cachedClient: SupabaseClient | null = null;
 
-export const supabaseAdmin: SupabaseClient = createClient(resolvedUrl, resolvedServiceKey, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
-  },
-  global: {
-    fetch: (...args) => globalThis.fetch(...args),
+export function getSupabaseAdmin(): SupabaseClient {
+  const resolvedUrl = readSupabaseUrl() || 'https://placeholder.supabase.co';
+  const resolvedServiceKey = readSupabaseServiceKey() || 'placeholder-service-key';
+
+  if (!cachedClient || cachedUrl !== resolvedUrl || cachedKey !== resolvedServiceKey) {
+    cachedUrl = resolvedUrl;
+    cachedKey = resolvedServiceKey;
+    cachedClient = createClient(resolvedUrl, resolvedServiceKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+      global: {
+        fetch: (...args) => globalThis.fetch(...args),
+      },
+    });
+  }
+
+  return cachedClient;
+}
+
+export const supabaseAdmin: SupabaseClient = new Proxy({} as SupabaseClient, {
+  get(_target, prop, _receiver) {
+    const client = getSupabaseAdmin();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === 'function' ? value.bind(client) : value;
   },
 });
 
@@ -42,7 +65,10 @@ export async function verifySupabaseAccessToken(token: string): Promise<Authenti
   if (!token) {
     throw new Error('Missing access token');
   }
-  const { data, error } = await supabaseAdmin.auth.getUser(token);
+  if (!isSupabaseConfigured()) {
+    throw new Error('Supabase server credentials are not configured');
+  }
+  const { data, error } = await getSupabaseAdmin().auth.getUser(token);
   if (error || !data?.user) {
     throw new Error(error?.message || 'Invalid or expired access token');
   }

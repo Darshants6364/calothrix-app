@@ -155,20 +155,20 @@ export const TrainerShell: React.FC<{
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Header */}
         <header className="sticky top-0 z-20 bg-light-surface/95 dark:bg-dark-surface/95 backdrop-blur-md border-b border-light-border dark:border-dark-border px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation"
-              className="lg:hidden w-10 h-10 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center"
+              className="lg:hidden w-11 h-11 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
             >
               <Icon name="menu" />
             </button>
-            <CalotrixLogo variant="icon" className="w-8 h-8 lg:hidden" />
+            <CalotrixLogo variant="icon" className="w-8 h-8 lg:hidden shrink-0" />
             <h1 className="font-headline text-headline-lg truncate">{title}</h1>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <NotificationBellButton settingsView="trainer_settings" />
 
             <button
@@ -189,7 +189,7 @@ export const TrainerShell: React.FC<{
               <button
                 type="button"
                 onClick={() => setNewMenuOpen((v) => !v)}
-                className="min-h-[40px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Icon name="add" className="text-[18px]" />
                 <span>New</span>

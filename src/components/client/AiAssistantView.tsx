@@ -1354,7 +1354,7 @@ export const ClientAiAssistantView: React.FC = () => {
               type="button"
               onClick={() => setHistoryOpen((v) => !v)}
               aria-label="Conversation history"
-              className={`min-h-[40px] px-2.5 rounded-md border text-label-sm font-semibold inline-flex items-center gap-1 ${
+              className={`min-h-[44px] px-2.5 rounded-md border text-label-sm font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
                 historyOpen
                   ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent'
                   : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
@@ -1367,7 +1367,7 @@ export const ClientAiAssistantView: React.FC = () => {
               type="button"
               onClick={handleNewChat}
               aria-label="New chat"
-              className="min-h-[40px] px-2.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold inline-flex items-center gap-1"
+              className="min-h-[44px] px-2.5 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-sm font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Icon name="add_comment" className="text-[18px]" />
               <span>New</span>
@@ -1376,20 +1376,20 @@ export const ClientAiAssistantView: React.FC = () => {
         </div>
 
         {/* Topic Focus Selector */}
-        <div className="grid grid-cols-4 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
+        <div className="grid grid-cols-4 gap-0.5 p-1 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border">
           {TOPIC_TABS.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTopicFocus(t.id)}
-              className={`py-1.5 rounded-sm text-label-sm font-semibold inline-flex items-center justify-center gap-1 ${
+              className={`min-h-[38px] px-1 rounded-sm text-label-sm font-semibold inline-flex items-center justify-center gap-1 min-w-0 whitespace-nowrap ${
                 topicFocus === t.id
                   ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                   : 'text-light-text-secondary dark:text-dark-text-secondary'
               }`}
             >
-              <Icon name={t.icon} className="text-[15px]" />
-              <span>{t.label}</span>
+              <Icon name={t.icon} className="hidden min-[400px]:inline text-[15px] shrink-0" />
+              <span className="truncate">{t.label}</span>
             </button>
           ))}
         </div>

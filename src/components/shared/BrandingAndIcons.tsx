@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { resolveMediaSrc } from '../../services/storageService.ts';
 
-export const CALOTRIX_ICON_SRC = '/assets/aistudio/calotrix-macro-c-app-icon_1x_1e4fec73.png';
+export const CALOTRIX_ICON_SRC = '/assets/aistudio/Neon_C_Arc_Logo_Trio_a91b4d7c.png';
+export const CALOTRIX_APP_ICON_SRC = '/assets/aistudio/calotrix-macro-c-app-icon_1x_1e4fec73.png';
 export const CALOTRIX_LOCKUP_SRC = '/assets/aistudio/calotrix-macro-c-lockup-on-dark_1x_f9e2156e.png';
+export const CALOTRIX_LOCKUP_LIGHT_SRC = '/assets/aistudio/calotrix-logo-transparent_4x_aa82dce1.png';
 
 export const CalotrixLogo: React.FC<{
   variant?: 'icon' | 'lockup';
@@ -14,20 +16,26 @@ export const CalotrixLogo: React.FC<{
       <img
         src={CALOTRIX_ICON_SRC}
         alt="Calotrix"
-        className={`object-contain rounded-[22%] shrink-0 ${className || 'w-9 h-9'}`}
+        className={`object-contain shrink-0 ${className || 'w-9 h-9'}`}
       />
     );
   }
+  const sizeClass = className || 'h-6';
   return (
     <span
-      className={`inline-flex items-center rounded-md bg-[#0E1116] border border-light-border/40 dark:border-transparent shrink-0 ${
-        wrapperClassName || 'px-2.5 py-1'
+      className={`inline-flex items-center shrink-0 select-none ${
+        wrapperClassName || ''
       }`}
     >
       <img
+        src={CALOTRIX_LOCKUP_LIGHT_SRC}
+        alt="Calotrix"
+        className={`w-auto object-contain block dark:hidden ${sizeClass}`}
+      />
+      <img
         src={CALOTRIX_LOCKUP_SRC}
         alt="Calotrix"
-        className={`w-auto object-contain ${className || 'h-6'}`}
+        className={`w-auto object-contain hidden dark:block ${sizeClass}`}
       />
     </span>
   );

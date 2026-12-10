@@ -678,20 +678,17 @@ export const ClientWorkoutView: React.FC = () => {
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       <header className="px-page-margin pt-gutter-lg pb-gutter-sm flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="font-display text-headline-lg">Workout</h1>
-          <div className="flex items-center gap-2">
-            {pendingSyncCount > 0 && (
-              <span className="px-2.5 py-1 rounded-md bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
-                {pendingSyncCount} pending sync
-              </span>
-            )}
+          <h1 className="font-display text-headline-lg min-w-0 flex-1 truncate">Workout</h1>
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => openAiAssistant({ topic: 'workout' })}
-              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              aria-label="Ask AI workout coach"
+              className="min-h-[44px] px-2.5 sm:px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-primary/45 dark:border-dark-primary/45 text-light-primary-text dark:text-dark-primary-text text-label-md font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              <Icon name="psychology" className="text-[18px]" />
-              <span>AI Coach</span>
+              <Icon name="psychology" className="text-[18px] shrink-0" />
+              <span>AI</span>
+              <span className="hidden min-[380px]:inline">Coach</span>
             </button>
             <button
               type="button"
@@ -702,9 +699,9 @@ export const ClientWorkoutView: React.FC = () => {
                 }
                 openPlanBuilder(null);
               }}
-              className="min-h-[40px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center gap-1 whitespace-nowrap"
+              className="min-h-[44px] px-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border text-label-md font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              <Icon name="add" className="text-[18px]" />
+              <Icon name="add" className="text-[18px] shrink-0" />
               <span>Build</span>
             </button>
           </div>
@@ -720,7 +717,7 @@ export const ClientWorkoutView: React.FC = () => {
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`py-2 rounded-sm text-label-md font-semibold ${
+              className={`min-h-[40px] py-2 px-2 rounded-sm text-label-md font-semibold whitespace-nowrap truncate ${
                 tab === t.id
                   ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                   : 'text-light-text-secondary dark:text-dark-text-secondary'
@@ -733,19 +730,26 @@ export const ClientWorkoutView: React.FC = () => {
       </header>
 
       <main className="px-page-margin pb-28 flex-1 flex flex-col gap-4">
+        {pendingSyncCount > 0 && (
+          <div className="rounded-md bg-light-warning/15 dark:bg-dark-warning/15 border border-light-warning/35 dark:border-dark-warning/35 px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-label-sm font-semibold text-light-warning dark:text-dark-warning">
+              {pendingSyncCount} workout{pendingSyncCount === 1 ? '' : 's'} pending sync
+            </span>
+          </div>
+        )}
         {tab === 'today' && (
           <>
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 gap-1 min-[390px]:gap-1.5">
               {weekStrip.map((d) => (
                 <div
                   key={d.iso}
-                  className={`py-2 rounded-md border flex flex-col items-center gap-1 ${
+                  className={`min-w-0 py-2 rounded-md border flex flex-col items-center gap-1 ${
                     d.iso === todayIso
                       ? 'border-light-primary dark:border-dark-primary bg-light-surface dark:bg-dark-surface'
                       : 'border-light-border dark:border-dark-border bg-light-surface dark:bg-dark-surface'
                   }`}
                 >
-                  <span className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                  <span className="text-[11px] leading-tight text-light-text-secondary dark:text-dark-text-secondary truncate">
                     {d.dayShort}
                   </span>
                   <span className="font-headline text-label-md tabular-nums">{d.dateNum}</span>
@@ -759,18 +763,18 @@ export const ClientWorkoutView: React.FC = () => {
             </div>
 
             <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-x-2 gap-y-1 flex-wrap">
                 <span className="text-label-sm font-semibold uppercase tracking-wider text-light-text-secondary dark:text-dark-text-secondary">
                   Training experience mode
                 </span>
-                <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text tabular-nums">
+                <span className="text-label-sm font-semibold text-light-primary-text dark:text-dark-primary-text tabular-nums whitespace-nowrap">
                   {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].setsPerExerciseRange[0]}–
                   {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].setsPerExerciseRange[1]} sets · RPE{' '}
                   {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].rpeRange[0]}–
                   {EXPERIENCE_PROGRAMMING_PROFILES[activeExperienceMode].rpeRange[1]}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
+              <div className="grid grid-cols-2 min-[420px]:grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
                 {(['beginner', 'intermediate', 'advanced', 'custom'] as WorkoutExperienceLevel[]).map(
                   (lvl) => (
                     <button
@@ -784,7 +788,7 @@ export const ClientWorkoutView: React.FC = () => {
                           'success'
                         );
                       }}
-                      className={`min-h-[36px] rounded-sm text-label-sm font-semibold ${
+                      className={`min-h-[38px] px-2 rounded-sm text-label-sm font-semibold whitespace-nowrap truncate ${
                         activeExperienceMode === lvl
                           ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                           : 'text-light-text-secondary dark:text-dark-text-secondary'
@@ -903,8 +907,8 @@ export const ClientWorkoutView: React.FC = () => {
             ) : (
               <section className="rounded-xl bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-5 flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                  <div className="min-w-0 flex-1">
+                    <span className="block truncate text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
                       {activeWorkoutPlan.title}
                     </span>
                     <h2 className="font-display text-headline-lg mt-1">
@@ -924,7 +928,7 @@ export const ClientWorkoutView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openPlanBuilder(activeWorkoutPlan)}
-                      className="min-h-[38px] px-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                      className="min-h-[40px] px-2.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-sm font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                     >
                       <Icon name="tune" className="text-[16px]" />
                       <span>Edit</span>
@@ -1443,7 +1447,7 @@ export const ClientWorkoutView: React.FC = () => {
                 value={equipmentFilter}
                 onChange={(e) => setEquipmentFilter(e.target.value)}
                 aria-label="Filter by equipment"
-                className="min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                className="w-full min-w-0 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
               >
                 {EQUIPMENT_GROUP_FILTERS.map((eq) => (
                   <option key={eq} value={eq}>
@@ -1456,7 +1460,7 @@ export const ClientWorkoutView: React.FC = () => {
                 value={targetMuscleFilter}
                 onChange={(e) => setTargetMuscleFilter(e.target.value)}
                 aria-label="Filter by target muscle"
-                className="min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
+                className="w-full min-w-0 min-h-[40px] rounded-md bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-sm"
               >
                 <option value="All">Any target muscle</option>
                 {ALL_TARGET_MUSCLES.map((tm) => (
@@ -1841,19 +1845,19 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           type="button"
           onClick={() => setCurrentView('client_workout')}
           aria-label="Exit workout"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="close" />
         </button>
-        <div className="text-center">
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+        <div className="min-w-0 flex-1 text-center">
+          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
             Exercise {exIndex + 1} of {exLogs.length}
           </p>
           <p className="font-headline text-title-md tabular-nums">
             {mins}:{secs}
           </p>
           {(!isOnline || pendingSyncCount > 0) && (
-            <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
+            <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold max-w-full truncate">
               {!isOnline ? 'Offline draft active' : `${pendingSyncCount} pending sync`}
             </span>
           )}
@@ -1862,7 +1866,7 @@ export const ClientWorkoutPlayerView: React.FC = () => {
           type="button"
           disabled={saving}
           onClick={handleFinish}
-          className="min-h-[40px] px-4 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md"
+          className="min-h-[44px] px-3.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-semibold text-label-md shrink-0 whitespace-nowrap"
         >
           {saving ? 'Saving...' : 'Finish'}
         </button>
@@ -2924,15 +2928,15 @@ export const ClientPlanBuilderView: React.FC = () => {
             setCurrentView('client_workout');
           }}
           aria-label="Back"
-          className="w-10 h-10 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
+          className="w-11 h-11 rounded-full bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border flex items-center justify-center shrink-0"
         >
           <Icon name="arrow_back" />
         </button>
-        <div className="min-w-0 text-center">
+        <div className="min-w-0 flex-1 text-center">
           <h1 className="font-headline text-title-md truncate">
             {editingPlanId ? 'Edit workout plan' : 'Smart workout builder'}
           </h1>
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
             {expProfile.label} · {EQUIPMENT_PROFILE_LABELS[equipmentProfile]}
           </p>
         </div>
@@ -2940,7 +2944,7 @@ export const ClientPlanBuilderView: React.FC = () => {
           type="button"
           disabled={saving || !title.trim()}
           onClick={handleSave}
-          className="min-h-[40px] px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50 shrink-0"
+          className="min-h-[44px] px-3.5 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold disabled:opacity-50 shrink-0 whitespace-nowrap"
         >
           {saving ? 'Saving...' : 'Save'}
         </button>
@@ -2949,23 +2953,23 @@ export const ClientPlanBuilderView: React.FC = () => {
       <main className="px-page-margin pb-12 flex-1 flex flex-col gap-4">
         {/* 1. Experience Mode Selector */}
         <section className="rounded-lg bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border p-3.5 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-x-2 gap-y-1 flex-wrap">
             <span className="text-label-sm font-semibold uppercase tracking-wider text-light-text-secondary dark:text-dark-text-secondary">
               Experience mode
             </span>
-            <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium">
+            <span className="text-label-sm text-light-primary-text dark:text-dark-primary-text font-medium tabular-nums whitespace-nowrap">
               {expProfile.setsPerExerciseRange[0]}–{expProfile.setsPerExerciseRange[1]} sets · RPE{' '}
               {expProfile.rpeRange[0]}–{expProfile.rpeRange[1]}
             </span>
           </div>
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
+          <div className="grid grid-cols-2 min-[420px]:grid-cols-4 gap-1 p-1 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border">
             {(['beginner', 'intermediate', 'advanced', 'custom'] as WorkoutExperienceLevel[]).map(
               (mode) => (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => setExperienceMode(mode)}
-                  className={`min-h-[38px] rounded-sm text-label-sm font-semibold whitespace-nowrap ${
+                  className={`min-h-[38px] px-2 rounded-sm text-label-sm font-semibold whitespace-nowrap truncate ${
                     experienceMode === mode
                       ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
                       : 'text-light-text-secondary dark:text-dark-text-secondary'
@@ -3043,12 +3047,12 @@ export const ClientPlanBuilderView: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <label className="text-label-sm">
+                <label className="min-w-0 text-label-sm">
                   Training style
                   <select
                     value={preferredStyle}
                     onChange={(e) => setPreferredStyle(e.target.value)}
-                    className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
+                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md"
                   >
                     <option value="Hypertrophy">Hypertrophy</option>
                     <option value="Strength">Strength</option>
@@ -3058,12 +3062,12 @@ export const ClientPlanBuilderView: React.FC = () => {
                     <option value="Mobility & Core">Mobility & Core</option>
                   </select>
                 </label>
-                <label className="text-label-sm">
+                <label className="min-w-0 text-label-sm">
                   Session duration (min)
                   <select
                     value={targetDurationMin}
                     onChange={(e) => setTargetDurationMin(Number(e.target.value))}
-                    className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md tabular-nums"
+                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-2 text-label-md tabular-nums"
                   >
                     {[30, 40, 45, 60, 75, 90].map((m) => (
                       <option key={m} value={m}>
@@ -3128,22 +3132,22 @@ export const ClientPlanBuilderView: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <label className="text-label-sm">
+                <label className="min-w-0 text-label-sm">
                   Injuries / restrictions
                   <input
                     type="text"
                     value={injuriesNote}
                     onChange={(e) => setInjuriesNote(e.target.value)}
                     placeholder="e.g., left shoulder, knees"
-                    className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
                   />
                 </label>
-                <label className="text-label-sm">
+                <label className="min-w-0 text-label-sm">
                   Recovery readiness
                   <select
                     value={readiness}
                     onChange={(e) => setReadiness(e.target.value as typeof readiness)}
-                    className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
                   >
                     <option value="fresh">Fresh / High readiness</option>
                     <option value="moderate">Moderate / Normal</option>
@@ -3153,24 +3157,24 @@ export const ClientPlanBuilderView: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <label className="text-label-sm">
+                <label className="min-w-0 text-label-sm">
                   Include exercises
                   <input
                     type="text"
                     value={preferredInput}
                     onChange={(e) => setPreferredInput(e.target.value)}
                     placeholder="Comma separated"
-                    className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
                   />
                 </label>
-                <label className="text-label-sm">
+                <label className="min-w-0 text-label-sm">
                   Avoid exercises
                   <input
                     type="text"
                     value={dislikedInput}
                     onChange={(e) => setDislikedInput(e.target.value)}
                     placeholder="Comma separated"
-                    className="w-full mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
+                    className="w-full min-w-0 mt-1 rounded-sm bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border px-2.5 py-1.5 text-label-md"
                   />
                 </label>
               </div>

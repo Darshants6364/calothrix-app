@@ -1,10 +1,8 @@
+import 'dotenv/config';
 import express from 'express';
-import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createApiApp } from './server/app.ts';
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +51,30 @@ async function startServer() {
       } catch {
         next();
       }
+    });
+    const CLEANUP_SW_SCRIPT = [
+      "self.addEventListener('install', () => self.skipWaiting());",
+      "self.addEventListener('activate', (event) => {",
+      '  event.waitUntil((async () => {',
+      '    try {',
+      '      const keys = await caches.keys();',
+      '      await Promise.all(keys.map((key) => caches.delete(key)));',
+      '    } catch {}',
+      '    try {',
+      '      await self.registration.unregister();',
+      '    } catch {}',
+      '    try {',
+      "      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });",
+      '      for (const client of clients) {',
+      '        client.navigate(client.url);',
+      '      }',
+      '    } catch {}',
+      '  })());',
+      '});',
+    ].join('\n');
+    app.get(['/dev-sw.js', '/sw.js'], (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.type('application/javascript').send(CLEANUP_SW_SCRIPT);
     });
     app.use(vite.middlewares);
   } else {

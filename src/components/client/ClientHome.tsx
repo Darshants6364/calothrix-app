@@ -109,52 +109,53 @@ export const ClientHome: React.FC = () => {
     <div className="min-h-screen w-full max-w-[430px] md:max-w-[540px] mx-auto bg-light-background dark:bg-dark-background flex flex-col">
       {/* Top Header */}
       <header className="px-page-margin pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-sm">
-        <div className="flex items-center justify-between gap-gutter-sm">
+        <div className="flex items-center justify-between gap-2">
           <CalotrixLogo
             variant="lockup"
-            className="h-6 sm:h-7"
-            wrapperClassName="px-3 py-2 min-h-[44px]"
+            className="h-[26px] min-[390px]:h-7 sm:h-8"
+            wrapperClassName="min-h-[36px] min-w-0"
           />
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCurrentView('client_progress')}
-              aria-label={`${profile?.streakDays ?? 1} day streak — view progress`}
-              className="min-h-[44px] px-2.5 py-1.5 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-label-md inline-flex items-center gap-1"
-            >
-              <Icon
-                name="local_fire_department"
-                className="text-[18px] text-light-warning dark:text-dark-warning"
-                filled
-              />
-              <span className="tabular-nums">{profile?.streakDays ?? 1}d</span>
-            </button>
-
-            <NotificationBellButton settingsView="client_settings" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <NotificationBellButton settingsView="client_settings" compact />
 
             <button
               type="button"
               onClick={() => setCurrentView('client_coach_chat')}
               aria-label={`Coach messages${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
-              className="relative w-11 h-11 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center"
+              className="relative w-9 h-9 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border inline-flex items-center justify-center shrink-0"
             >
-              <Icon name="chat_bubble_outline" className="text-[20px]" />
+              <Icon name="chat_bubble_outline" className="text-[18px]" />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-sm bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
             </button>
 
-            <button type="button" onClick={() => setCurrentView('client_settings')} aria-label="Profile settings">
-              <Avatar name={profile?.displayName || 'User'} photoUrl={profile?.photoUrl} />
+            <button type="button" onClick={() => setCurrentView('client_settings')} aria-label="Profile settings" className="shrink-0">
+              <Avatar name={profile?.displayName || 'User'} photoUrl={profile?.photoUrl} sizeClass="w-9 h-9" />
             </button>
           </div>
         </div>
 
-        <span className="mt-1 text-label-md text-light-text-secondary dark:text-dark-text-secondary">
-          {formatReadableDate(today)}
-        </span>
+        <div className="mt-1 flex items-center gap-3 flex-wrap">
+          <span className="text-label-md text-light-text-secondary dark:text-dark-text-secondary">
+            {formatReadableDate(today)}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCurrentView('client_progress')}
+            aria-label={`${profile?.streakDays ?? 1} day streak — view progress`}
+            className="relative h-7 px-2 rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-border dark:border-dark-border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-light-surface dark:hover:bg-dark-surface transition-colors before:absolute before:-inset-y-1.5 before:-inset-x-1 before:content-['']"
+          >
+            <Icon
+              name="local_fire_department"
+              className="text-[14px] text-light-warning dark:text-dark-warning"
+              filled
+            />
+            <span className="tabular-nums">{profile?.streakDays ?? 1}d</span>
+          </button>
+        </div>
 
         <h1 className="font-headline text-headline-lg text-balance">
           Good day, {firstName}

@@ -17,6 +17,7 @@ export default defineConfig(() => {
         injectRegister: null,
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'offline.html'],
         manifest: {
+          id: '/',
           name: 'Calotrix — Nutrition, Workouts & Coaching',
           short_name: 'Calotrix',
           description: 'Nutrition, workout tracking, and personal trainer coaching platform.',
@@ -48,14 +49,15 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/*.mp4'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          navigateFallback: '/offline.html',
+          navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/__dev-clips\//],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

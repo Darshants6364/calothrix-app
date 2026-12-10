@@ -75,7 +75,18 @@
         Calotrix could not reach the network for this page. Reconnect to sync your latest meals,
         workouts, and trainer plans.
       </p>
-      <button type="button" onclick="window.location.reload()">Try again</button>
+      <button type="button" onclick="retryNetwork()">Try again</button>
     </main>
+    <script>
+      async function retryNetwork() {
+        try {
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.update().catch(() => {})));
+          }
+        } catch {}
+        window.location.reload();
+      }
+    </script>
   </body>
 </html>
