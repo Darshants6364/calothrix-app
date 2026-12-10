@@ -512,7 +512,7 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
     if (insights.changeFromStartKg !== null) {
       items.push({
         key: 'starting',
-        icon: 'flag',
+        icon: 'target',
         iconTone: 'text-light-carbs dark:text-dark-carbs',
         value: formatSignedWeightDeltaKg(insights.changeFromStartKg),
         label: 'vs starting',
@@ -692,62 +692,53 @@ export const HomeWeightWidget: React.FC<HomeWeightWidgetProps> = ({ onOpenHistor
         <MiniWeightSparkline slots={sevenDaySlots} />
       </div>
 
-      {/* Organized 3 Weight Insights (hidden when unavailable) + View Progress */}
-      <div className="w-full rounded-md bg-light-surface-raised/65 dark:bg-dark-surface-raised/60 border border-light-border/80 dark:border-dark-border/80 px-2.5 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      {/* Organized 3 Weight Insights + View Progress on ONE single horizontal row */}
+      <div className="w-full rounded-md bg-light-surface-raised/65 dark:bg-dark-surface-raised/60 border border-light-border/80 dark:border-dark-border/80 px-1.5 sm:px-2.5 py-2 flex flex-nowrap items-center justify-between gap-1 sm:gap-2">
         {organizedInsights.length > 0 ? (
-          <div
-            className={`flex-1 min-w-0 grid gap-2 ${
-              organizedInsights.length === 3
-                ? 'grid-cols-3'
-                : organizedInsights.length === 2
-                ? 'grid-cols-2'
-                : 'grid-cols-1'
-            }`}
-          >
+          <div className="flex-1 min-w-0 flex flex-nowrap items-center">
             {organizedInsights.map((item, idx) => (
               <div
                 key={item.key}
-                className={`min-w-0 flex items-center gap-1.5 ${
+                className={`flex-1 min-w-0 flex flex-col justify-center ${
                   idx > 0
-                    ? 'border-l border-light-border/75 dark:border-dark-border/75 pl-2'
+                    ? 'border-l border-light-border/75 dark:border-dark-border/75 pl-1 sm:pl-2 ml-1 sm:ml-2'
                     : ''
                 }`}
               >
-                <Icon
-                  name={item.icon}
-                  className={`text-[14px] shrink-0 ${item.iconTone}`}
-                />
-                <div className="min-w-0 flex flex-col">
-                  <span className="font-display text-[13px] font-bold leading-tight tabular-nums text-light-text dark:text-dark-text truncate">
+                <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+                  <Icon
+                    name={item.icon}
+                    className={`text-[12px] sm:text-[14px] shrink-0 ${item.iconTone}`}
+                  />
+                  <span className="font-display text-[11px] sm:text-[13px] font-bold leading-tight tabular-nums text-light-text dark:text-dark-text whitespace-nowrap truncate">
                     {item.value}
                   </span>
-                  <span className="text-[10.5px] leading-tight text-light-text-secondary dark:text-dark-text-secondary truncate">
-                    {item.label}
-                  </span>
                 </div>
+                <span className="text-[9px] sm:text-[10.5px] leading-tight text-light-text-secondary dark:text-dark-text-secondary whitespace-nowrap truncate mt-0.5">
+                  {item.label}
+                </span>
               </div>
             ))}
           </div>
         ) : (
-          <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-            Tap the number to type · Log across multiple days for comparisons
+          <p className="flex-1 min-w-0 text-[10.5px] sm:text-label-sm text-light-text-secondary dark:text-dark-text-secondary truncate">
+            Tap weight to type · Log across days for stats
           </p>
         )}
 
-        <div
-          className={`${
-            organizedInsights.length > 0
-              ? 'border-t sm:border-t-0 sm:border-l border-light-border/75 dark:border-dark-border/75 pt-2 sm:pt-0 sm:pl-2.5 flex justify-end'
-              : 'flex justify-end shrink-0'
-          }`}
-        >
+        <div className="shrink-0 border-l border-light-border/75 dark:border-dark-border/75 pl-1 sm:pl-2">
           <button
             type="button"
             onClick={onOpenHistory}
-            className="min-h-[34px] px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-light-primary/60 dark:hover:border-dark-primary/60 text-label-sm font-semibold text-light-text dark:text-dark-text inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[32px] sm:min-h-[34px] px-1.5 sm:px-2.5 py-1 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border hover:border-light-primary/60 dark:hover:border-dark-primary/60 text-[9.5px] sm:text-label-sm font-semibold text-light-text dark:text-dark-text inline-flex items-center gap-0.5 sm:gap-1 shrink-0 transition-colors"
           >
-            <span>View Progress</span>
-            <Icon name="chevron_right" className="text-[15px]" />
+            <span className="leading-[1.1] text-center sm:whitespace-nowrap">
+              View
+              <br className="sm:hidden" />
+              <span className="hidden sm:inline"> </span>
+              Progress
+            </span>
+            <Icon name="chevron_right" className="text-[13px] sm:text-[15px] shrink-0" />
           </button>
         </div>
       </div>
