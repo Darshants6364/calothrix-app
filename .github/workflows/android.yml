@@ -27,9 +27,8 @@ jobs:
       VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://grqqjfnklmcskcnwxulg.supabase.co' }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdycXFqZm5rbG1jc2tjbnd4dWxnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NDMyNjAsImV4cCI6MjExMjMxOTI2MH0.IEDw7ip7HCaeQNAqUOosSqMhh9rtwwcYNfg6yjWZtjY' }}
       VITE_SUPABASE_STORAGE_BUCKET: ${{ vars.VITE_SUPABASE_STORAGE_BUCKET || 'calotrix-media' }}
-      # TEMPORARY default = development sandbox API so test APKs work before Render is deployed.
-      # Set the repository variable VITE_API_BASE_URL to the Render URL to replace it.
-      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://8080-ib006py7iy8m2uz27ob2h.e2b.app' }}
+      # Production API on Render. Override with the repository variable VITE_API_BASE_URL.
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://calothrix-app.onrender.com' }}
       VITE_PUBLIC_WEB_URL: ${{ vars.VITE_PUBLIC_WEB_URL }}
       VITE_REVENUECAT_ANDROID_KEY: ${{ vars.VITE_REVENUECAT_ANDROID_KEY }}
       VITE_REVENUECAT_ENTITLEMENT_ID: ${{ vars.VITE_REVENUECAT_ENTITLEMENT_ID || 'pro' }}
