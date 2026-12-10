@@ -27,7 +27,7 @@ and on demand (**Actions → Android APK → Run workflow**).
 |---|---|---|
 | `VITE_SUPABASE_URL` | yes | `https://grqqjfnklmcskcnwxulg.supabase.co` |
 | `VITE_SUPABASE_ANON_KEY` | yes | Supabase anon (public) key |
-| `VITE_API_BASE_URL` | yes | Render URL, e.g. `https://calotrix-api.onrender.com` (https only, no trailing slash) |
+| `VITE_API_BASE_URL` | yes | Render URL, e.g. `https://calothrix-app.onrender.com` (https only, no trailing slash) |
 | `VITE_PUBLIC_WEB_URL` | no | Public web origin for invite links (defaults to `VITE_API_BASE_URL`) |
 | `VITE_REVENUECAT_ANDROID_KEY` | no | RevenueCat public SDK key `goog_…` (without it the Pro purchase button is disabled) |
 | `VITE_REVENUECAT_ENTITLEMENT_ID` | no | defaults to `pro` |

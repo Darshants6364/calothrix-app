@@ -3,12 +3,12 @@
 # Secrets marked `sync: false` are entered in the dashboard and never committed.
 services:
   - type: web
-    name: calotrix-api
+    name: calothrix-app
     runtime: node
     plan: free
-    region: singapore
+    region: oregon
     branch: main
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: NODE_ENV=development bun install --frozen-lockfile && bun run build
     startCommand: node server.ts
     healthCheckPath: /api/health
     autoDeploy: true
