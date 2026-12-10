@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { Capacitor } from '@capacitor/core';
 
 const envMeta = (typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string | undefined> }).env) || {};
 const processEnv = typeof process !== 'undefined' && process.env ? process.env : {};
@@ -21,12 +22,44 @@ export const SUPABASE_STORAGE_BUCKET =
   processEnv.SUPABASE_STORAGE_BUCKET ||
   'calotrix-media';
 
+const isNativeRuntime = Capacitor.isNativePlatform();
+
+/**
+ * On iOS/Android the session (and PKCE code verifier) is kept in native key-value storage
+ * via @capacitor/preferences. WKWebView localStorage can be evicted by the OS under storage
+ * pressure, which would silently sign users out.
+ */
+interface AsyncAuthStorage {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+}
+
+const nativeAuthStorage: AsyncAuthStorage = {
+  async getItem(key) {
+    const { Preferences } = await import('@capacitor/preferences');
+    const { value } = await Preferences.get({ key });
+    return value;
+  },
+  async setItem(key, value) {
+    const { Preferences } = await import('@capacitor/preferences');
+    await Preferences.set({ key, value });
+  },
+  async removeItem(key) {
+    const { Preferences } = await import('@capacitor/preferences');
+    await Preferences.remove({ key });
+  },
+};
+
 export const supabase: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: true,
+    // Native auth redirects arrive through the app.calotrix.fitness:// deep link and are
+    // exchanged in src/lib/nativeAuth.ts, never through the WebView URL.
+    detectSessionInUrl: !isNativeRuntime,
     flowType: 'pkce',
+    ...(isNativeRuntime ? { storage: nativeAuthStorage } : {}),
   },
 });
 

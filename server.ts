@@ -35,7 +35,7 @@ async function startServer() {
     );
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: 'spa',
     });
     app.get('/@vite/client', async (_req, res, next) => {

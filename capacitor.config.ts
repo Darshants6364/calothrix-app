@@ -1,13 +1,12 @@
 import type { CapacitorConfig } from '@capacitor/cli';
+import { KeyboardResize } from '@capacitor/keyboard';
 
 /**
- * Calotrix Capacitor configuration (Phase 5B scaffolding).
+ * Calotrix native shell configuration.
  *
- * Deferred native integrations (do NOT install plugins until dedicated Firebase/IAM & store setup):
- * - TODO(Phase 6 - Push): Add @capacitor/push-notifications + APNs/FCM native capability.
- * - TODO(Phase 6 - Deep Links): Configure App Links (Android assetlinks.json) & Universal Links (iOS apple-app-site-association) for invite links (`/?invite=...&coach=...`).
- * - TODO(Phase 6 - Health): Integrate Health Connect (Android) & Apple HealthKit (iOS) step/workout sync plugins.
- * - TODO(Phase 6 - Store): Run `npx cap add android && npx cap add ios`, configure signing keystores/provisioning profiles, and generate icon/splash sets from `resources/`.
+ * The web bundle (dist/) is packaged into the app; all API calls go to VITE_API_BASE_URL
+ * (the Render deployment), and Supabase is called directly with the anon key + RLS.
+ * Custom URL scheme `app.calotrix.fitness://` handles OAuth / magic-link callbacks and invites.
  */
 const config: CapacitorConfig = {
   appId: 'app.calotrix.fitness',
@@ -17,6 +16,12 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     iosScheme: 'capacitor',
   },
+  android: {
+    allowMixedContent: false,
+  },
+  ios: {
+    contentInset: 'never',
+  },
   plugins: {
     StatusBar: {
       style: 'DARK',
@@ -24,11 +29,18 @@ const config: CapacitorConfig = {
       overlaysWebView: false,
     },
     SplashScreen: {
-      launchShowDuration: 1500,
+      launchShowDuration: 2000,
       launchAutoHide: true,
       backgroundColor: '#0E1116',
       androidScaleType: 'CENTER_CROP',
       showSpinner: false,
+    },
+    Keyboard: {
+      resize: KeyboardResize.Body,
+      resizeOnFullScreen: true,
+    },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
     },
   },
 };

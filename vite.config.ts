@@ -12,6 +12,9 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        // Registration is done manually in src/lib/pwa.ts so the service worker is
+        // never installed inside the native Capacitor WebView (it would serve stale bundles).
+        injectRegister: null,
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'offline.html'],
         manifest: {
           name: 'Calotrix — Nutrition, Workouts & Coaching',

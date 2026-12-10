@@ -8,3 +8,25 @@ coverage/
 !.env.example
 dev-media/
 firestore-export-*.json
+
+# Vite PWA dev output
+dev-dist/
+
+# Native secrets & local build output (never commit)
+google-services.json
+GoogleService-Info.plist
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+android/keystore.properties
+android/app/release/
+android/.gradle/
+android/app/build/
+android/build/
+ios/App/build/
+ios/DerivedData/
+
+# Agent scratchpad
+task.md

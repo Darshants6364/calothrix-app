@@ -1,3 +1,6 @@
+> **Mobile apps (Android / iOS), Render hosting, push and in-app purchases:** see [`docs/MOBILE_SETUP.md`](docs/MOBILE_SETUP.md).
+> Note: the backend has since moved to Supabase; Firebase sections below are historical.
+
 # Calotrix — User-Owned Firebase Migration & Setup Guide
 
 This guide walks you through moving Calotrix onto a **user-owned Firebase project** with zero hard-coded project IDs, full Authentication providers, Firestore & Storage security rules, and optional Cloud CDN exercise video hosting.

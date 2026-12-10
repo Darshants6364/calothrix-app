@@ -23,6 +23,7 @@ import {
 import { compressImageFile, dateOffsetIso, todayDateIso } from '../../utils/image.ts';
 import { Avatar, CalotrixLogo, Icon, MediaImage } from '../shared/CommonUI.tsx';
 import { TrainerShell } from './TrainerShell.tsx';
+import { getPublicWebOrigin } from '../../lib/platform.ts';
 
 // 1. Trainer 3-Column Messages Inbox + Broadcast
 export const TrainerMessagesView: React.FC = () => {
@@ -513,7 +514,7 @@ export const TrainerInviteClientView: React.FC = () => {
 
   const code = profile?.referralCode || 'COACH-FIT';
   const coachDisplayName = profile?.displayName || 'your coach';
-  const inviteLink = `${window.location.origin}/?coach=${encodeURIComponent(code)}`;
+  const inviteLink = `${getPublicWebOrigin()}/?coach=${encodeURIComponent(code)}`;
   const generalWaText = `Hey! Join me on Calotrix as your coach (${coachDisplayName}). Use invite code ${code} or open ${inviteLink}`;
   const todayIso = todayDateIso();
 
@@ -637,7 +638,7 @@ export const TrainerInviteClientView: React.FC = () => {
             {pendingInvites.map((inv) => {
               const isExpired = inv.status === 'pending' && Boolean(inv.expiresAt && inv.expiresAt < todayIso);
               const displayStatus = isExpired ? 'expired' : inv.status;
-              const directUrl = `${window.location.origin}/?invite=${encodeURIComponent(inv.id)}&coach=${encodeURIComponent(inv.referralCode || code)}`;
+              const directUrl = `${getPublicWebOrigin()}/?invite=${encodeURIComponent(inv.id)}&coach=${encodeURIComponent(inv.referralCode || code)}`;
               const waMsg = `Hi ${inv.clientName}, join me on Calotrix! Open this link to review sharing permissions and connect with ${coachDisplayName}: ${directUrl}`;
               return (
                 <div

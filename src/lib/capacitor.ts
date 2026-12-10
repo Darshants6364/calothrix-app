@@ -6,11 +6,14 @@ let initialized = false;
  * Initializes native Capacitor bridges when running inside Android or iOS containers.
  * Safe no-op on standard web browsers.
  *
- * Deferred native plugin hooks (Phase 6 after dedicated Firebase project & store setup):
- * - TODO(Phase 6 - Push): Register @capacitor/push-notifications listeners & store FCM token on user doc.
- * - TODO(Phase 6 - Deep Links): Handle App.addListener('appUrlOpen') for universal/app invite links.
- * - TODO(Phase 6 - Health): Bridge Health Connect / Apple HealthKit step & active energy sync.
+ * - Status bar + splash
+ * - Deep links (auth callback, trainer invites) via src/lib/nativeAuth.ts
+ * - Hardware back -> `calotrix:hardware-back` (App.tsx pops its view stack; unhandled = minimize)
+ * - Foreground/background -> Supabase token auto-refresh start/stop + `calotrix:app-resume`
+ * - Keyboard: accessory bar + scroll focused field into view
  */
+export const APP_RESUME_EVENT = 'calotrix:app-resume';
+
 export async function initCapacitorBridge(): Promise<void> {
   if (initialized) return;
   initialized = true;
@@ -20,11 +23,14 @@ export async function initCapacitorBridge(): Promise<void> {
   }
 
   try {
-    const [{ StatusBar, Style }, { SplashScreen }, { App }] = await Promise.all([
-      import('@capacitor/status-bar'),
-      import('@capacitor/splash-screen'),
-      import('@capacitor/app'),
-    ]);
+    const [{ StatusBar, Style }, { SplashScreen }, { App }, { initNativeDeepLinks }, { supabase }] =
+      await Promise.all([
+        import('@capacitor/status-bar'),
+        import('@capacitor/splash-screen'),
+        import('@capacitor/app'),
+        import('./nativeAuth.ts'),
+        import('./supabase.ts'),
+      ]);
 
     const isDark = document.documentElement.classList.contains('dark');
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => {});
@@ -32,20 +38,44 @@ export async function initCapacitorBridge(): Promise<void> {
       await StatusBar.setBackgroundColor({ color: isDark ? '#0E1116' : '#F6F7F9' }).catch(() => {});
     }
 
-    await SplashScreen.hide().catch(() => {});
+    await initNativeDeepLinks().catch(() => {});
 
-    App.addListener('backButton', ({ canGoBack }) => {
-      if (canGoBack && window.history.length > 1) {
-        window.history.back();
-        return;
-      }
-      // Dispatch an internal navigation fallback event before minimizing
+    App.addListener('backButton', () => {
+      // The app routes with React state, not browser history, so every back press goes to App.tsx.
       const evt = new CustomEvent('calotrix:hardware-back', { cancelable: true });
       const notPrevented = window.dispatchEvent(evt);
       if (notPrevented) {
         App.minimizeApp().catch(() => {});
       }
     });
+
+    App.addListener('appStateChange', ({ isActive }) => {
+      // supabase-js cannot rely on visibilitychange inside a backgrounded WebView, so token
+      // refresh is driven explicitly by the native lifecycle.
+      if (isActive) {
+        void supabase.auth.startAutoRefresh();
+        window.dispatchEvent(new CustomEvent(APP_RESUME_EVENT));
+      } else {
+        void supabase.auth.stopAutoRefresh();
+      }
+    });
+
+    try {
+      const { Keyboard } = await import('@capacitor/keyboard');
+      if (Capacitor.getPlatform() === 'ios') {
+        await Keyboard.setAccessoryBarVisible({ isVisible: true }).catch(() => {});
+      }
+      Keyboard.addListener('keyboardDidShow', () => {
+        const el = document.activeElement as HTMLElement | null;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      });
+    } catch {
+      // keyboard plugin unavailable
+    }
+
+    await SplashScreen.hide().catch(() => {});
   } catch {
     // Native plugin bridge unavailable in non-native runtime
   }
@@ -70,6 +100,7 @@ export function getPushNotificationReadiness(): PushNotificationReadiness {
       permissionState: 'native_pending_plugin',
     };
   }
+  // Native permission state is async; see src/lib/push.ts (registerPushForUser).
 
   if (typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator) {
     return {

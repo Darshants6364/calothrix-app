@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
+import type { AppView } from './types/calotrix.ts';
 import { AppErrorBoundary, AppProvider, useApp } from './context/AppContext.tsx';
 import { ClientHome } from './components/client/ClientHome.tsx';
 import {
@@ -185,21 +186,86 @@ const AdminDashboard = React.lazy(() =>
   import('./components/admin/AdminDashboard.tsx').then((m) => ({ default: m.AdminDashboard }))
 );
 
+const ROOT_VIEWS = new Set<AppView>(['client_home', 'trainer_today', 'welcome', 'admin_dashboard']);
+const NON_RETURNABLE_VIEWS = new Set<AppView>([
+  'auth_account',
+  'auth_signin',
+  'trainer_auth',
+  'auth_reset_password',
+  'dpdp_consent',
+  'onboarding_results',
+  'client_workout_player',
+]);
+
 const AppRouter: React.FC = () => {
-  const { authLoading, currentView, setCurrentView, profile } = useApp();
+  const { authLoading, currentView, setCurrentView, profile, quickAddOpen, setQuickAddOpen } = useApp();
   const [weightModalOpen, setWeightModalOpen] = useState(false);
   const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
 
+  // Native back stack. The app routes with React state, so we keep our own history of views:
+  // forward navigation pushes the previous view, hardware back pops it. Reaching a root view
+  // (home / welcome) clears the stack so back from there minimizes the app.
+  const viewStackRef = useRef<AppView[]>([]);
+  const lastViewRef = useRef<AppView>(currentView);
+  const poppingRef = useRef(false);
+
+  useEffect(() => {
+    const prev = lastViewRef.current;
+    lastViewRef.current = currentView;
+    if (prev === currentView) return;
+    if (poppingRef.current) {
+      poppingRef.current = false;
+      return;
+    }
+    if (ROOT_VIEWS.has(currentView)) {
+      viewStackRef.current = [];
+      return;
+    }
+    // Do not allow "back" into one-shot auth/consent/recovery screens once the user moved on.
+    if (!NON_RETURNABLE_VIEWS.has(prev)) {
+      const stack = viewStackRef.current;
+      const existing = stack.lastIndexOf(currentView);
+      // Returning to a view already on the stack (e.g. via a header back button) rewinds to it.
+      if (existing >= 0) stack.length = existing;
+      else stack.push(prev);
+      if (stack.length > 30) stack.shift();
+    }
+  }, [currentView]);
+
   useEffect(() => {
     const handleHardwareBack = (e: Event) => {
-      if (currentView !== 'client_home' && currentView !== 'trainer_today' && currentView !== 'welcome') {
+      // Let open overlays (sheets / modals) close first.
+      if (weightModalOpen) {
         e.preventDefault();
-        setCurrentView(profile?.activeMode === 'trainer' ? 'trainer_today' : 'client_home');
+        setWeightModalOpen(false);
+        return;
+      }
+      if (barcodeModalOpen) {
+        e.preventDefault();
+        setBarcodeModalOpen(false);
+        return;
+      }
+      if (quickAddOpen) {
+        e.preventDefault();
+        setQuickAddOpen(false);
+        return;
+      }
+      if (ROOT_VIEWS.has(currentView)) return; // minimize
+      e.preventDefault();
+      const prev = viewStackRef.current.pop();
+      poppingRef.current = true;
+      if (prev) {
+        setCurrentView(prev);
+      } else {
+        poppingRef.current = false;
+        setCurrentView(
+          !profile ? 'welcome' : profile.activeMode === 'trainer' ? 'trainer_today' : 'client_home'
+        );
       }
     };
     window.addEventListener('calotrix:hardware-back', handleHardwareBack);
     return () => window.removeEventListener('calotrix:hardware-back', handleHardwareBack);
-  }, [currentView, profile?.activeMode, setCurrentView]);
+  }, [currentView, profile, setCurrentView, weightModalOpen, barcodeModalOpen, quickAddOpen, setQuickAddOpen]);
 
   if (authLoading) {
     return (
@@ -236,6 +302,7 @@ const AppRouter: React.FC = () => {
       case 'trainer_invite':
       case 'auth_account':
       case 'auth_signin':
+      case 'auth_reset_password':
       case 'trainer_auth':
       case 'role_choice':
       case 'onboarding_your_body':
@@ -345,6 +412,7 @@ const AppRouter: React.FC = () => {
     'trainer_invite',
     'auth_account',
     'auth_signin',
+    'auth_reset_password',
     'trainer_auth',
   ].includes(currentView);
 

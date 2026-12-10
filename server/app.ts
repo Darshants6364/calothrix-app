@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { createApiRouter } from './routes/apiRouter.ts';
+import { createCorsMiddleware } from './middleware/cors.ts';
 
 export interface ApiRequestWithMeta extends express.Request {
   requestId?: string;
@@ -46,6 +47,8 @@ export function createApiApp(): express.Express {
 
     next();
   });
+
+  app.use('/api', createCorsMiddleware());
 
   app.use(
     express.json({

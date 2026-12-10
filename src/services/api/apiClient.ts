@@ -12,6 +12,21 @@ export class ApiClientError extends Error {
   }
 }
 
+/**
+ * Resolves an API path against VITE_API_BASE_URL.
+ * - Web (same origin as the Express server): leave VITE_API_BASE_URL empty, relative paths are used.
+ * - Native (Capacitor) builds: the WebView origin is https://localhost / capacitor://localhost,
+ *   so the deployed API origin (e.g. https://calotrix-api.onrender.com) MUST be set at build time.
+ */
+const RAW_API_BASE = String(import.meta.env?.VITE_API_BASE_URL ?? '').trim();
+export const API_BASE_URL = RAW_API_BASE.replace(/\/+$/, '');
+
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${normalized}`;
+}
+
 export async function getRequiredAuthToken(): Promise<string> {
   const token = await getCurrentAccessToken();
   if (!token) {
@@ -87,7 +102,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     if (token) headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),

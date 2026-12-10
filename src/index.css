@@ -52,11 +52,11 @@
   --spacing-section: 32px;
   --spacing-page-margin: 16px;
 
-  --font-display: "Manrope", sans-serif;
-  --font-headline: "Manrope", sans-serif;
-  --font-title: "Manrope", sans-serif;
-  --font-body: "Inter", sans-serif;
-  --font-label: "Inter", sans-serif;
+  --font-display: "Manrope Variable", "Manrope", sans-serif;
+  --font-headline: "Manrope Variable", "Manrope", sans-serif;
+  --font-title: "Manrope Variable", "Manrope", sans-serif;
+  --font-body: "Inter Variable", "Inter", sans-serif;
+  --font-label: "Inter Variable", "Inter", sans-serif;
 
   --text-display-lg: 28px;
   --text-display-lg--line-height: 34px;
