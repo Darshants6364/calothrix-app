@@ -5,7 +5,7 @@ import type {
   FoodResolutionLayer,
   PreparationState,
 } from '../types/calotrix.ts';
-import generatedAliasesJson from '../data/foodAliases.generated.json';
+import generatedAliasesJson from '../data/foodAliases.generated.json' with { type: 'json' };
 
 interface RawAliasRecord {
   foodId: string;

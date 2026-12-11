@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import canonicalFoodsJson from '../src/data/canonicalFoods.generated.json';
-import foodAliasesJson from '../src/data/foodAliases.generated.json';
+import canonicalFoodsJson from '../src/data/canonicalFoods.generated.json' with { type: 'json' };
+import foodAliasesJson from '../src/data/foodAliases.generated.json' with { type: 'json' };
 import {
   CATALOG_RECONCILIATION_STATS,
   VERIFIED_CANONICAL_FOODS_DATA,

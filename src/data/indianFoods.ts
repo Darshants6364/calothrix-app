@@ -1,6 +1,6 @@
 import type { FoodHouseholdMeasure, FoodItem, FoodMicronutrients } from '../types/calotrix.ts';
-import canonicalFoodsJson from './canonicalFoods.generated.json';
-import catalogStatsJson from './catalogStats.generated.json';
+import canonicalFoodsJson from './canonicalFoods.generated.json' with { type: 'json' };
+import catalogStatsJson from './catalogStats.generated.json' with { type: 'json' };
 
 export interface CatalogReconciliationSourceStats {
   imported: number;
