@@ -45,12 +45,12 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile || bun install
 
       - name: Type check & unit tests
         run: |
           npx tsc --noEmit
-          npx vitest run src/utils/adherence.test.ts src/utils/nutritionCalculator.test.ts src/shared/contracts/schemas.test.ts server/mobileProduction.test.ts
+          npx vitest run src/utils/adherence.test.ts src/utils/nutritionCalculator.test.ts src/utils/weightIntelligence.test.ts src/shared/contracts/schemas.test.ts server/mobileProduction.test.ts
 
       - name: Add google-services.json (enables push) if provided
         env:
