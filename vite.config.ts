@@ -18,8 +18,8 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'offline.html'],
         manifest: {
           id: '/',
-          name: 'Calotrix — Nutrition, Workouts & Coaching',
-          short_name: 'Calotrix',
+          name: 'Calothrix — Nutrition, Workouts & Coaching',
+          short_name: 'Calothrix',
           description: 'Nutrition, workout tracking, and personal trainer coaching platform.',
           theme_color: '#0E1116',
           background_color: '#0E1116',

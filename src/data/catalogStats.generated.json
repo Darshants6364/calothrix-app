@@ -1,0 +1,59 @@
+{
+  "sources": {
+    "IFCT 2017": {
+      "imported": 528,
+      "verified": 526,
+      "pending_validation": 0,
+      "needs_review": 2,
+      "rejected": 0,
+      "deduplicated": 3,
+      "kept": 525
+    },
+    "INDB": {
+      "imported": 1014,
+      "verified": 980,
+      "pending_validation": 0,
+      "needs_review": 34,
+      "rejected": 0,
+      "deduplicated": 39,
+      "kept": 975
+    },
+    "Calothrix Curated": {
+      "imported": 510,
+      "verified": 509,
+      "pending_validation": 0,
+      "needs_review": 1,
+      "rejected": 0,
+      "deduplicated": 7,
+      "kept": 503
+    },
+    "UK CoFID": {
+      "imported": 144,
+      "verified": 127,
+      "pending_validation": 0,
+      "needs_review": 5,
+      "rejected": 12,
+      "deduplicated": 7,
+      "kept": 125
+    },
+    "USDA": {
+      "imported": 54,
+      "verified": 46,
+      "pending_validation": 0,
+      "needs_review": 8,
+      "rejected": 0,
+      "deduplicated": 2,
+      "kept": 52
+    }
+  },
+  "totals": {
+    "raw_imported": 2250,
+    "verified": 2188,
+    "pending_validation": 0,
+    "needs_review": 50,
+    "rejected": 12,
+    "deduplicated": 58,
+    "final_canonical_count": 2180,
+    "total_aliases": 1230
+  }
+}

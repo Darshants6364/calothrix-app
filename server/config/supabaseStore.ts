@@ -20,6 +20,15 @@ const COLLECTION_TO_TABLE: Record<string, string> = {
   trainerNotes: 'trainer_notes',
   pendingInvites: 'pending_invites',
   foods: 'foods',
+  foodSources: 'food_sources',
+  foodNutrients: 'food_nutrients',
+  foodAliases: 'food_aliases',
+  foodPortions: 'food_portions',
+  foodVersions: 'food_versions',
+  barcodeProducts: 'barcode_products',
+  foodFavorites: 'food_favorites',
+  foodRecents: 'food_recents',
+  foodSearchAnalytics: 'food_search_analytics',
   exercises: 'exercises',
   mealLogs: 'meal_logs',
   savedMeals: 'saved_meals',
@@ -55,6 +64,9 @@ const TABLE_PK_COLUMN: Record<string, string> = {
   trainer_codes: 'code',
   invite_previews: 'preview_id',
   notification_rate_limits: 'sender_id',
+  food_sources: 'code',
+  food_nutrients: 'food_id',
+  barcode_products: 'barcode',
 };
 
 export function resolveTableName(collectionOrTable: string): string {

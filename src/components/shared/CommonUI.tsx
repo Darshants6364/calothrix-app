@@ -8,9 +8,12 @@ import {
   createProgressLog,
   markAllNotificationsRead,
   markNotificationRead,
+  recordFoodRecentUsage,
   updateUserProfile,
 } from '../../services/firestoreService.ts';
+import { makeClientRequestId } from '../../services/offlineFoodQueue.ts';
 import { AppView, FoodItem, MealSlot, SmartMealRecommendation } from '../../types/calotrix.ts';
+import { buildPortionOptions, scaleFoodWithServings } from '../../utils/foodPortionEngine.ts';
 import { todayDateIso } from '../../utils/image.ts';
 import {
   estimateFoodFiberG,
@@ -565,6 +568,9 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
   const [lookupAttempted, setLookupAttempted] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [saveToMyFoods, setSaveToMyFoods] = useState(true);
+  const [selectedPortionGrams, setSelectedPortionGrams] = useState<number>(0);
+  const [selectedPortionLabel, setSelectedPortionLabel] = useState<string>('');
+  const [portionServings, setPortionServings] = useState<number>(1);
 
   const [mName, setMName] = useState('');
   const [mServing, setMServing] = useState('1 pack (50 g)');
@@ -584,16 +590,67 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
-
   const cleanCode = code.trim().replace(/[^0-9]/g, '');
+  const barcodeCandidates = cleanCode
+    ? Array.from(
+        new Set([
+          cleanCode,
+          ...(cleanCode.length === 12 ? [`0${cleanCode}`] : []),
+          ...(cleanCode.length === 13 && cleanCode.startsWith('0') ? [cleanCode.slice(1)] : []),
+        ])
+      )
+    : [];
+
   const localMatched = cleanCode
-    ? allFoods.find((f) => f.barcode && f.barcode.includes(cleanCode))
+    ? allFoods.find(
+        (f) => f.barcode && barcodeCandidates.some((c) => f.barcode === c || f.barcode?.includes(c))
+      )
     : null;
+
+  const activeBarcodeFood: FoodItem | null = localMatched
+    ? localMatched
+    : offProduct
+      ? {
+          id: `off-${offProduct.barcode}`,
+          ownerId: 'system',
+          name: offProduct.name,
+          brand: offProduct.brand,
+          servingLabel: offProduct.servingLabel,
+          servingGrams: offProduct.servingGrams || 100,
+          calories: offProduct.calories,
+          protein: offProduct.protein,
+          carbs: offProduct.carbs,
+          fat: offProduct.fat,
+          per100g: offProduct.per100g,
+          householdMeasures: offProduct.householdMeasures,
+          barcode: offProduct.barcode,
+          verified: false,
+          category: 'Packaged',
+        }
+      : null;
+
+  useEffect(() => {
+    if (!activeBarcodeFood) {
+      setSelectedPortionGrams(0);
+      setSelectedPortionLabel('');
+      setPortionServings(1);
+      return;
+    }
+    setSelectedPortionGrams(activeBarcodeFood.servingGrams || 100);
+    setSelectedPortionLabel(activeBarcodeFood.servingLabel || '1 serving');
+    setPortionServings(1);
+  }, [activeBarcodeFood?.id]);
+
+  if (!open) return null;
 
   const packagedSamples = VERIFIED_INDIAN_FOODS.filter((f) => f.barcode).slice(0, 4);
   const activeLink = clientLinks.find((l) => l.status === 'active');
   const activeSlotMeta = mealSlotConfigs.find((s) => s.id === slot);
+  const portionOptions = activeBarcodeFood ? buildPortionOptions(activeBarcodeFood) : [];
+  const scaledActive =
+    activeBarcodeFood && selectedPortionGrams > 0
+      ? scaleFoodWithServings(activeBarcodeFood, selectedPortionGrams, portionServings)
+      : null;
 
   const handleLookup = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -634,10 +691,10 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
     food: Pick<
       FoodItem,
       'name' | 'brand' | 'servingLabel' | 'servingGrams' | 'calories' | 'protein' | 'carbs' | 'fat' | 'per100g' | 'householdMeasures' | 'barcode' | 'verified'
-    > & { id?: string; isEstimate?: boolean },
+    > & { id?: string; isEstimate?: boolean; fiber?: number },
     shouldSaveCustom = false
   ) => {
-    if (!firebaseUser) return;
+    if (!firebaseUser || saving) return;
     setSaving(true);
     try {
       let matchedFoodId = food.id;
@@ -652,6 +709,7 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
           protein: food.protein,
           carbs: food.carbs,
           fat: food.fat,
+          fiber: food.fiber,
           per100g: food.per100g,
           householdMeasures: food.householdMeasures,
           category: 'Packaged',
@@ -671,16 +729,27 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
         mealTime: activeSlotMeta?.timeLabel,
         foodName: food.name,
         servingLabel: food.servingLabel,
+        grams: food.servingGrams,
         quantity: 1,
         calories: food.calories,
         protein: food.protein,
         carbs: food.carbs,
         fat: food.fat,
+        ...(food.fiber !== undefined ? { fiber: food.fiber } : {}),
         source: 'barcode',
         status: 'logged',
         ...(matchedFoodId ? { matchedFoodId } : {}),
         isEstimate: isEst,
+        clientRequestId: makeClientRequestId('barcode'),
       });
+      if (matchedFoodId && !matchedFoodId.startsWith('off-')) {
+        recordFoodRecentUsage({
+          userId: firebaseUser.uid,
+          foodId: matchedFoodId,
+          lastPortionLabel: food.servingLabel,
+          lastGrams: food.servingGrams,
+        }).catch(() => {});
+      }
       showToast(`Logged ${food.name}`, 'success');
       onClose();
     } catch {
@@ -755,68 +824,115 @@ export const BarcodeScannerModal: React.FC<{ open: boolean; onClose: () => void 
           </select>
         </form>
 
-        {localMatched ? (
-          <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex items-center justify-between gap-2">
+        {activeBarcodeFood && scaledActive ? (
+          <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex flex-col gap-2.5">
             <div>
               <div className="flex items-center gap-1.5 flex-wrap">
-                <p className="font-semibold text-body-md">{localMatched.name}</p>
+                {!localMatched && offProduct && (
+                  <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
+                    {offProduct.brand}
+                  </span>
+                )}
                 <span
                   className={`px-1.5 py-0.5 rounded-sm text-label-sm font-semibold ${
-                    localMatched.verified
+                    activeBarcodeFood.verified
                       ? 'bg-light-success/15 dark:bg-dark-success/15 text-light-success dark:text-dark-success'
                       : 'bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning'
                   }`}
                 >
-                  {localMatched.verified ? 'Verified' : 'Estimate-quality'}
+                  {activeBarcodeFood.verified ? 'Verified' : 'Estimate-quality'}
                 </span>
               </div>
-              <p className="text-label-md text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                {localMatched.servingLabel} · {localMatched.calories} kcal · P {localMatched.protein}g
+              <p className="font-semibold text-body-md mt-0.5">{activeBarcodeFood.name}</p>
+              <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
+                {scaledActive.grams} g · {scaledActive.calories} kcal · P {scaledActive.protein}g · C {scaledActive.carbs}g · F {scaledActive.fat}g
               </p>
             </div>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleLogFood(localMatched, false)}
-              className="px-3 py-2 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
-            >
-              Log
-            </button>
-          </div>
-        ) : offProduct ? (
-          <div className="rounded-md bg-light-surface-raised dark:bg-dark-surface-raised border border-light-primary dark:border-dark-primary p-3 flex flex-col gap-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-label-sm uppercase tracking-wider text-light-primary-text dark:text-dark-primary-text">
-                    Open Food Facts · {offProduct.brand}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-sm bg-light-warning/15 dark:bg-dark-warning/15 text-light-warning dark:text-dark-warning text-label-sm font-semibold">
-                    Estimate-quality
-                  </span>
-                </div>
-                <p className="font-semibold text-body-md">{offProduct.name}</p>
-                <p className="text-label-sm text-light-text-secondary dark:text-dark-text-secondary tabular-nums">
-                  {offProduct.servingLabel} · {offProduct.calories} kcal · P {offProduct.protein}g · C {offProduct.carbs}g · F {offProduct.fat}g
-                </p>
+
+            {portionOptions.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {portionOptions.slice(0, 5).map((opt) => {
+                  const selected = selectedPortionGrams === opt.grams && selectedPortionLabel === opt.label;
+                  return (
+                    <button
+                      key={`${opt.label}_${opt.grams}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPortionGrams(opt.grams);
+                        setSelectedPortionLabel(opt.label);
+                        setPortionServings(1);
+                      }}
+                      className={`px-2 py-1 rounded-sm text-[11px] border ${
+                        selected
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent font-semibold'
+                          : 'bg-light-surface dark:bg-dark-surface border-light-border dark:border-dark-border'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 text-label-sm">
+              <span>Servings:</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPortionServings((s) => Math.max(0.5, Number((s - 0.5).toFixed(2))))}
+                  className="w-7 h-7 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border"
+                >
+                  -
+                </button>
+                <span className="tabular-nums font-semibold">{portionServings}×</span>
+                <button
+                  type="button"
+                  onClick={() => setPortionServings((s) => Math.min(8, Number((s + 0.5).toFixed(2))))}
+                  className="w-7 h-7 rounded-sm bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border"
+                >
+                  +
+                </button>
               </div>
             </div>
-            <label className="flex items-center gap-2 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
-              <input
-                type="checkbox"
-                checked={saveToMyFoods}
-                onChange={(e) => setSaveToMyFoods(e.target.checked)}
-                className="accent-light-primary dark:accent-dark-primary"
-              />
-              <span>Save product to My Foods</span>
-            </label>
+
+            {!localMatched && (
+              <label className="flex items-center gap-2 text-label-sm text-light-text-secondary dark:text-dark-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={saveToMyFoods}
+                  onChange={(e) => setSaveToMyFoods(e.target.checked)}
+                  className="accent-light-primary dark:accent-dark-primary"
+                />
+                <span>Save product to My Foods</span>
+              </label>
+            )}
+
             <button
               type="button"
               disabled={saving}
-              onClick={() => handleLogFood({ ...offProduct, id: `off-${offProduct.barcode}`, verified: false, isEstimate: true }, saveToMyFoods)}
+              onClick={() =>
+                handleLogFood(
+                  {
+                    ...activeBarcodeFood,
+                    servingLabel:
+                      portionServings === 1
+                        ? selectedPortionLabel || activeBarcodeFood.servingLabel
+                        : `${portionServings} × ${selectedPortionLabel || activeBarcodeFood.servingLabel}`,
+                    servingGrams: scaledActive.grams,
+                    calories: scaledActive.calories,
+                    protein: scaledActive.protein,
+                    carbs: scaledActive.carbs,
+                    fat: scaledActive.fat,
+                    fiber: scaledActive.fiber,
+                    isEstimate: !activeBarcodeFood.verified,
+                  },
+                  !localMatched && saveToMyFoods
+                )
+              }
               className="min-h-[40px] rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-label-md font-semibold"
             >
-              {saving ? 'Logging...' : 'Log product'}
+              {saving ? 'Logging...' : `Log (${scaledActive.calories} kcal)`}
             </button>
           </div>
         ) : showManual ? (

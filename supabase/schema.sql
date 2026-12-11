@@ -4,6 +4,7 @@
 -- ============================================================================
 
 create extension if not exists pgcrypto;
+create extension if not exists pg_trgm;
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -210,6 +211,14 @@ create table if not exists public.foods (
   category text,
   barcode text,
   is_favorite boolean default false,
+  description text,
+  source text default 'Calothrix Curated',
+  source_code text,
+  quality_status text not null default 'verified',
+  default_unit text,
+  scientific_name text,
+  micronutrients jsonb not null default '{}'::jsonb,
+  deleted_at timestamptz,
   extra jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -274,6 +283,8 @@ create table if not exists public.meal_logs (
   status text not null default 'logged',
   is_estimate boolean default false,
   matched_food_id text,
+  grams double precision,
+  client_request_id text,
   replaced_planned_food text,
   photo_url text,
   coach_note text,
@@ -332,6 +343,11 @@ create table if not exists public.recipes (
   youtube_url text,
   tags jsonb default '[]'::jsonb,
   is_public boolean not null default false,
+  yield_factor double precision not null default 1.0,
+  retention_mode text default 'standard',
+  cooked_total_grams double precision,
+  fiber double precision,
+  is_estimated_nutrition boolean not null default true,
   extra jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -675,6 +691,117 @@ create table if not exists public.weekly_adaptation_jobs (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.food_sources (
+  code text primary key,
+  name text not null,
+  description text default '',
+  priority integer not null default 10,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.food_nutrients (
+  food_id text primary key references public.foods(id) on delete cascade,
+  calcium_mg double precision,
+  iron_mg double precision,
+  zinc_mg double precision,
+  sodium_mg double precision,
+  potassium_mg double precision,
+  magnesium_mg double precision,
+  vitamin_a_ug double precision,
+  vitamin_c_mg double precision,
+  vitamin_d_ug double precision,
+  folate_ug double precision,
+  free_sugar_g double precision,
+  saturated_fat_g double precision,
+  cholesterol_mg double precision,
+  extra jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.food_aliases (
+  id text primary key,
+  food_id text not null references public.foods(id) on delete cascade,
+  alias text not null,
+  language_hint text,
+  source text not null default 'dataset',
+  usage_count integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.food_portions (
+  id text primary key,
+  food_id text not null references public.foods(id) on delete cascade,
+  label text not null,
+  grams double precision not null,
+  is_default boolean not null default false,
+  density_g_per_ml double precision,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.food_versions (
+  id text primary key,
+  food_id text not null references public.foods(id) on delete cascade,
+  version_num integer not null default 1,
+  snapshot jsonb not null default '{}'::jsonb,
+  changed_by text,
+  reason text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.barcode_products (
+  barcode text primary key,
+  food_id text references public.foods(id) on delete set null,
+  name text not null,
+  brand text default '',
+  serving_label text not null default '100 g',
+  serving_grams double precision not null default 100,
+  calories double precision not null default 0,
+  protein double precision not null default 0,
+  carbs double precision not null default 0,
+  fat double precision not null default 0,
+  fiber double precision,
+  per_100g jsonb,
+  source text not null default 'openfoodfacts',
+  quality_status text not null default 'pending_validation',
+  raw_payload jsonb,
+  fetched_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.food_favorites (
+  id text primary key,
+  user_id text not null,
+  food_id text not null,
+  preferred_portion_label text,
+  preferred_grams double precision,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.food_recents (
+  id text primary key,
+  user_id text not null,
+  food_id text not null,
+  last_portion_label text,
+  last_grams double precision,
+  use_count integer not null default 1,
+  last_used_at timestamptz not null default now()
+);
+
+create table if not exists public.food_search_analytics (
+  id text primary key,
+  user_id text,
+  raw_query text not null,
+  normalized_query text not null,
+  resolved_food_id text,
+  resolution_layer text,
+  confidence double precision,
+  was_ai_fallback boolean not null default false,
+  confirmed_by_user boolean not null default false,
+  latency_ms integer,
+  created_at timestamptz not null default now()
+);
+
 -- ============================================================================
 -- 2. Indexes
 -- ============================================================================
@@ -686,9 +813,18 @@ create index if not exists idx_trainer_links_client on public.trainer_links (cli
 create index if not exists idx_trainer_notes_pair on public.trainer_notes (trainer_id, client_id);
 create index if not exists idx_pending_invites_trainer on public.pending_invites (trainer_id, status);
 create index if not exists idx_foods_owner_verified on public.foods (owner_id, verified);
+create index if not exists idx_foods_owner_category on public.foods (owner_id, category);
 create index if not exists idx_foods_barcode on public.foods (barcode) where barcode is not null;
+create index if not exists idx_foods_name_trgm on public.foods using gin (name gin_trgm_ops);
+create index if not exists idx_food_aliases_food_id on public.food_aliases (food_id);
+create index if not exists idx_food_aliases_alias_trgm on public.food_aliases using gin (alias gin_trgm_ops);
+create index if not exists idx_food_portions_food_id on public.food_portions (food_id);
+create unique index if not exists idx_food_favorites_user_food on public.food_favorites (user_id, food_id);
+create unique index if not exists idx_food_recents_user_food on public.food_recents (user_id, food_id);
+create index if not exists idx_food_search_analytics_user on public.food_search_analytics (user_id, created_at desc);
 create index if not exists idx_exercises_owner_verified on public.exercises (owner_id, verification_status);
 create index if not exists idx_meal_logs_user_date on public.meal_logs (user_id, log_date desc);
+create unique index if not exists idx_meal_logs_client_request_uid on public.meal_logs (user_id, client_request_id) where client_request_id is not null;
 create index if not exists idx_saved_meals_user on public.saved_meals (user_id);
 create index if not exists idx_water_logs_user_date on public.water_logs (user_id, log_date desc);
 create index if not exists idx_recipes_owner on public.recipes (owner_id);
@@ -850,7 +986,9 @@ begin
   foreach tbl in array array[
     'admins', 'users', 'user_private_info', 'app_config', 'trainer_codes',
     'invite_previews', 'trainer_links', 'trainer_notes', 'pending_invites',
-    'foods', 'exercises', 'meal_logs', 'saved_meals', 'water_logs', 'recipes',
+    'foods', 'food_sources', 'food_nutrients', 'food_aliases', 'food_portions',
+    'food_versions', 'barcode_products', 'food_favorites', 'food_recents',
+    'food_search_analytics', 'exercises', 'meal_logs', 'saved_meals', 'water_logs', 'recipes',
     'recipe_bookmarks', 'workout_plans', 'diet_plans', 'workout_sessions',
     'progress_logs', 'weekly_check_ins', 'daily_adherence', 'media',
     'chat_threads', 'chat_messages', 'notifications', 'notification_rate_limits',
@@ -945,9 +1083,10 @@ create policy "pending_invites_write" on public.pending_invites for all
 drop policy if exists "foods_select" on public.foods;
 create policy "foods_select" on public.foods for select
   using (
-    auth.uid() is not null and (
+    deleted_at is null and auth.uid() is not null and (
       owner_id = auth.uid()::text
       or verified = true
+      or (owner_id = 'system' and quality_status in ('verified', 'needs_review'))
       or public.is_admin()
     )
   );
@@ -955,6 +1094,37 @@ drop policy if exists "foods_write" on public.foods;
 create policy "foods_write" on public.foods for all
   using (owner_id = auth.uid()::text or public.is_admin())
   with check (owner_id = auth.uid()::text or public.is_admin());
+
+drop policy if exists "food_sources_read" on public.food_sources;
+create policy "food_sources_read" on public.food_sources for select
+  using (auth.uid() is not null);
+drop policy if exists "food_nutrients_read" on public.food_nutrients;
+create policy "food_nutrients_read" on public.food_nutrients for select
+  using (auth.uid() is not null);
+drop policy if exists "food_aliases_read" on public.food_aliases;
+create policy "food_aliases_read" on public.food_aliases for select
+  using (auth.uid() is not null);
+drop policy if exists "food_portions_read" on public.food_portions;
+create policy "food_portions_read" on public.food_portions for select
+  using (auth.uid() is not null);
+drop policy if exists "food_versions_admin_read" on public.food_versions;
+create policy "food_versions_admin_read" on public.food_versions for select
+  using (public.is_admin());
+drop policy if exists "barcode_products_read" on public.barcode_products;
+create policy "barcode_products_read" on public.barcode_products for select
+  using (auth.uid() is not null);
+drop policy if exists "food_favorites_owner" on public.food_favorites;
+create policy "food_favorites_owner" on public.food_favorites for all
+  using (auth.uid()::text = user_id)
+  with check (auth.uid()::text = user_id);
+drop policy if exists "food_recents_owner" on public.food_recents;
+create policy "food_recents_owner" on public.food_recents for all
+  using (auth.uid()::text = user_id)
+  with check (auth.uid()::text = user_id);
+drop policy if exists "food_search_analytics_owner" on public.food_search_analytics;
+create policy "food_search_analytics_owner" on public.food_search_analytics for all
+  using (auth.uid()::text = user_id or public.is_admin())
+  with check (auth.uid()::text = user_id);
 
 drop policy if exists "exercises_select" on public.exercises;
 create policy "exercises_select" on public.exercises for select

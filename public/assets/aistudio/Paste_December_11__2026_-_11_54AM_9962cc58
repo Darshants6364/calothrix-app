@@ -1,0 +1,1316 @@
+# CALOTHRIX — COMPLETE MOBILE FOOD INTELLIGENCE, NUTRITION DATABASE & AI TRACKING ENGINE
+
+## ROLE
+
+Act as a Senior Mobile Application Architect, React Native / Expo Engineer, Backend Engineer, Database Architect, AI/ML Integration Engineer, and Product UX Designer.
+
+You are working on my existing Calothrix mobile application.
+
+Your task is to integrate a complete, production-ready Food Intelligence and Nutrition Tracking System into the existing mobile application.
+
+This is not a new project. Do not create a separate application, replace the existing architecture unnecessarily, or build a website-style interface inside the mobile app.
+
+First inspect my existing GitHub repository, Expo project, current screens, navigation, backend, Supabase schema, authentication, state management, API integrations, and existing nutrition tracking functionality.
+
+Understand the existing implementation before modifying anything.
+
+Preserve existing working functionality and integrate the new system into the current application.
+
+---
+
+# 1. PRIMARY OBJECTIVE
+
+Build Calothrix's central food intelligence engine.
+
+The system must allow users to:
+
+1. Search any food quickly.
+2. Search Indian and international foods.
+3. Search foods using English, Hindi, Kannada, and other Indian regional languages.
+4. Search using transliterated regional spellings.
+5. Identify food through AI photo scanning.
+6. Identify food through voice input.
+7. Enter food descriptions using natural language.
+8. Scan product barcodes.
+9. Scan nutrition labels using OCR and AI.
+10. Create custom foods.
+11. Create homemade recipes using multiple ingredients.
+12. Select household portions such as katori, roti, cup, bowl, piece, tablespoon, and serving.
+13. Add food directly to breakfast, lunch, dinner, or snacks.
+14. Track calories, protein, carbohydrates, fat, fibre, and other nutrients.
+15. Save favourite foods and access recently logged foods.
+16. Maintain a reliable, searchable master nutrition database.
+
+The entire experience must be optimized for mobile.
+
+The user should be able to open the app, search a food, select its quantity, and log it within a few seconds.
+
+**Core philosophy: Fast database-first search, AI-assisted food understanding, verified nutrition values, and effortless mobile logging.**
+
+# 2. FIRST: AUDIT THE EXISTING PROJECT
+
+Before writing code:
+
+- Inspect the entire Expo application.
+- Identify whether it uses Expo Router or React Navigation.
+- Inspect the existing dashboard, food diary, meal logging, nutrition calculations, and food search.
+- Identify the current Supabase database tables, relationships, indexes, RLS policies, and authentication.
+- Inspect all existing API endpoints and backend services.
+- Identify current AI providers and their API integrations.
+- Inspect existing barcode, camera, microphone, and image-upload functionality.
+- Identify existing custom food, recipe, favourite, and recent-food implementations.
+- Identify existing caching and offline functionality.
+- Check existing UI components, design tokens, fonts, and themes.
+
+Create an implementation report identifying:
+
+1. What already exists.
+2. What is incomplete.
+3. What needs modification.
+4. What can be reused.
+5. What needs to be created.
+6. Potential breaking changes.
+
+Do not duplicate existing functionality.
+
+Do not replace working code just to introduce a different architecture.
+
+After the audit, implement the features in phases.
+
+# 3. FOOD DATABASE — CALOTHRIX MASTER FOOD CATALOG
+
+The database is the backbone of Calothrix.
+
+I will attach multiple food datasets, including Indian food composition tables, cooked-food datasets, international food datasets, regional food collections, and supplementary nutrition catalogs.
+
+Inspect all attached datasets before designing the final database.
+
+Do not blindly import CSV or JSON files into production.
+
+First clean, normalize, reconcile, validate, and deduplicate the records.
+
+## 3.1 Supported food sources
+
+Integrate the available datasets from:
+
+- ICMR-NIN Indian Food Composition Tables (IFCT 2017).
+- INDB Indian cooked foods and prepared dishes.
+- Curated Calothrix food defaults.
+- Karnataka and regional Indian food expansions.
+- UK CoFID.
+- USDA FoodData Central.
+- Open Food Facts.
+- Additional datasets supplied with this project.
+
+Maintain source attribution and traceability for each food.
+
+Prioritize authoritative Indian nutrition data for Indian ingredients and dishes.
+
+Use international reference datasets for appropriate international foods and missing nutrient information.
+
+Never silently substitute nutrition values from unrelated foods.
+
+## 3.2 Standardized nutrition structure
+
+Every reference food should have standardized nutrition values per 100 grams.
+
+Core nutrients:
+
+- Calories (kcal).
+- Protein (g).
+- Carbohydrates (g).
+- Total fat (g).
+- Dietary fibre (g).
+
+Optional nutrients:
+
+- Total sugar.
+- Added sugar.
+- Saturated fat.
+- Trans fat.
+- Cholesterol.
+- Sodium.
+- Potassium.
+- Calcium.
+- Iron.
+- Magnesium.
+- Zinc.
+- Vitamin A.
+- Vitamin C.
+- Vitamin D.
+- Vitamin B12.
+- Other available micronutrients.
+
+Each food should contain:
+
+- Unique food ID.
+- Canonical food name.
+- Display name.
+- Alternate names.
+- Regional names.
+- English transliterations.
+- Food category.
+- Food type.
+- Raw/cooked/prepared classification.
+- Nutrition values per 100g.
+- Source dataset.
+- Source reference ID.
+- Data quality status.
+- Searchability status.
+- Last updated timestamp.
+
+Maintain clear distinctions between:
+
+- Raw ingredients.
+- Cooked ingredients.
+- Prepared dishes.
+- Packaged products.
+- Homemade recipes.
+- Restaurant foods.
+- User-created custom foods.
+
+For example, plain dosa, masala dosa, ragi dosa, and set dosa must remain distinguishable.
+
+Do not merge foods merely because their names are similar.
+
+## 3.3 Data validation and quality control
+
+Create a robust food validation engine.
+
+Identify:
+
+- Missing nutrient values.
+- Blank values.
+- N/A and invalid entries.
+- Duplicate records.
+- Implausible calorie values.
+- Unit inconsistencies.
+- Incorrect serving weights.
+- Raw versus cooked food confusion.
+- Energy inconsistencies.
+
+Use an appropriate energy validation calculation:
+
+Calories approximately equal:
+
+Protein × 4 + available carbohydrates × 4 + fat × 9 + dietary fibre × 2.
+
+Account for the fact that different reference datasets may use different carbohydrate and fibre conventions.
+
+Do not automatically reject foods simply because their reported energy differs slightly from the estimated calculation.
+
+Introduce data statuses:
+
+- Verified.
+- Pending validation.
+- Needs review.
+- Rejected.
+- User generated.
+
+Foods with unreliable or incomplete essential nutrition information should not appear as verified foods in search.
+
+Maintain an admin-quality review mechanism for questionable records.
+
+## 3.4 Supabase database architecture
+
+Design or extend the existing Supabase database with appropriate normalized tables.
+
+Suggested logical structure:
+
+- foods
+- food_nutrients
+- food_aliases
+- food_portions
+- food_sources
+- food_versions
+- barcode_products
+- custom_foods
+- recipes
+- recipe_ingredients
+- food_favorites
+- food_recents
+- food_entries
+- food_search_analytics
+
+These are suggested structures, not instructions to create duplicate tables if equivalent tables already exist.
+
+Use:
+
+- UUID primary keys.
+- Foreign key constraints.
+- Appropriate indexes.
+- Unique constraints.
+- Row Level Security.
+- User ownership policies.
+- Efficient database queries.
+- Migration scripts.
+- Versioning and source traceability.
+
+Keep the global reference catalog separate from user-specific foods and diary records.
+
+Global reference food data should be readable according to the application's access model.
+
+User-created foods, recipes, favourites, and diary records must remain isolated by authenticated user.
+
+Implement proper database migrations instead of making uncontrolled schema changes.
+
+# 4. MOBILE-FIRST FOOD SEARCH ENGINE
+
+This is one of the most important features.
+
+The food search must be extremely fast and intuitive.
+
+Do not create a traditional website search experience.
+
+Design it specifically for a mobile application.
+
+## 4.1 Search interface
+
+When the user taps "Add Food":
+
+Open a dedicated, mobile-optimized food search interface.
+
+The search screen should contain:
+
+- Search input at the top.
+- Back navigation.
+- Camera scan shortcut.
+- Barcode scanner shortcut.
+- Voice search shortcut.
+- Clear search button.
+- Recent foods.
+- Favourite foods.
+- Frequently used foods.
+- Meal category selection where appropriate.
+
+When the search screen opens, focus the input automatically where appropriate.
+
+Show the mobile keyboard smoothly.
+
+Do not allow the keyboard to cover the search results or selected food details.
+
+Use appropriate keyboard handling for both Android and iOS.
+
+Implement:
+
+- KeyboardAvoidingView or the appropriate Expo-compatible alternative.
+- Safe area handling.
+- Scrollable search results.
+- Stable input focus.
+- Proper keyboard dismissal.
+- Smooth bottom-sheet behaviour.
+- No unnecessary screen re-renders.
+- No keyboard flickering.
+- No input lag.
+
+Do not dismiss the keyboard after every search result update.
+
+The user should be able to search multiple foods continuously.
+
+## 4.2 Search performance
+
+Implement a database-first, latency-bounded search architecture.
+
+Recommended waterfall:
+
+Tier 1: Local indexed catalog and Supabase master database.
+
+Tier 2: External food APIs only when no suitable local result exists.
+
+Tier 3: AI-assisted regional language, spelling, and transliteration resolution.
+
+Use:
+
+- Debounced search.
+- Query normalization.
+- In-memory indexing where appropriate.
+- Supabase indexes.
+- Search result caching.
+- Pagination.
+- Request cancellation.
+- Stale-request protection.
+- Duplicate request prevention.
+- Network-aware fallback.
+- Circuit breakers for external services.
+
+Do not query external APIs for every keystroke.
+
+Do not call AI for every search query.
+
+AI should be invoked only when deterministic search cannot resolve the query.
+
+Prioritize instant local search and progressively load additional results.
+
+Target performance:
+
+- Local indexed search: ideally under 50 ms.
+- Cached search: ideally under 100 ms.
+- Database search: ideally under 200 ms under normal conditions.
+- External API and AI fallbacks should never block the initial search interface.
+
+These are engineering targets, not guarantees. Measure actual performance on real devices and production infrastructure.
+
+## 4.3 Search intelligence
+
+Implement:
+
+- Exact matching.
+- Prefix matching.
+- Partial matching.
+- Fuzzy matching.
+- Typo correction.
+- Regional alias matching.
+- Transliteration.
+- Food family matching.
+- Category matching.
+- Synonym matching.
+- Modifier protection.
+
+Examples:
+
+Searching "curd" should recognize "yogurt" and "mosaru" where appropriate.
+
+Searching "paneer" should also recognize common spelling variations such as "panir".
+
+Searching "akki rotti" should recognize its Kannada and English variations.
+
+Searching "ragi mudde" should identify the correct regional food.
+
+Searching "masala dosa" must not incorrectly return plain dosa as an exact match.
+
+Results should be grouped logically:
+
+1. Basic ingredients.
+2. Cooked foods.
+3. Prepared dishes.
+4. Packaged products.
+5. Custom foods.
+6. Recipes.
+
+Display the best matching results first.
+
+Do not overload the user with too many similar results.
+
+# 5. MULTILINGUAL FOOD SEARCH — INDIAN LANGUAGES
+
+Calothrix must work for people who do not know English food names.
+
+Build multilingual food understanding into the search architecture.
+
+Initially prioritize:
+
+- English.
+- Kannada.
+- Hindi.
+- Tamil.
+- Telugu.
+- Malayalam.
+- Marathi.
+- Bengali.
+
+Keep the architecture extensible to additional languages.
+
+Examples:
+
+Kannada:
+- ಅಕ್ಕಿ ರೊಟ್ಟಿ
+- ರಾಗಿ ಮುದ್ದೆ
+- ಮೊಸರು
+- ಬೇಳೆ ಸಾರು
+
+Hindi:
+- रोटी
+- दाल
+- चावल
+- पनीर
+- दही
+- पराठा
+
+English:
+- Rice roti.
+- Ragi ball.
+- Curd.
+- Lentil curry.
+- Flatbread.
+
+The system should understand:
+
+- Native scripts.
+- English transliterations.
+- Common spelling mistakes.
+- Regional pronunciations.
+- Alternative food names.
+- Local dish variations.
+
+Examples:
+
+"Ragi mudde", "ರಾಗಿ ಮುದ್ದೆ", and common spelling variations should resolve to the same appropriate verified food.
+
+"दही", "Dahi", "Curd", and "Mosaru" should return appropriate matching foods.
+
+Use a combination of:
+
+1. Curated multilingual aliases.
+2. Language-specific normalization.
+3. Transliteration libraries where appropriate.
+4. Search indexes.
+5. AI-assisted query interpretation as a last resort.
+
+IMPORTANT:
+
+AI should understand the user's language and identify the intended food, but nutrition values must come from the verified database whenever possible.
+
+Never let AI invent nutritional values simply because the food was searched in Hindi or Kannada.
+
+If the food cannot be confidently identified, ask the user to clarify.
+
+# 6. FOOD DETAILS AND ONE-TAP NUTRITION LOGGING
+
+When a user selects a food, open a simple mobile food-details interface.
+
+Show:
+
+- Food name.
+- Food image or category icon where available.
+- Calories.
+- Protein.
+- Carbohydrates.
+- Fat.
+- Fibre.
+- Additional nutrients when available.
+- Food source or verification status where useful.
+
+Allow the user to change the serving quantity.
+
+Portion options:
+
+- 100 g.
+- 50 g.
+- 1 piece.
+- 1 roti.
+- 1 katori.
+- 1 bowl.
+- 1 cup.
+- 1 tablespoon.
+- 1 teaspoon.
+- Custom grams.
+- Custom serving.
+
+Automatically calculate nutrition based on the selected quantity.
+
+For example:
+
+100 g of a food contains 200 kcal.
+
+Selecting 150 g should calculate 300 kcal.
+
+Allow users to:
+
+- Select breakfast.
+- Select lunch.
+- Select dinner.
+- Select snacks.
+- Select another meal category.
+- Change date where appropriate.
+- Add notes if required.
+
+Provide a prominent "Add to Diary" action.
+
+After logging, show a lightweight confirmation and update the daily nutrition dashboard immediately.
+
+Avoid unnecessary navigation and multiple confirmation screens.
+
+Remember the user's last-used serving size for each food.
+
+# 7. AI FOOD SCANNING — PHOTO, VOICE AND TEXT
+
+Build a unified AI meal-analysis system.
+
+All AI requests must go through the secure backend.
+
+Never expose provider API keys inside the mobile application.
+
+Suggested endpoint:
+
+POST /api/ai/analyze-meal
+
+Support three modes.
+
+## 7.1 Photo food recognition
+
+The user can take a photo or upload an image.
+
+AI should:
+
+1. Identify visible food items.
+2. Recognize multiple foods on one plate.
+3. Estimate the likely dish.
+4. Estimate portion sizes and weights.
+5. Identify ingredients where reasonably possible.
+6. Retrieve matching verified foods from the master catalog.
+7. Calculate estimated nutrition.
+8. Return structured JSON.
+
+Example:
+
+User uploads a picture containing rice, dal, vegetable curry, and curd.
+
+The system should identify each item separately instead of treating the entire plate as one food.
+
+Show the results as editable food cards.
+
+Allow the user to:
+
+- Correct the food name.
+- Adjust the estimated quantity.
+- Replace an incorrect food.
+- Add or remove ingredients.
+- Review calories and macros.
+- Confirm and add everything to the diary.
+
+Do not automatically log uncertain AI predictions without user confirmation.
+
+Clearly communicate that photo-based portion and nutrition estimates are approximate.
+
+## 7.2 Voice food logging
+
+Allow users to describe their meals naturally.
+
+Examples:
+
+"I ate two idlis, one bowl of sambar and a cup of coffee."
+
+"ನಾನು ಎರಡು ರಾಗಿ ಮುದ್ದೆ ಮತ್ತು ಒಂದು ಬೌಲ್ ಸಾಂಬಾರ್ ತಿಂದೆ."
+
+"मैंने दो रोटी और एक कटोरी दाल खाई।"
+
+The system should:
+
+1. Convert speech to text.
+2. Detect the language.
+3. Identify individual foods.
+4. Extract quantities.
+5. Map the foods to the master database.
+6. Estimate nutrition using database values.
+7. Present editable results.
+8. Allow one-tap logging.
+
+Support Kannada, Hindi, and other available languages.
+
+If transcription confidence is low, allow the user to edit the recognized text.
+
+## 7.3 Text-based natural language food logging
+
+Users should be able to enter sentences rather than searching each food individually.
+
+Examples:
+
+- 2 chapatis and 1 bowl dal.
+- 150 grams grilled chicken.
+- One plate vegetable pulao.
+- 3 boiled eggs.
+- 1 glass buttermilk.
+
+AI should extract:
+
+- Food names.
+- Quantities.
+- Units.
+- Preparation methods.
+- Meal context when available.
+
+Resolve these foods against the database.
+
+Do not fabricate verified nutrition records.
+
+When a food is unavailable, clearly mark it as estimated or ask the user to create a custom food.
+
+## 7.4 AI provider architecture
+
+Preserve existing provider integrations wherever possible.
+
+Use a configurable provider failover architecture:
+
+Primary: Groq.
+
+Backup: OpenRouter.
+
+Tertiary: Google Gemini.
+
+Provider selection should depend on endpoint requirements and actual model capabilities.
+
+Use appropriate models for:
+
+- Vision.
+- Audio transcription.
+- Multilingual understanding.
+- Structured text extraction.
+- Nutrition label OCR.
+- Meal analysis.
+
+Implement:
+
+- Timeouts.
+- Retry policies.
+- Rate-limit handling.
+- Provider health monitoring.
+- JSON schema validation.
+- Response parsing.
+- Error handling.
+- Usage quotas.
+- Logging without exposing sensitive information.
+
+Do not call every provider simultaneously for normal requests.
+
+Use automatic failover when the primary provider fails.
+
+Keep model names configurable through environment variables.
+
+AI-generated food descriptions and quantities must remain separate from verified database nutrition.
+
+# 8. BARCODE SCANNING
+
+Implement a smooth native mobile barcode scanning experience.
+
+The user should be able to tap a barcode icon and immediately open the camera scanner.
+
+Support:
+
+- EAN-13.
+- EAN-8.
+- UPC-A.
+- UPC-E.
+- Code 128.
+- Code 39.
+- ITF.
+- QR where relevant.
+
+Use Expo-compatible scanning libraries and camera APIs.
+
+Inspect the existing Expo SDK and dependency versions before selecting packages.
+
+Do not introduce incompatible native modules.
+
+## Barcode lookup pipeline
+
+Stage 1: Local food and product database.
+
+Stage 2: Supabase barcode_products cache.
+
+Stage 3: Open Food Facts API.
+
+Stage 4: Alternative external product lookup if appropriate.
+
+Normalize UPC-A and EAN-13 formats where applicable.
+
+Prioritize Indian products and Indian GS1 barcode lookups when relevant.
+
+For a found product, show:
+
+- Product name.
+- Brand.
+- Barcode.
+- Product image where available.
+- Serving size.
+- Calories.
+- Protein.
+- Carbohydrates.
+- Fat.
+- Fibre.
+- Sugar.
+- Sodium.
+- Ingredient list where available.
+
+Use the actual product nutrition label when available.
+
+If the product exists but nutrition information is incomplete, clearly identify the missing fields.
+
+If the barcode is not found, offer:
+
+1. Scan Nutrition Label.
+2. Take a Product Photo.
+3. Enter Product Information.
+4. Create Custom Food.
+
+Save successfully resolved barcode products into the appropriate cache to improve subsequent lookup speed.
+
+## Optical scanning and AI fallback
+
+Use native optical barcode decoding as the primary method.
+
+If the barcode cannot be decoded:
+
+- Allow the user to take a photo.
+- Attempt image preprocessing if supported.
+- Use AI vision to read the printed digits underneath the barcode.
+- Validate the extracted barcode.
+- Perform normal product lookup.
+
+Do not ask AI to guess a barcode.
+
+If confidence is insufficient, request another image.
+
+# 9. NUTRITION LABEL SCANNING — OCR AND AI
+
+This feature is especially important for packaged Indian food products.
+
+Allow users to photograph the nutrition facts panel.
+
+AI/OCR should extract:
+
+- Product name.
+- Serving size.
+- Servings per container.
+- Calories.
+- Protein.
+- Total carbohydrates.
+- Total sugars.
+- Added sugars.
+- Total fat.
+- Saturated fat.
+- Trans fat.
+- Fibre.
+- Sodium.
+- Other available micronutrients.
+
+Identify whether the values are provided per 100 g, per 100 ml, or per serving.
+
+Normalize all values to the correct reference basis.
+
+For example:
+
+If the label says 150 kcal per 30 g serving, calculate the equivalent per-100 g value as 500 kcal.
+
+Do not confuse per-serving values with per-100-g values.
+
+Show the extracted information in an editable confirmation screen.
+
+The user must confirm the information before saving it as a custom food or product record.
+
+Keep OCR-derived information marked as user-confirmed or pending verification rather than treating it as an authoritative reference dataset automatically.
+
+# 10. CUSTOM FOOD CREATION
+
+Users must have complete freedom to create their own food entries.
+
+This is an essential feature.
+
+Create a clean mobile interface called "Create Custom Food".
+
+Allow users to enter:
+
+- Food name.
+- Food category.
+- Serving name.
+- Serving weight.
+- Calories.
+- Protein.
+- Carbohydrates.
+- Fat.
+- Fibre.
+- Sugar.
+- Sodium.
+- Other optional nutrients.
+
+Allow two methods:
+
+Method A: Enter nutrition per 100 g.
+
+Method B: Enter nutrition per serving.
+
+Automatically convert between serving-level and 100-g nutrition values when the serving weight is known.
+
+Allow users to:
+
+- Save custom foods.
+- Edit custom foods.
+- Delete custom foods.
+- Add images.
+- Save favourite custom foods.
+- Reuse custom foods in future meals.
+
+Custom foods should appear in search results alongside reference foods, but with a clear "My Food" label.
+
+Never mix user-created food records into the global verified food catalog without an explicit administrative verification process.
+
+# 11. HOMEMADE RECIPE BUILDER
+
+Build a recipe creation system.
+
+Users should be able to create recipes using multiple ingredients.
+
+Example:
+
+Homemade Vegetable Pulao:
+
+- Rice: 100 g.
+- Carrot: 40 g.
+- Beans: 30 g.
+- Peas: 30 g.
+- Oil: 10 g.
+- Other ingredients as required.
+
+The system should:
+
+1. Retrieve ingredient nutrition from the master database.
+2. Calculate total raw ingredient nutrition.
+3. Account for edible portions where data exists.
+4. Support cooking yield and evaporation factors.
+5. Account for nutrient retention where reliable factors exist.
+6. Calculate total recipe nutrition.
+7. Calculate nutrition per serving.
+8. Allow users to define the number of servings.
+9. Save the recipe.
+10. Allow the recipe to be logged directly.
+
+Clearly distinguish estimated recipe nutrition from laboratory-tested values.
+
+Allow recipes to be edited and reused.
+
+# 12. PORTION AND HOUSEHOLD MEASUREMENT ENGINE
+
+Indian food tracking requires household measurements.
+
+Support:
+
+- Katori.
+- Small katori.
+- Large katori.
+- Bowl.
+- Cup.
+- Glass.
+- Roti.
+- Chapati.
+- Dosa.
+- Idli.
+- Piece.
+- Slice.
+- Tablespoon.
+- Teaspoon.
+- Millilitres.
+- Grams.
+
+Do not assume that every katori or bowl has the same weight for every food.
+
+Portion weights must be food-specific whenever possible.
+
+For liquids, support density-based conversions where appropriate.
+
+Let users override the estimated portion weight.
+
+Remember frequently used portions for each user and food.
+
+# 13. FOOD DIARY AND NUTRITION DASHBOARD INTEGRATION
+
+Integrate the food engine with the existing Calothrix calorie and macro tracking system.
+
+Do not create a separate nutrition dashboard.
+
+Every logged food should update the existing daily nutrition totals.
+
+Display:
+
+- Daily calories consumed.
+- Daily calorie target.
+- Remaining calories.
+- Protein consumed.
+- Carbohydrates consumed.
+- Fat consumed.
+- Fibre consumed.
+- Meal-wise food entries.
+- Daily meal summaries.
+
+Ensure that edits and deletions update all nutrition totals correctly.
+
+Prevent duplicate food entries caused by repeated API submissions.
+
+Use optimistic UI updates with rollback or reconciliation if the server request fails.
+
+Support offline food logging with a persistent pending-sync queue.
+
+When the network becomes available, synchronize pending entries safely without creating duplicates.
+
+Maintain proper guest-mode isolation and authenticated-user data separation.
+
+# 14. MOBILE UI/UX — CRITICAL REQUIREMENTS
+
+The application must feel like a polished native mobile nutrition app.
+
+Do not reproduce desktop website layouts.
+
+Do not overload screens with too much information.
+
+Use the existing Calothrix design system and visual identity.
+
+Focus on:
+
+- Clean layouts.
+- Comfortable spacing.
+- Readable typography.
+- Large touch targets.
+- Smooth transitions.
+- Minimal navigation.
+- Bottom sheets where appropriate.
+- Fast feedback.
+- Consistent icons.
+- Proper dark/light theme support if already available.
+
+## Suggested food search experience
+
+When the user taps "Add Food":
+
+1. Open the search interface.
+2. Automatically focus the search field.
+3. Show the keyboard.
+4. Display recent and favourite foods.
+5. Update results while typing.
+6. Display matching foods immediately.
+7. Allow one-tap food selection.
+8. Open portion selection.
+9. Add food to the diary.
+
+Keep camera, barcode, and voice actions accessible without making the search screen cluttered.
+
+## Search result design
+
+Each result should show:
+
+- Food name.
+- Relevant food category.
+- Calories per 100 g or clearly identified serving.
+- Protein information where useful.
+- Verification/source indicator where useful.
+
+Do not show long nutritional tables in every search result.
+
+Keep advanced nutrition information inside the food details screen.
+
+## Interaction quality
+
+Test:
+
+- Android keyboard.
+- iOS keyboard.
+- Keyboard opening and closing.
+- Search field focus.
+- Fast typing.
+- Clearing search.
+- Switching between search and barcode scanner.
+- Opening and closing bottom sheets.
+- Screen rotation where supported.
+- Small screen sizes.
+- Large font accessibility settings.
+- Network interruptions.
+
+No UI freezing.
+
+No keyboard covering the results.
+
+No unnecessary loading screens.
+
+No accidental navigation resets.
+
+# 15. BACKEND API ARCHITECTURE
+
+Reuse existing backend endpoints where appropriate.
+
+Suggested endpoint structure:
+
+Food database:
+- GET /api/foods/search
+- GET /api/foods/:id
+- GET /api/foods/:id/portions
+- GET /api/foods/barcode/:barcode
+
+AI:
+- POST /api/ai/analyze-meal
+- POST /api/ai/scan-label
+- POST /api/foods/read-barcode-image
+- POST /api/ai/food-query-resolve
+
+Custom foods:
+- POST /api/foods/custom
+- PUT /api/foods/custom/:id
+- DELETE /api/foods/custom/:id
+
+Recipes:
+- POST /api/recipes
+- GET /api/recipes
+- PUT /api/recipes/:id
+- DELETE /api/recipes/:id
+
+Food diary:
+- POST /api/food-entries
+- GET /api/food-entries
+- PUT /api/food-entries/:id
+- DELETE /api/food-entries/:id
+
+Favourites and recents:
+- GET /api/foods/favorites
+- POST /api/foods/favorites
+- GET /api/foods/recents
+
+These are logical API suggestions. Adapt them to the existing backend conventions.
+
+Every endpoint must have:
+
+- Input validation.
+- Authentication where required.
+- Authorization.
+- Error handling.
+- Rate limiting where appropriate.
+- Structured responses.
+- Proper status codes.
+- Logging.
+- Duplicate-request protection where needed.
+
+Never expose service-role keys or AI provider keys to the mobile application.
+
+# 16. CACHING AND PERFORMANCE
+
+Performance is essential.
+
+Implement a sensible caching architecture.
+
+Suggested layers:
+
+1. Local in-memory search index.
+2. Persistent local cache.
+3. Supabase master database.
+4. Server-side search cache.
+5. External API caches.
+6. Barcode product cache.
+
+Use appropriate TTLs and invalidation strategies.
+
+Do not let outdated local cache permanently override updated database records.
+
+Cache frequently accessed foods and recent search results.
+
+Preload frequently used reference data only when it makes sense for the application's storage and memory limits.
+
+Avoid downloading the entire global food catalog unnecessarily.
+
+Use paginated results and incremental loading.
+
+Measure:
+
+- Search latency.
+- API latency.
+- AI processing latency.
+- Cache hit ratio.
+- Database query performance.
+- App memory usage.
+- Network payload size.
+- Error rates.
+
+# 17. SECURITY AND DATA RELIABILITY
+
+Implement:
+
+- Supabase JWT authentication.
+- Row Level Security.
+- User ownership validation.
+- Secure backend AI calls.
+- Image MIME validation.
+- File-size limits.
+- Audio file validation.
+- Request rate limits.
+- API quotas.
+- Input sanitization.
+- Safe error messages.
+- Duplicate submission protection.
+
+Do not trust nutrition values supplied by the mobile client when a reference food ID is available.
+
+For reference foods, resolve nutrition from the authoritative server-side record.
+
+For custom foods, validate user-submitted nutrient values.
+
+Do not expose private user food diary information to other accounts.
+
+# 18. TESTING AND VALIDATION
+
+Do not consider the implementation complete merely because the screens render.
+
+Create a complete test plan.
+
+## Food search tests
+
+- English food search.
+- Kannada food search.
+- Hindi food search.
+- Transliteration.
+- Misspellings.
+- Partial names.
+- Exact names.
+- Raw versus cooked food.
+- Similar food modifiers.
+- Regional dishes.
+- Empty search.
+- No-result search.
+- Slow network.
+- Offline search.
+
+## AI tests
+
+- Single-food photo.
+- Multiple-food photo.
+- Indian thali.
+- Voice in English.
+- Voice in Kannada.
+- Voice in Hindi.
+- Natural-language text logging.
+- Incorrect transcription.
+- Unknown foods.
+- AI provider timeout.
+- Provider rate limits.
+- Invalid JSON responses.
+
+## Barcode tests
+
+- Valid Indian barcode.
+- International barcode.
+- UPC-A/EAN-13 normalization.
+- Blurry barcode.
+- Damaged barcode.
+- Unsupported barcode.
+- Product not found.
+- Product with incomplete nutrition information.
+
+## Nutrition label tests
+
+- Per-100-g label.
+- Per-serving label.
+- Per-100-ml label.
+- Missing nutrients.
+- Blurry label.
+- Incorrect OCR values.
+- User editing extracted values.
+
+## Custom food and recipe tests
+
+- Create.
+- Edit.
+- Delete.
+- Save.
+- Reuse.
+- Portion conversion.
+- Recipe calculations.
+- Multiple servings.
+- Offline synchronization.
+
+## Mobile UI tests
+
+- Android.
+- iOS.
+- Keyboard behaviour.
+- Search responsiveness.
+- Bottom sheets.
+- Camera permissions.
+- Microphone permissions.
+- Navigation.
+- Small screens.
+- Accessibility.
+
+Use unit tests, integration tests, and end-to-end tests where appropriate.
+
+Verify actual database records and calculated nutrient values.
+
+# 19. IMPLEMENTATION PHASES
+
+Implement the system in the following order.
+
+Phase 1 — Existing architecture audit and database inspection.
+
+Phase 2 — Food dataset reconciliation, normalization, validation, and Supabase master catalog.
+
+Phase 3 — Mobile food search interface and database-first search engine.
+
+Phase 4 — Multilingual search, regional aliases, transliteration, and fuzzy matching.
+
+Phase 5 — Portion engine and food-details interface.
+
+Phase 6 — Food diary integration and one-tap nutrition logging.
+
+Phase 7 — Custom foods and recipe builder.
+
+Phase 8 — Barcode scanning and product lookup.
+
+Phase 9 — Nutrition label OCR and AI food scanning.
+
+Phase 10 — Multilingual voice and text-based food logging.
+
+Phase 11 — Caching, offline synchronization, security, and performance optimization.
+
+Phase 12 — Complete testing, bug fixing, and production readiness.
+
+Do not sacrifice database correctness for UI speed.
+
+Do not sacrifice mobile usability for adding more features.
+
+# 20. FINAL DELIVERABLES
+
+When implementation is complete, provide:
+
+1. Architecture overview.
+2. Database schema and migration files.
+3. Food dataset reconciliation report.
+4. Number of imported, deduplicated, rejected, and pending-validation foods.
+5. Search engine implementation details.
+6. Supported language and alias coverage.
+7. AI provider configuration.
+8. Barcode scanning implementation.
+9. Nutrition label scanning implementation.
+10. Custom food and recipe implementation.
+11. Updated mobile screens and navigation.
+12. API documentation.
+13. Environment variable documentation.
+14. Security and RLS verification.
+15. Unit and integration test results.
+16. Mobile performance measurements.
+17. Known limitations and remaining work.
+
+For every major implementation, identify the actual files modified or created.
+
+Do not claim a feature is complete unless it has been implemented and tested.
+
+---
+
+# MOST IMPORTANT PRODUCT REQUIREMENTS
+
+These requirements take priority over adding unnecessary complexity:
+
+**1. Search must be extremely fast.**
+
+Users should not wait for AI to search a food that already exists in the database.
+
+**2. Nutrition values must be reliable.**
+
+AI identifies foods. The verified database supplies the nutrition values.
+
+**3. Indian food support must be excellent.**
+
+Kannada, Hindi, regional dishes, household portions, and Indian packaged foods are essential.
+
+**4. Logging must be effortless.**
+
+Searching, selecting a portion, and adding food should require as few interactions as possible.
+
+**5. Customization is essential.**
+
+Users must be able to create their own foods and recipes.
+
+**6. Everything must feel native to mobile.**
+
+The keyboard, search interface, camera, barcode scanner, bottom sheets, navigation, and food diary must work smoothly on Android and iOS.
+
+**7. Preserve the existing Calothrix application.**
+
+Do not rebuild the app from scratch or break existing authentication, dashboard, calorie calculator, progress tracking, or nutrition features.
+
+**8. Build a scalable foundation.**
+
+The food database must support future expansion into more Indian languages, international foods, additional datasets, and new AI providers.
+
+Start by auditing the existing repository and attached datasets. Then provide the implementation plan and begin executing it phase by phase. Do not stop after providing recommendations or mockups. Implement the actual working system, test it, and report the results.

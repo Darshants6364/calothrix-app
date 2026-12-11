@@ -516,6 +516,7 @@ describe('Phase 6 — Trainer AI Copilot', () => {
         },
       },
       deps: {
+        fetchDoc: async () => null,
         executeAi: (async () => {
           throw new Error('use deterministic fallback');
         }) as never,
@@ -598,6 +599,7 @@ describe('Phase 6 — Trainer AI Copilot', () => {
         },
       },
       deps: {
+        fetchDoc: async () => null,
         executeAi: (async () => {
           throw new Error('deterministic fallback');
         }) as never,

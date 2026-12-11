@@ -1,0 +1,6152 @@
+[
+  {
+    "foodId": "in-food-216",
+    "alias": "idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "idly",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "iddli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "steamed idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "plain idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "plain steamed idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "rice idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "soft idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "ಇಡ್ಲಿ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "इडली",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "இட்லி",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-216",
+    "alias": "ఇడ్లీ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "plain dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "sada dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "dose",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "dosai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "crispy dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "ದೋಸೆ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "ಸಾದಾ ದೋಸೆ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "डोसा",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "தோசை",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-221",
+    "alias": "దోశ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "masala dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "masala dose",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "masale dose",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "masala dosai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "aloo dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "ಮಸಾಲೆ ದೋಸೆ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "मसाला डोसा",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-222",
+    "alias": "மசாலா தோசை",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "ragi mudde",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "ragi muddu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "mudde",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "muddu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "finger millet ball",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "ragi ball",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "mudde ragi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "ರಾಗಿ ಮುದ್ದೆ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "ಮುದ್ದೆ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-249",
+    "alias": "रागी मुद्दे",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "curd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "homemade curd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "dahi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "mosaru",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "thayir",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "perugu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "tayir",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "plain curd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "fresh curd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "yogurt",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "yoghurt",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "plain yogurt",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "set curd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "ಮೊಸರು",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "दही",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "தயிர்",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "పెరుగు",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-curd",
+    "alias": "തൈര്",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "poha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "kanda poha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "avalakki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "aval",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "atukulu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "chivda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "pohe",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "onion poha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "flattened rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "beaten rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "ಅವಲಕ್ಕಿ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "पोहा",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-poha",
+    "alias": "अवलक्की",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "steamed rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "cooked rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "white rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "basmati rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "plain rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "anna",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "annam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "bhaat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "chawal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "sadam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "choru",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "ಅನ್ನ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "भात",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "चावल",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "சாதம்",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-rice",
+    "alias": "అన్నం",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "chapati",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "chapathi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "chappati",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "chappathi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "roti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "phulka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "fulka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "whole wheat roti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "whole wheat chapati",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "atta roti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "wheat roti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "tawa roti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "ಚಪಾತಿ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "ರೊಟ್ಟಿ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "रोटी",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "चपाती",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "फुल्का",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "सपाती",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-roti",
+    "alias": "சப்பாத்தி",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "toor dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "tuvar dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "arhar dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "toor dal tadka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "yellow dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "tadka dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "dal fry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "bele saaru",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "tovve",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "paruppu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "pappu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "ತೊಗರಿ ಬೇಳೆ",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "तूर दाल",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "अरहर दाल",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "sys-toor-dal",
+    "alias": "दाल",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a001",
+    "alias": "amaranthus cruentus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a002",
+    "alias": "amaranthus cruentus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a003",
+    "alias": "pennisetum typhoideum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a004",
+    "alias": "hordeum vulgare",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a005",
+    "alias": "sorghum vulgare",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a006",
+    "alias": "zea mays",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a007",
+    "alias": "zea mays",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a008",
+    "alias": "zea mays",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a009",
+    "alias": "chenopodium quinoa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a010",
+    "alias": "eleusine coracana",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a010",
+    "alias": "ragi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a010",
+    "alias": "finger millet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a010",
+    "alias": "nachni",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a010",
+    "alias": "ragi raw",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a011",
+    "alias": "oryza sativa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a011",
+    "alias": "chiwda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a011",
+    "alias": "aval",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a012",
+    "alias": "oryza sativa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a013",
+    "alias": "oryza sativa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a014",
+    "alias": "oryza sativa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a015",
+    "alias": "oryza sativa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a016",
+    "alias": "panicum miliare",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a017",
+    "alias": "paspalum scrobiculatum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a018",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a019",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a020",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a021",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a022",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a023",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-a024",
+    "alias": "triticum aestivum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b001",
+    "alias": "cicer arietinum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b002",
+    "alias": "cicer arietinum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b003",
+    "alias": "phaseolus mungo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b004",
+    "alias": "phaseolus mungo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b005",
+    "alias": "vigna catjang",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b006",
+    "alias": "vigna catjang",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b007",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b008",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b009",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b010",
+    "alias": "vigna radiata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b011",
+    "alias": "vigna radiata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b012",
+    "alias": "dolichos biflorus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b013",
+    "alias": "lens culinaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b014",
+    "alias": "lens culinaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b015",
+    "alias": "lens culinaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b016",
+    "alias": "vigna aconitifolia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b017",
+    "alias": "pisum sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b018",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b019",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b020",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b021",
+    "alias": "cajanus cajan",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b022",
+    "alias": "cajanus cajan",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b023",
+    "alias": "vigna umbellata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b024",
+    "alias": "glycine max",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-b025",
+    "alias": "glycine max",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c001",
+    "alias": "sesbania grandiflora",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c002",
+    "alias": "amaranthus gangeticus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c003",
+    "alias": "amaranthus gangeticus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c004",
+    "alias": "amaranthus gangeticus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c005",
+    "alias": "amaranthus spinosus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c006",
+    "alias": "amaranthus spinosus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c007",
+    "alias": "basella alba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c008",
+    "alias": "chenopodium album",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c009",
+    "alias": "beta vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c010",
+    "alias": "kolkata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c010",
+    "alias": "piper betle",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c011",
+    "alias": "piper betle",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c012",
+    "alias": "brassica oleracea var. gemmifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c013",
+    "alias": "brassica rupa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c014",
+    "alias": "brassica oleracea var. viridis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c015",
+    "alias": "brassica oleracea var. capitata f. alba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c016",
+    "alias": "brassica oleracea var. capitata f. rubra",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c017",
+    "alias": "brassica oleracea var. botrytis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c018",
+    "alias": "colocasia esculenta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c019",
+    "alias": "moringa oleifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c020",
+    "alias": "trigonella foenum graecum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c021",
+    "alias": "lepidium sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c022",
+    "alias": "hibiscus cannabinus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c023",
+    "alias": "hibiscus cannabinus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c024",
+    "alias": "brassica oleracea var. gongylodes",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c025",
+    "alias": "lactuca sativa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c026",
+    "alias": "brassica juncea",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c027",
+    "alias": "brassica rapa var. chinensis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c028",
+    "alias": "petroselinum crispum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c029",
+    "alias": "alternanthera sessilis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c030",
+    "alias": "cucurbita maxima",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c031",
+    "alias": "raphanus sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c032",
+    "alias": "rumex patientia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c033",
+    "alias": "spinacia oleracea",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-c034",
+    "alias": "tamarindus indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d001",
+    "alias": "benincasa hispida",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d002",
+    "alias": "bambusa vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d003",
+    "alias": "phaseolus coccineus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d004",
+    "alias": "momordica charantia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d005",
+    "alias": "momordica charantia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d006",
+    "alias": "momordica charantia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d007",
+    "alias": "lagenaria vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d008",
+    "alias": "lagenaria vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d009",
+    "alias": "lagenaria vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d010",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d011",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d012",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d013",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d014",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d015",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d016",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d017",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d018",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d019",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d020",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d021",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d022",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d023",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d024",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d025",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d026",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d027",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d028",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d029",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d030",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d031",
+    "alias": "solanum melongena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d032",
+    "alias": "vicia faba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d033",
+    "alias": "capsicum annuum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d034",
+    "alias": "capsicum annuum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d035",
+    "alias": "capsicum annuum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d036",
+    "alias": "brassica oleracea var. botrytis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d037",
+    "alias": "apium graveolens",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d038",
+    "alias": "sechium edule",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d039",
+    "alias": "cyamopsis tetragonoloba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d040",
+    "alias": "colocasia esculenta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d041",
+    "alias": "colocasia esculenta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d042",
+    "alias": "zea mays",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d043",
+    "alias": "cucumis sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d044",
+    "alias": "cucumis sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d045",
+    "alias": "cucumis sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d046",
+    "alias": "moringa oleifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d047",
+    "alias": "vicia faba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d048",
+    "alias": "vicia faba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d049",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d050",
+    "alias": "phaseolus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d051",
+    "alias": "artocarpus heterophyllus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d052",
+    "alias": "artocarpus heterophyllus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d053",
+    "alias": "brassica oleracea",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d054",
+    "alias": "coccinia cordifolia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d055",
+    "alias": "coccinia cordifolia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d056",
+    "alias": "abelmoschus esculentus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d057",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d058",
+    "alias": "allium cepa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d059",
+    "alias": "carica papaya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d060",
+    "alias": "trichosanthes dioica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d061",
+    "alias": "pisum sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d062",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d063",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d064",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d065",
+    "alias": "cucurbita maxima",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d066",
+    "alias": "cucurbita maxima",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d067",
+    "alias": "cajanus cajan",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d068",
+    "alias": "luffa acutangula",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d069",
+    "alias": "luffa acutangula",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d070",
+    "alias": "trichosanthes anguina",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d071",
+    "alias": "trichosanthes anguina",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d072",
+    "alias": "trichosanthes anguina",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d073",
+    "alias": "praecitrullus fistulosus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d074",
+    "alias": "solanum lycopersicum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d075",
+    "alias": "(solanum lycopersicum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d076",
+    "alias": "lycopersicon esculentum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d077",
+    "alias": "cucurbita pepo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-d078",
+    "alias": "cucurbita pepo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e001",
+    "alias": "malus domestica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e002",
+    "alias": "malus domestica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e003",
+    "alias": "malus domestica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e004",
+    "alias": "malus domestica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e005",
+    "alias": "prunus armeniaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e006",
+    "alias": "prunus armeniaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e007",
+    "alias": "persea sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e008",
+    "alias": "aegle marmelos",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e009",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e010",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e011",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e012",
+    "alias": "musa x paradisiaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e013",
+    "alias": "rubus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e014",
+    "alias": "prunus cerasus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e015",
+    "alias": "ribes nigrum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e016",
+    "alias": "annona squamosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e016",
+    "alias": "sitaphal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e017",
+    "alias": "phoenix dactylifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e018",
+    "alias": "phoenix dactylifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e019",
+    "alias": "phoenix dactylifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e020",
+    "alias": "ficus carica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e021",
+    "alias": "emblica officinalis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e022",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e023",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e024",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e025",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e026",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e027",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e028",
+    "alias": "psidium guajava",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e029",
+    "alias": "psidium guajava",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e030",
+    "alias": "artocarpus heterophyllus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e031",
+    "alias": "syzygium samarangense",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e032",
+    "alias": "carissa carandas",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e033",
+    "alias": "citrus limon",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e034",
+    "alias": "citrus limetta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e035",
+    "alias": "litchi chinensis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e036",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e037",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e038",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e039",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e040",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e041",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e042",
+    "alias": "mangifera indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e043",
+    "alias": "garcinia mangostana",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e044",
+    "alias": "pithecellobium dulce",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e045",
+    "alias": "cucumis melon",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e046",
+    "alias": "cucumis melon",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e047",
+    "alias": "citrus aurantium",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e048",
+    "alias": "borassus flabellifer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e049",
+    "alias": "carica papaya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e050",
+    "alias": "prunus communis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e050",
+    "alias": "aadu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e051",
+    "alias": "pyrus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e051",
+    "alias": "nashpati",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e052",
+    "alias": "grewia asiatica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e053",
+    "alias": "ananas comosus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e054",
+    "alias": "prunus domestica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e054",
+    "alias": "aloo bukhara",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e055",
+    "alias": "punica granatum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e056",
+    "alias": "citrus maxima",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e057",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e058",
+    "alias": "vitis vinifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e059",
+    "alias": "nephelium lappaceum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e060",
+    "alias": "achras sapota",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e061",
+    "alias": "annona muricata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e062",
+    "alias": "averrhoa carambola",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e063",
+    "alias": "fragaria x ananassa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e064",
+    "alias": "tamarindus indica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e065",
+    "alias": "sugar baby",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e065",
+    "alias": "citrullus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e066",
+    "alias": "citrullus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e067",
+    "alias": "limonia acidissima",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-e068",
+    "alias": "zizyphus jujube",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f001",
+    "alias": "beta vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f002",
+    "alias": "daucus carota",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f003",
+    "alias": "daucus carota",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f004",
+    "alias": "colocasia esculenta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f005",
+    "alias": "nelumbium nelumbo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f006",
+    "alias": "solanum tuberosum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f007",
+    "alias": "solanum tuberosum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f008",
+    "alias": "solanum tuberosum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f009",
+    "alias": "raphanus sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f010",
+    "alias": "raphanus sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f011",
+    "alias": "raphanus sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f012",
+    "alias": "raphanus sativus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f013",
+    "alias": "ipomoea batatas",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f014",
+    "alias": "ipomoea batatas",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f015",
+    "alias": "manihot esculenta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f016",
+    "alias": "eleocharis dulcis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f017",
+    "alias": "amorphophallus campanulatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f018",
+    "alias": "amorphophallus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-f019",
+    "alias": "dioscorea villosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g001",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g002",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g003",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g004",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g005",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g006",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g007",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g008",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g009",
+    "alias": "coriandrum sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g010",
+    "alias": "murraya koenigii",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g011",
+    "alias": "allium sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g012",
+    "alias": "allium sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g013",
+    "alias": "allium sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g014",
+    "alias": "zingiber officinale",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g015",
+    "alias": "curcuma amada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g016",
+    "alias": "mentha spicata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g017",
+    "alias": "allium cepa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g018",
+    "alias": "allium cepa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g019",
+    "alias": "ferula assa-foetida",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g020",
+    "alias": "elettaria cardamomum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g021",
+    "alias": "elettaria cardamomum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g022",
+    "alias": "capsicum annum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g023",
+    "alias": "syzygium aromaticum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g024",
+    "alias": "coriandrum sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g025",
+    "alias": "cuminum cyminum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g026",
+    "alias": "trigonella foenum graecum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g027",
+    "alias": "myristica fragrans",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g028",
+    "alias": "myristica fragrans",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g029",
+    "alias": "trachyspermum ammi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g030",
+    "alias": "piper longum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g031",
+    "alias": "piper nigrum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g032",
+    "alias": "papaver somniferum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-g033",
+    "alias": "curcuma domestica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h001",
+    "alias": "prunus amygdalus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h002",
+    "alias": "areca catechu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h003",
+    "alias": "areca catechu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h004",
+    "alias": "areca catechu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h005",
+    "alias": "anacardium occidentale",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h006",
+    "alias": "cocos nucifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h007",
+    "alias": "cocos nucifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h008",
+    "alias": "lepidium sativum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h009",
+    "alias": "sesamum indicum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h010",
+    "alias": "sesamum indicum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h011",
+    "alias": "sesamum indicum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h012",
+    "alias": "arachis hypogaea",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h013",
+    "alias": "brassica nigra",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h014",
+    "alias": "linum usitatissimum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h015",
+    "alias": "guizotia abyssinica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h016",
+    "alias": "guizotia abyssinica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h017",
+    "alias": "pinus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h018",
+    "alias": "pistacia vera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h019",
+    "alias": "carthamus tinctorius",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h020",
+    "alias": "helianthus annuus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-h021",
+    "alias": "juglans regia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-i001",
+    "alias": "saccharum officinarum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-i002",
+    "alias": "saccharum officinarum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-i002",
+    "alias": "ganne ka ras",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-j001",
+    "alias": "agaricus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-j002",
+    "alias": "lactiporus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-j003",
+    "alias": "lentinula sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-j004",
+    "alias": "pleurotus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-k001",
+    "alias": "borassus flabellifer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-k002",
+    "alias": "cocos nucifera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-o012",
+    "alias": "small intestine",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-o027",
+    "alias": "leg",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-o038",
+    "alias": "leg",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-o047",
+    "alias": "leg",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-o057",
+    "alias": "small intestine",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p001",
+    "alias": "elops machnata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p002",
+    "alias": "parastromateus niger",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p003",
+    "alias": "stolephorus indicus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p004",
+    "alias": "aprion virescens",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p005",
+    "alias": "lates calcarifer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p006",
+    "alias": "macolor niger",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p007",
+    "alias": "harpadon nehereus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p008",
+    "alias": "muraenesox cinerius",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p009",
+    "alias": "tachysurus thalassinus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p009",
+    "alias": "ompok bimaculatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p009",
+    "alias": "tandanus tandanus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p010",
+    "alias": "rachycentron canadum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p011",
+    "alias": "aluterus monoceros",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p012",
+    "alias": "elagatis bipinnulata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p013",
+    "alias": "lutjanus quinquelineatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p014",
+    "alias": "pristipomoides filamentosus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p015",
+    "alias": "epinephelus diacanthus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p016",
+    "alias": "rhinobatus prahli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p017",
+    "alias": "tenualosa ilisha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p018",
+    "alias": "arius sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p019",
+    "alias": "lethrinus lentjan",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p020",
+    "alias": "synodus indicus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p021",
+    "alias": "nemipterus mesoprion",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p022",
+    "alias": "leptomelanosoma indicum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p023",
+    "alias": "epinephelus coioides",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p024",
+    "alias": "lutjanus rivulatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p025",
+    "alias": "alectis indicus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p026",
+    "alias": "etroplus suratensis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p027",
+    "alias": "anchoa hepsetus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p028",
+    "alias": "thunnus albacores",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p029",
+    "alias": "atule mate",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p030",
+    "alias": "mobula kuhlii",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p031",
+    "alias": "terapon jarbua",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p032",
+    "alias": "carangoides fulvoguttatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p033",
+    "alias": "polynemus plebeius",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p034",
+    "alias": "rastrelliger kanagurta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p035",
+    "alias": "naso reticulatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p036",
+    "alias": "acanthurus mata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p037",
+    "alias": "chanos chanos",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p038",
+    "alias": "mene maculata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p039",
+    "alias": "mugil cephalus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p040",
+    "alias": "tylosurus crocodilus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p041",
+    "alias": "istiophorus platypterus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p042",
+    "alias": "epinephelus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p043",
+    "alias": "caranx sexfasciatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p044",
+    "alias": "caranx heberi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p045",
+    "alias": "canthidermis maculata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p046",
+    "alias": "panna microdon",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p047",
+    "alias": "lepturacanthus savala",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p048",
+    "alias": "pseudosciaena manchurica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p049",
+    "alias": "lactarius lactarius",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p050",
+    "alias": "psettodes erumei",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p051",
+    "alias": "scarus ghobban",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p052",
+    "alias": "pinjalo pinjalo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p053",
+    "alias": "coryphaena hippurus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p054",
+    "alias": "pygopritis sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p055",
+    "alias": "parastromateus niger",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p056",
+    "alias": "trachinotus blochii",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p057",
+    "alias": "pampus argenteus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p058",
+    "alias": "gerres sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p059",
+    "alias": "gnathanodon speciosus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p060",
+    "alias": "scomberoides commersonianus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p061",
+    "alias": "lobotes surinamensis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p062",
+    "alias": "epinephelus chlorostigma",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p063",
+    "alias": "pink perch",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p064",
+    "alias": "rhina ancylostoma",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p065",
+    "alias": "lutjanus argentimaculatus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p066",
+    "alias": "priacanthus hamrur",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p067",
+    "alias": "platax orbicularis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p068",
+    "alias": "salmo salar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p069",
+    "alias": "nemipterus japanicus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p070",
+    "alias": "caranx ignobilis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p071",
+    "alias": "sardinella longiceps",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p072",
+    "alias": "carcharhinus sorrah",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p073",
+    "alias": "sphyrna mokarran",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p074",
+    "alias": "stegostoma fasciatum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p075",
+    "alias": "sphyraena jello",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p076",
+    "alias": "silonia silondia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p077",
+    "alias": "beryx sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p078",
+    "alias": "hypophthalmichthys molitrix",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p079",
+    "alias": "cynoglossus arel",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p080",
+    "alias": "dasyatis pastinaca",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p081",
+    "alias": "drepane punctata",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p082",
+    "alias": "plectorhinchus schotaf",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p083",
+    "alias": "oreochromis niloticus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p084",
+    "alias": "euthynnus affinis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p085",
+    "alias": "katsuwonus pelamis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p086",
+    "alias": "chirocentrus nudus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p087",
+    "alias": "scomberomorus commerson",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p088",
+    "alias": "aprion virescens",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p089",
+    "alias": "siganus javus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p090",
+    "alias": "galeocerdo cuvier",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-p091",
+    "alias": "xiphias gladius",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q002",
+    "alias": "portunus sanguinolentus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q003",
+    "alias": "thenus orientalis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q004",
+    "alias": "thenus orientalis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q005",
+    "alias": "scylla tranquebarica",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q006",
+    "alias": "crassostrea sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q007",
+    "alias": "solenocera crassicornis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-q008",
+    "alias": "penaeus monodon",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r001",
+    "alias": "perna viridis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r002",
+    "alias": "meretrix meretrix",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r003",
+    "alias": "octopus vulgaris",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r004",
+    "alias": "loligo sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r005",
+    "alias": "sepia pharaonis",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r006",
+    "alias": "loligo duvaucelii",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-r007",
+    "alias": "uroteuthis duvauceli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s002",
+    "alias": "catla catla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s003",
+    "alias": "anguilla anguilla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s004",
+    "alias": "carassius auratus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s005",
+    "alias": "pangasianodon hypophthalmus",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s006",
+    "alias": "labeo rohita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s007",
+    "alias": "pachygrapsus sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s007",
+    "alias": "menippe mercenaria",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s008",
+    "alias": "macrobrachium rosenbergii",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s009",
+    "alias": "macrobrachium sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "ifct-s010",
+    "alias": "macrobrachium sp.",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-047",
+    "alias": "methi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-052",
+    "alias": "nei choru",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-054",
+    "alias": "matar pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-059",
+    "alias": "thayir sadam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-059",
+    "alias": "dahi bhaat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-059",
+    "alias": "dahi chawal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-059",
+    "alias": "perugu annam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-059",
+    "alias": "daddojanam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-059",
+    "alias": "thayir saadam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-060",
+    "alias": "chitranna",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-060",
+    "alias": "pulihora",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-060",
+    "alias": "elumichai sadam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-061",
+    "alias": "puliyogare",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-061",
+    "alias": "chintapandu pulihora",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-061",
+    "alias": "puliyodharai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-061",
+    "alias": "puli sadam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-061",
+    "alias": "huli anna",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-062",
+    "alias": "thakkali sadam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-066",
+    "alias": "mixed bowl",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-067",
+    "alias": "mixed bowl",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-068",
+    "alias": "simple",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-069",
+    "alias": "biriyani",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-072",
+    "alias": "biriyani",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-077",
+    "alias": "up veg masala rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-081",
+    "alias": "kangni",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-082",
+    "alias": "samai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-085",
+    "alias": "matta rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-092",
+    "alias": "kali dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-095",
+    "alias": "mixed 5 dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-096",
+    "alias": "spinach dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-099",
+    "alias": "chickpea curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-106",
+    "alias": "moth bean curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-110",
+    "alias": "nutrela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-113",
+    "alias": "kulith",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-114",
+    "alias": "field beans",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-116",
+    "alias": "dhaba style",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-117",
+    "alias": "tempered chickpeas",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-118",
+    "alias": "green moong dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-137",
+    "alias": "vegan",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-151",
+    "alias": "kerala coconut veg",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-152",
+    "alias": "ishtu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-160",
+    "alias": "besan curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-168",
+    "alias": "jackfruit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-169",
+    "alias": "mixed veg",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-179",
+    "alias": "palak",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-181",
+    "alias": "shakarkandi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-194",
+    "alias": "kaddu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-195",
+    "alias": "pointed gourd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-196",
+    "alias": "ivy gourd",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-198",
+    "alias": "moringa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-199",
+    "alias": "bhindi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-200",
+    "alias": "padwal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-201",
+    "alias": "petha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-202",
+    "alias": "vazhakkai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-203",
+    "alias": "colocasia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-204",
+    "alias": "yam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-205",
+    "alias": "cluster beans",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-206",
+    "alias": "fenugreek potato",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-211",
+    "alias": "mooli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-213",
+    "alias": "indian butter fruit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-220",
+    "alias": "large plate idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-238",
+    "alias": "string hoppers",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-239",
+    "alias": "steamed rice cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-240",
+    "alias": "black chickpea kerala",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-245",
+    "alias": "nariyal ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-246",
+    "alias": "tomato-onion",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-248",
+    "alias": "multi-lentil",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-250",
+    "alias": "vermicelli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-251",
+    "alias": "suji upma",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-252",
+    "alias": "mysore bajji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-256",
+    "alias": "sweet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-256",
+    "alias": "salted",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-260",
+    "alias": "lentil-rice cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-261",
+    "alias": "steamed lauki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-263",
+    "alias": "dal kachori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-268",
+    "alias": "golgappa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-274",
+    "alias": "onion pakora",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-275",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-276",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-280",
+    "alias": "kathi roll",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-282",
+    "alias": "kolkata style",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-289",
+    "alias": "bhuna chana",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-290",
+    "alias": "murmura",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-290",
+    "alias": "kurmura",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-292",
+    "alias": "haldiram",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-296",
+    "alias": "porridge",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-301",
+    "alias": "4 whites",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-305",
+    "alias": "sunny side up eggs",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-311",
+    "alias": "murgh makhani",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-326",
+    "alias": "bengali",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-327",
+    "alias": "kingfish",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-329",
+    "alias": "meen curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-331",
+    "alias": "catla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-334",
+    "alias": "prawns masala",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-336",
+    "alias": "steamed prawns",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-337",
+    "alias": "mackerel",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-338",
+    "alias": "bombay duck",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-339",
+    "alias": "cold cut",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-343",
+    "alias": "ilish",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-345",
+    "alias": "calamari",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-348",
+    "alias": "assamese",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-348",
+    "alias": "kerala",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-353",
+    "alias": "cow",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-353",
+    "alias": "buffalo blend",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-356",
+    "alias": "zero fat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-357",
+    "alias": "dahi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-360",
+    "alias": "chakka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-363",
+    "alias": "spiced buttermilk",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-364",
+    "alias": "meethi lassi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-367",
+    "alias": "processed cheese cube",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-368",
+    "alias": "shredded",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-370",
+    "alias": "dairy cream",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-374",
+    "alias": "25g",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-375",
+    "alias": "amul",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-376",
+    "alias": "amul",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-377",
+    "alias": "kesar pista",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-379",
+    "alias": "low-fat chhena",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-380",
+    "alias": "chhena whey",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-381",
+    "alias": "plain probiotic",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-382",
+    "alias": "medium",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-382",
+    "alias": "with skin",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-383",
+    "alias": "pulp",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-384",
+    "alias": "diced",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-385",
+    "alias": "amrood",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-386",
+    "alias": "anar arils",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-387",
+    "alias": "tarbooz",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-388",
+    "alias": "kharbuja",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-389",
+    "alias": "segments",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-389",
+    "alias": "mosambi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-393",
+    "alias": "sapodilla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-396",
+    "alias": "black plum",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-397",
+    "alias": "indian jujube",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-407",
+    "alias": "indian gooseberry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-409",
+    "alias": "kathal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-410",
+    "alias": "yelakki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-411",
+    "alias": "badam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-413",
+    "alias": "akhrot halves",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-414",
+    "alias": "kaju",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-415",
+    "alias": "pista",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-415",
+    "alias": "shelled",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-416",
+    "alias": "moongfali",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-418",
+    "alias": "kishmish",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-419",
+    "alias": "khajoor",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-419",
+    "alias": "seedless",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-420",
+    "alias": "anjeer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-421",
+    "alias": "khubani",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-423",
+    "alias": "alsi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-423",
+    "alias": "roasted",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-424",
+    "alias": "kaddu beej",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-426",
+    "alias": "magaz",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-427",
+    "alias": "til",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-428",
+    "alias": "shelled hemp seeds",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-429",
+    "alias": "basil seeds (dry)",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-431",
+    "alias": "copra",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-433",
+    "alias": "chilgoza",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-434",
+    "alias": "nuts & seeds",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-445",
+    "alias": "sheera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-446",
+    "alias": "payasam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-446",
+    "alias": "chawal ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-447",
+    "alias": "semiya kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-449",
+    "alias": "khoya barfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-450",
+    "alias": "mathura",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-450",
+    "alias": "kesar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-451",
+    "alias": "bengali",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-452",
+    "alias": "gur",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-453",
+    "alias": "til patti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-455",
+    "alias": "70% cacao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-455",
+    "alias": "85% cacao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-459",
+    "alias": "gur",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-466",
+    "alias": "nariyal pani",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-471",
+    "alias": "namkeen chana sattu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-474",
+    "alias": "turmeric milk",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-474",
+    "alias": "toned",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-480",
+    "alias": "clarified butter",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-482",
+    "alias": "peanut",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-488",
+    "alias": "aam ka achar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-488",
+    "alias": "aam ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-491",
+    "alias": "idli podi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-501",
+    "alias": "pea & brown rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-504",
+    "alias": "chana",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-505",
+    "alias": "gram flour",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-505",
+    "alias": "dry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-507",
+    "alias": "finger millet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "in-food-507",
+    "alias": "dry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc001",
+    "alias": "garam chai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc005",
+    "alias": "aam panna",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc010",
+    "alias": "jeere",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc010",
+    "alias": "zeere ka pani",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc016",
+    "alias": "kele milkshake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc017",
+    "alias": "aam milkshake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc018",
+    "alias": "ananas milkshake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc019",
+    "alias": "narangi milkshake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc024",
+    "alias": "ande ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc025",
+    "alias": "kheere ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc026",
+    "alias": "cheese aur ananas ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc027",
+    "alias": "cheese aur tamatar ke sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc029",
+    "alias": "moongfali aur tamatar ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc034",
+    "alias": "gajar aur seb ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc037",
+    "alias": "ande aur tamatar ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc040",
+    "alias": "cheese aur tamatar ke sandwich [toasted]",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc041",
+    "alias": "matar aloo ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc042",
+    "alias": "paneer matar ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc044",
+    "alias": "matar aur keema ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc047",
+    "alias": "meetha daliya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc048",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc048",
+    "alias": "rava daliya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc054",
+    "alias": "puffed rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc055",
+    "alias": "murmure",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc055",
+    "alias": "moori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc056",
+    "alias": "ubla anda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc059",
+    "alias": "ande ki bhurji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc061",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc062",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc071",
+    "alias": "thin",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc071",
+    "alias": "thick",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc094",
+    "alias": "thanda kheere ka soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc097",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc098",
+    "alias": "aloo ka parantha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc098",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc099",
+    "alias": "mooli ka parantha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc099",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc100",
+    "alias": "phoolgobhi ka parantha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc100",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc101",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc102",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc103",
+    "alias": "matar ka parantha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc103",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc104",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc105",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc106",
+    "alias": "besan aur palak ka parantha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc106",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc108",
+    "alias": "palak poori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc111",
+    "alias": "aloo ki poori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc112",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc113",
+    "alias": "uble chawal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc121",
+    "alias": "choliya pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc121",
+    "alias": "hare chane ka pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc125",
+    "alias": "meethe chawal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc147",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc147",
+    "alias": "rava dosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc151",
+    "alias": "dhuli moong ki dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc152",
+    "alias": "dhuli urad ki dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc153",
+    "alias": "channa dal with ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc153",
+    "alias": "lauki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc156",
+    "alias": "moong ki dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc157",
+    "alias": "masoor ki dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc158",
+    "alias": "moth ki dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc159",
+    "alias": "urad ki dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc160",
+    "alias": "urad rajmah mix dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc161",
+    "alias": "kale chane ki curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc161",
+    "alias": "bengal gram curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc162",
+    "alias": "safed channa curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc165",
+    "alias": "rajmah curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc171",
+    "alias": "aloo gobhi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc172",
+    "alias": "shimla mirch aloo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc173",
+    "alias": "pattagobhi aur matar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc174",
+    "alias": "gajar methi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc175",
+    "alias": "aloo methi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc177",
+    "alias": "baingan ka bhartha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc178",
+    "alias": "sookhe aloo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc179",
+    "alias": "nariyal aur sem",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc179",
+    "alias": "phali",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc179",
+    "alias": "beans thoran",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc180",
+    "alias": "nariyal ke saath phoolgobhi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc181",
+    "alias": "nariyal ke saath pattagobhi aur gajar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc183",
+    "alias": "papaya thoran",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc184",
+    "alias": "bharwa bhindi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc185",
+    "alias": "bharwa tinde",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc186",
+    "alias": "bharwa shimla mirch",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc187",
+    "alias": "bharwa baingan",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc189",
+    "alias": "bharwa tamatar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc190",
+    "alias": "aloo matar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc191",
+    "alias": "matar paneer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc192",
+    "alias": "matar mushroom",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc193",
+    "alias": "matar ki sabzi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc196",
+    "alias": "kamal kakdi curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc198",
+    "alias": "matar kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc199",
+    "alias": "palak kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc201",
+    "alias": "kamal kakdi kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc202",
+    "alias": "kela kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc203",
+    "alias": "phoolgobhi kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc204",
+    "alias": "pattagobhi kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc205",
+    "alias": "ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc206",
+    "alias": "palak paneer kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc209",
+    "alias": "phoolgobhi musallam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc212",
+    "alias": "vegetarian",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc215",
+    "alias": "palak paneer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc218",
+    "alias": "kathal ki sabzi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc228",
+    "alias": "palak mutton",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc229",
+    "alias": "matar keema ki sabzi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc231",
+    "alias": "gushtaba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc245",
+    "alias": "fried chicken tamatar ki chutney kay saath",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc246",
+    "alias": "machli curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc247",
+    "alias": "tali hui machli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc248",
+    "alias": "english style",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc248",
+    "alias": "tali hui machli aur chips",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc262",
+    "alias": "aloo ka salaad",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc265",
+    "alias": "phalon ka salaad",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc269",
+    "alias": "tamatar aur pyaaz ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc270",
+    "alias": "mungfali ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc272",
+    "alias": "ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc272",
+    "alias": "lauki ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc273",
+    "alias": "kheere ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc274",
+    "alias": "gajar aur palak ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc275",
+    "alias": "pudinay ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc276",
+    "alias": "aloo ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc278",
+    "alias": "meetha raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc279",
+    "alias": "dahi bhalla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc279",
+    "alias": "dahi vada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc279",
+    "alias": "mosaru vade",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc279",
+    "alias": "thayir vadai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc285",
+    "alias": "semiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc285",
+    "alias": "seviyan ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc286",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc286",
+    "alias": "rava kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc288",
+    "alias": "pattagobhi ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc289",
+    "alias": "gajar ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc290",
+    "alias": "phoolgobhi ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc293",
+    "alias": "suji ka halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc295",
+    "alias": "gajar ka halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc296",
+    "alias": "ande ka halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc297",
+    "alias": "aloo ka halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc298",
+    "alias": "kaddu ka halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc302",
+    "alias": "stirred",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc307",
+    "alias": "phalon ka ice cream",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc335",
+    "alias": "burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc336",
+    "alias": "nariyal ki burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc337",
+    "alias": "ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc337",
+    "alias": "lauki burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc339",
+    "alias": "kaju burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc339",
+    "alias": "kaju katli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc340",
+    "alias": "besan burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc341",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc341",
+    "alias": "rava aur khoye ke ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc342",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc342",
+    "alias": "rava aur nariyal ke ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc343",
+    "alias": "besan ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc344",
+    "alias": "til ke ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc347",
+    "alias": "lavang latika",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc351",
+    "alias": "aloo pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc351",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc352",
+    "alias": "pyaaz ke pakode",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc352",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc353",
+    "alias": "phoolgobhi ke pakode",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc353",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc354",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc355",
+    "alias": "palak pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc355",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc356",
+    "alias": "methi ke pakode",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc356",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc357",
+    "alias": "ande ke pakode",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc357",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc360",
+    "alias": "aloo bonda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc361",
+    "alias": "aloo ka samosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc362",
+    "alias": "keema ka samosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc363",
+    "alias": "paneer matar ka samosa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc367",
+    "alias": "chirwa cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc367",
+    "alias": "chivda cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc367",
+    "alias": "poha cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc368",
+    "alias": "mungfali ke cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc369",
+    "alias": "machli ka cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc370",
+    "alias": "paneer aloo cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc371",
+    "alias": "palak channa dal cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc379",
+    "alias": "sabudana mungfali vada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc381",
+    "alias": "tikka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc382",
+    "alias": "moongfali ki chikki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc384",
+    "alias": "sookhe aam ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc385",
+    "alias": "mungfali ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc387",
+    "alias": "pudinay aur dhaniye ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc418",
+    "alias": "seb ka cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc423",
+    "alias": "kele ka cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc439",
+    "alias": "chocolate aur akhrot ke cookies",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc443",
+    "alias": "nariyal ke biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc444",
+    "alias": "meethay aur namkeen biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc447",
+    "alias": "kesar biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc455",
+    "alias": "adarak ke biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc459",
+    "alias": "moongfali ki burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc460",
+    "alias": "palak moongfali namak paras",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc461",
+    "alias": "besan suji chilla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc461",
+    "alias": "cheela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc462",
+    "alias": "chawal aur moong dal ka cheela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc463",
+    "alias": "channa dal sweet rice",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc464",
+    "alias": "meethi poori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc465",
+    "alias": "atta aur moong dal ki burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc466",
+    "alias": "palak burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc467",
+    "alias": "sweet channa dal roti",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc467",
+    "alias": "puranpoli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc470",
+    "alias": "bajra ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc473",
+    "alias": "suji gajar vada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc476",
+    "alias": "dalia moong dal premix",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc484",
+    "alias": "poha aur dahi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc486",
+    "alias": "sweet dalia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc487",
+    "alias": "khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc490",
+    "alias": "dalia khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc490",
+    "alias": "khichdi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc493",
+    "alias": "nimbu ka squash",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc494",
+    "alias": "santre ka squash",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc496",
+    "alias": "aam ka squash",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc497",
+    "alias": "ananas ka squash",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc498",
+    "alias": "nimbu aur adrak ka squash",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc499",
+    "alias": "seb ka murabba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc500",
+    "alias": "aloo bukhara jam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc502",
+    "alias": "amrood ki jelly",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc503",
+    "alias": "santray ka murabba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc504",
+    "alias": "gajar ka murabba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc505",
+    "alias": "amla murabba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc506",
+    "alias": "adrak ki candy",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc509",
+    "alias": "sabziyoon ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc511",
+    "alias": "neembu ka meetha achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc512",
+    "alias": "aloo bukhara ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc513",
+    "alias": "kachhe aam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc513",
+    "alias": "kairi ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp004",
+    "alias": "rasam masala",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp005",
+    "alias": "sambar masala",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp007",
+    "alias": "kehwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp015",
+    "alias": "kele ka milkshake ice cream ke saath",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp030",
+    "alias": "phoolgobhi ki canjee",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp031",
+    "alias": "aloo canjee",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp036",
+    "alias": "semiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp036",
+    "alias": "seviyan porridge",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp039",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp039",
+    "alias": "rava upma",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp040",
+    "alias": "semiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp040",
+    "alias": "seviyan upma",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp046",
+    "alias": "moong dal ka cheela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp046",
+    "alias": "chilla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp047",
+    "alias": "chilla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp052",
+    "alias": "anda bhujia [indian style]",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp054",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp055",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp056",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp057",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp058",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp108",
+    "alias": "pyaaz aur hari mirch ka parantha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp108",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp110",
+    "alias": "paratha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp115",
+    "alias": "besan poori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp116",
+    "alias": "chukandar ki poori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp117",
+    "alias": "matar ki poori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp118",
+    "alias": "matar kachori",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp132",
+    "alias": "vangi bhat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp132",
+    "alias": "eggplant",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp134",
+    "alias": "jeera",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp134",
+    "alias": "zeera pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp137",
+    "alias": "channa dal and vegetable pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp138",
+    "alias": "kale chane ka pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp138",
+    "alias": "bengal gram pulao",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp144",
+    "alias": "plain khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp144",
+    "alias": "khichdi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp167",
+    "alias": "jeera baghar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp167",
+    "alias": "tadka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp168",
+    "alias": "pyaaz tamatar ka tadka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp169",
+    "alias": "mustard seed tadka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp170",
+    "alias": "khatti dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp172",
+    "alias": "arhar dal aur palak",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp176",
+    "alias": "puli rasam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp176",
+    "alias": "chintapandu rasam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp176",
+    "alias": "charu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp176",
+    "alias": "saaru",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp177",
+    "alias": "nimmakaya rasam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp177",
+    "alias": "nimmakaya charu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp177",
+    "alias": "elumichai rasam",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp177",
+    "alias": "nimbe hannina saaru",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp178",
+    "alias": "sabut moong dal with tadka",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp201",
+    "alias": "nargisi kofta",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp203",
+    "alias": "nutrinugget sweet and sour",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp204",
+    "alias": "nutrinugget korma",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp206",
+    "alias": "nutrinugget matar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp208",
+    "alias": "palak mushroom",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp223",
+    "alias": "bengali machli curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp229",
+    "alias": "nariyal ke doodh ke saath machli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp230",
+    "alias": "jhinga curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp239",
+    "alias": "aloo ki sabzi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp240",
+    "alias": "anda curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp242",
+    "alias": "dahi aloo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp246",
+    "alias": "aloo kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp249",
+    "alias": "zimikand",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp249",
+    "alias": "suran kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp250",
+    "alias": "kathal ka kofta curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp257",
+    "alias": "palak aloo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp261",
+    "alias": "pattagobhi rolls",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp262",
+    "alias": "curry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp262",
+    "alias": "pattagobhi rolls",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp263",
+    "alias": "sookhi arbi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp266",
+    "alias": "matar baingan bhartha",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp269",
+    "alias": "bhindi sabzi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp269",
+    "alias": "sabji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp269",
+    "alias": "subji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp269",
+    "alias": "lady's fingers fry",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp270",
+    "alias": "karare bhindi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp270",
+    "alias": "crispy lady's fingers",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp273",
+    "alias": "wet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp273",
+    "alias": "bharwa karele",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp274",
+    "alias": "kathal (dry)",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp275",
+    "alias": "zimikand",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp275",
+    "alias": "suran fried",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp276",
+    "alias": "phoolgobhi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp276",
+    "alias": "matar aur aloo bhujia",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp280",
+    "alias": "vegetarian",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp284",
+    "alias": "stuffed ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp284",
+    "alias": "lauki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp299",
+    "alias": "chukandar aur ande ka salad",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp303",
+    "alias": "kheere aur dahi ka salad",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp308",
+    "alias": "phalon ka salaad",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp316",
+    "alias": "gajar ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp318",
+    "alias": "kaddu ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp320",
+    "alias": "pudinay aur moongfali ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp321",
+    "alias": "palak ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp325",
+    "alias": "ananas ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp326",
+    "alias": "kele ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp327",
+    "alias": "aam ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp328",
+    "alias": "amarood ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp329",
+    "alias": "angoor ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp334",
+    "alias": "ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp334",
+    "alias": "lauki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp336",
+    "alias": "kaddu ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp338",
+    "alias": "seb ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp401",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp401",
+    "alias": "rava burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp403",
+    "alias": "kaddu aur nariyal ki burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp406",
+    "alias": "atta besan ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp407",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp407",
+    "alias": "rava ladoo with nuts",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp412",
+    "alias": "til aur channe ki chikki",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp415",
+    "alias": "pyaaz ke pakode",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp415",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp416",
+    "alias": "hari mirch kay pakode",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp416",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp420",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp421",
+    "alias": "pakoda",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp425",
+    "alias": "sabudana cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp425",
+    "alias": "vadas",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp428",
+    "alias": "anda cutlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp436",
+    "alias": "uzunne vada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp436",
+    "alias": "minapa garelu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp436",
+    "alias": "ulundu vadai",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp436",
+    "alias": "medu vada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp439",
+    "alias": "dhokla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp442",
+    "alias": "tamatar adarak ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp443",
+    "alias": "pudinay aur tamatar ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp444",
+    "alias": "hare dhaniye ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp445",
+    "alias": "amla chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp446",
+    "alias": "akhrot ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp447",
+    "alias": "sonth chutney with ginger",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp450",
+    "alias": "sookhe kase nariyal ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp455",
+    "alias": "tamatar aur kheere ka sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp461",
+    "alias": "chicken aur akhrot ke sandwich",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp502",
+    "alias": "badam ke biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp546",
+    "alias": "bajra shishu aahaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp553",
+    "alias": "puree",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp554",
+    "alias": "chawal dal ki khichdi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp554",
+    "alias": "khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp555",
+    "alias": "dal suji porridge",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp555",
+    "alias": "daliya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp556",
+    "alias": "palak khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp556",
+    "alias": "khichdi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp558",
+    "alias": "dal wheat porridge",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp558",
+    "alias": "daliya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp560",
+    "alias": "palak aur mungfali ki burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp561",
+    "alias": "channa dal burfi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp561",
+    "alias": "fudge",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp563",
+    "alias": "sweet besan rounds",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp563",
+    "alias": "cookies",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp564",
+    "alias": "bajra mathri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp565",
+    "alias": "til ke biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp566",
+    "alias": "khameerikrit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp566",
+    "alias": "ufna hua channa dal ka vada",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp570",
+    "alias": "cheela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp571",
+    "alias": "atta nuts ladoos",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp573",
+    "alias": "besan suji dhokla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp576",
+    "alias": "khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp579",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp579",
+    "alias": "rava idli",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp580",
+    "alias": "cheela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp583",
+    "alias": "seb ki jelly",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp585",
+    "alias": "murabba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp589",
+    "alias": "aloo bukhara squash",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp595",
+    "alias": "nimboo aur hari mirch ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp597",
+    "alias": "baingan ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp598",
+    "alias": "khatta meetha tamatar ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp599",
+    "alias": "jhatpat achaar gajar ke saath",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp601",
+    "alias": "tamatar ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp604",
+    "alias": "bharwa karela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp607",
+    "alias": "aam milkshake ice cream ke saath",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp608",
+    "alias": "ananas milkshake ice cream ke saath",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp609",
+    "alias": "narangi milkshake ice cream ke saath",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr001",
+    "alias": "bel ka sharbat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr004",
+    "alias": "seb aur shehad ka sharbat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr006",
+    "alias": "kheere ka sharbat",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr009",
+    "alias": "thari kanji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr010",
+    "alias": "kesariya doodh",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr011",
+    "alias": "chak-hao kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr012",
+    "alias": "nariyal ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr013",
+    "alias": "seb aur sabudana ki kheer",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr020",
+    "alias": "kamal gattay ka halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr021",
+    "alias": "rajgira ladoo",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr024",
+    "alias": "shrikhand",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr025",
+    "alias": "rabri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr026",
+    "alias": "besan halwa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr031",
+    "alias": "ragi biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr034",
+    "alias": "shakarkand ke biscuit",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr039",
+    "alias": "elaichi cookies",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr047",
+    "alias": "naashpati ka murabba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr049",
+    "alias": "amla ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr050",
+    "alias": "kamal kakdi ka achar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr051",
+    "alias": "khajoor ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr052",
+    "alias": "lahasun ka achar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr053",
+    "alias": "mesu pickle",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr054",
+    "alias": "aadoo ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr057",
+    "alias": "haray tamatar ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr059",
+    "alias": "nariyal ka aachar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr060",
+    "alias": "aloo ka achaar",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr071",
+    "alias": "palak mushroom bhurji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr072",
+    "alias": "omlet",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr075",
+    "alias": "pattagobhi manchurian",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr080",
+    "alias": "lahasun ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr080",
+    "alias": "poondu chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr082",
+    "alias": "panch phoran",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr083",
+    "alias": "pyaaz ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr083",
+    "alias": "vengaya chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr085",
+    "alias": "khajoor ki chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr088",
+    "alias": "pattagobhi raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr089",
+    "alias": "anaar ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr090",
+    "alias": "pyaaz ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr091",
+    "alias": "hari mirch ka raita",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr096",
+    "alias": "chintapandu pachadi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr096",
+    "alias": "puli chutney",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr099",
+    "alias": "sabudana khitchdi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr099",
+    "alias": "khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr100",
+    "alias": "besan chilla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr100",
+    "alias": "cheela",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr103",
+    "alias": "pesarattu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr105",
+    "alias": "ari puttu",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr106",
+    "alias": "khura",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr107",
+    "alias": "khichri",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr115",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr115",
+    "alias": "rava dhokla",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr118",
+    "alias": "ponsa mulik",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr118",
+    "alias": "kathal ka pakora",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr119",
+    "alias": "kele ke chips",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr122",
+    "alias": "gajar ka cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr123",
+    "alias": "suji",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr123",
+    "alias": "rava cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr124",
+    "alias": "ragi cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr126",
+    "alias": "badam elaichi cake",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr130",
+    "alias": "ghiya",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr130",
+    "alias": "lauki soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr142",
+    "alias": "channa dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr143",
+    "alias": "kulthi dal",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr147",
+    "alias": "omapodi",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr147",
+    "alias": "karapusa",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-osr156",
+    "alias": "lahasun aur chane ka shoraba",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc079",
+    "alias": "tamatar ka soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-asc081",
+    "alias": "clear chicken soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp072",
+    "alias": "matar ka soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp073",
+    "alias": "palak ka soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "indb-bfp087",
+    "alias": "badam ka soup",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "us-us-168573",
+    "alias": "citronella",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "us-us-169061",
+    "alias": "sorbitol",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "us-us-170174",
+    "alias": "liquid from coconuts",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "us-us-170857",
+    "alias": "coffee cream or table cream",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "us-us-173756",
+    "alias": "garbanzo beans",
+    "source": "dataset_extracted"
+  },
+  {
+    "foodId": "us-us-173756",
+    "alias": "bengal gram",
+    "source": "dataset_extracted"
+  }
+]

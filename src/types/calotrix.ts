@@ -109,6 +109,7 @@ export const EXTRA_MEAL_SLOT_PRESETS = OPTIONAL_MEAL_SLOT_PRESETS;
 export interface FoodHouseholdMeasure {
   label: string;
   grams: number;
+  isDefault?: boolean;
 }
 
 export type AppView =
@@ -288,11 +289,40 @@ export interface InviteValidationResult {
   expiresAt?: string;
 }
 
+export type FoodQualityStatus =
+  | 'verified'
+  | 'pending_validation'
+  | 'needs_review'
+  | 'rejected'
+  | 'user_generated';
+
+export interface FoodMicronutrients {
+  calciumMg?: number;
+  ironMg?: number;
+  zincMg?: number;
+  sodiumMg?: number;
+  potassiumMg?: number;
+  magnesiumMg?: number;
+  vitaminAUg?: number;
+  vitaminCMg?: number;
+  vitaminDUg?: number;
+  folateUg?: number;
+  freeSugarG?: number;
+  saturatedFatG?: number;
+  cholesterolMg?: number;
+}
+
 export interface FoodItem {
   id: string;
   ownerId: string;
   name: string;
+  description?: string;
   brand?: string;
+  source?: string;
+  sourceCode?: string;
+  scientificName?: string;
+  qualityStatus?: FoodQualityStatus;
+  defaultUnit?: string;
   servingLabel: string;
   servingGrams: number;
   calories: number;
@@ -307,6 +337,7 @@ export interface FoodItem {
     fat: number;
     fiber?: number;
   };
+  micronutrients?: FoodMicronutrients;
   householdMeasures?: FoodHouseholdMeasure[];
   verified?: boolean;
   preparationState?: PreparationState;
@@ -314,7 +345,29 @@ export interface FoodItem {
   category?: string;
   barcode?: string;
   isFavorite?: boolean;
+  deletedAt?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FoodFavoriteRecord {
+  id: string;
+  userId: string;
+  foodId: string;
+  preferredPortionLabel?: string;
+  preferredGrams?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FoodRecentRecord {
+  id: string;
+  userId: string;
+  foodId: string;
+  lastPortionLabel?: string;
+  lastGrams?: number;
+  useCount?: number;
+  lastUsedAt?: unknown;
 }
 
 export interface SavedMealItem {
@@ -357,6 +410,7 @@ export interface MealLog {
   mealTime?: string;
   foodName: string;
   servingLabel?: string;
+  grams?: number;
   quantity?: number;
   calories: number;
   protein: number;
@@ -375,6 +429,7 @@ export interface MealLog {
   trainerComment?: string;
   trainerCommentAt?: unknown;
   trainerCommentBy?: string;
+  clientRequestId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -393,11 +448,13 @@ export interface WaterLog {
 export interface RecipeIngredientItem {
   foodId: string;
   name: string;
+  servingLabel?: string;
   grams: number;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
+  fiber?: number;
 }
 
 export interface Recipe {
@@ -409,10 +466,15 @@ export interface Recipe {
   prepMin?: number;
   cookMin?: number;
   mode?: 'calculated' | 'manual';
+  yieldFactor?: number;
+  retentionMode?: 'standard' | 'boiled' | 'steamed' | 'roasted' | 'fried';
+  cookedTotalGrams?: number;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
+  fiber?: number;
+  isEstimatedNutrition?: boolean;
   ingredients: string[];
   ingredientItems?: RecipeIngredientItem[];
   steps: string[];
@@ -732,10 +794,80 @@ export type FoodAllergenTag =
   | 'sesame';
 
 export type BudgetPreference = 'budget_friendly' | 'balanced' | 'flexible';
-export type PreparationState = 'raw' | 'cooked' | 'dry' | 'ready';
+export type PreparationState = 'raw' | 'cooked' | 'dry' | 'ready' | 'prepared' | 'packaged' | 'recipe' | 'custom';
 export type DietCustomizationLevel = 'beginner' | 'advanced';
 export type TrainerEditPermission = 'locked' | 'swaps_only' | 'editable';
 export type FoodReliabilityLabel = 'verified_catalog' | 'deterministic_estimate' | 'ai_estimate';
+
+export type FoodResolutionLayer =
+  | 'exact'
+  | 'exact_canonical'
+  | 'english_normalized'
+  | 'phonetic_transliteration'
+  | 'context_match'
+  | 'context_matched'
+  | 'learned_alias'
+  | 'layer4_ai_semantic'
+  | 'ai_interpreted'
+  | 'ambiguous';
+
+export interface FoodQueryMatch {
+  food: FoodItem;
+  score: number;
+  layer: FoodResolutionLayer;
+  matchedVia: string;
+  reasons: string[];
+  confidence?: number;
+  matchedTerm?: string;
+  reason?: string;
+}
+
+export interface FoodQueryResolution {
+  rawQuery: string;
+  normalizedQuery: string;
+  expandedQuery?: string;
+  canonicalEnglishInterpretation?: string;
+  resolutionLayer?: FoodResolutionLayer;
+  confidence: number;
+  detectedScript?: 'latin' | 'kannada' | 'devanagari' | 'tamil' | 'telugu' | 'malayalam' | 'bengali' | 'mixed';
+  matches: FoodQueryMatch[];
+  topMatch: FoodQueryMatch | null;
+  bestMatch?: FoodQueryMatch | null;
+  ambiguous: boolean;
+  needsClarification: boolean;
+  clarificationPrompt?: string;
+  shouldInvokeAi: boolean;
+  unresolved: boolean;
+  needsAiFallback?: boolean;
+  latencyMs: number;
+}
+
+export interface LabelScanResult {
+  productName: string;
+  brand?: string;
+  servingLabel: string;
+  servingGrams: number;
+  perServing: {
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+    fiber?: number;
+    sugar?: number;
+    saturatedFat?: number;
+    sodiumMg?: number;
+  };
+  per100g: {
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+    fiber?: number;
+  };
+  confidence: number;
+  notes?: string;
+  provider?: string;
+}
 
 export interface SmartMealRecommendation {
   id: string;
@@ -1095,6 +1227,7 @@ export interface AiDetectedFoodItem {
   id: string;
   name: string;
   servingLabel: string;
+  grams?: number;
   quantity: number;
   calories: number;
   protein: number;
