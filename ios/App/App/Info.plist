@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Calotrix</string>
+	<string>Calothrix</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -34,11 +34,11 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Calotrix uses the camera to scan food and attach progress or meal photos.</string>
+	<string>Calothrix uses the camera to scan food and attach progress or meal photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Calotrix needs photo access so you can attach meal and progress photos.</string>
+	<string>Calothrix needs photo access so you can attach meal and progress photos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Calotrix saves photos you choose to export to your library.</string>
+	<string>Calothrix saves photos you choose to export to your library.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

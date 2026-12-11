@@ -16,8 +16,11 @@ import {
   DEFAULT_NOTIFICATION_PREFS,
   DietPlan,
   DPDP_CONSENT_VERSION,
+  EquipmentProfile,
   ExerciseDef,
+  FoodFavoriteRecord,
   FoodItem,
+  FoodRecentRecord,
   InviteValidationResult,
   MealLog,
   NotificationCategory,
@@ -43,6 +46,12 @@ import { computeDailyAdherence, dailyAdherenceDocId } from '../utils/adherence.t
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
 import { CALCULATION_VERSION } from '../utils/nutritionCalculator.ts';
 import { deleteUserStorageMedia, syncStorageCheckInSharing } from './storageService.ts';
+import {
+  enqueueOfflineMealLog,
+  enqueueOfflineWaterLog,
+  isLikelyNetworkOffline,
+  makeClientRequestId,
+} from './offlineFoodQueue.ts';
 
 export type Unsubscribe = () => void;
 
@@ -976,20 +985,27 @@ export async function syncDailyAdherence(userId: string, explicitDate?: string):
 
 // --- Meal Logs & Water ---
 export async function createMealLog(
-  input: Omit<MealLog, 'id' | 'createdAt' | 'updatedAt'>
+  input: Omit<MealLog, 'id' | 'createdAt' | 'updatedAt'> & { skipOfflineQueue?: boolean }
 ): Promise<string> {
   const id = generateId('meal');
-  try {
-    const logDate = safeIsoDate(input.logDate);
-    const mealSlot = sanitizeMealSlot(input.mealSlot);
-    const source = normalizeMealSource(input.source);
-    const status = normalizeMealStatus(input.status);
-    const calories = safeFiniteInt(input.calories, 0, 0, 20000);
-    const protein = safeFiniteInt(input.protein, 0, 0, 2000);
-    const carbs = safeFiniteInt(input.carbs, 0, 0, 3000);
-    const fat = safeFiniteInt(input.fat, 0, 0, 1500);
-    const quantity = safeFiniteNumber(input.quantity ?? 1, 1, 0.1, 100);
+  const clientRequestId = clamp(input.clientRequestId, 128) || makeClientRequestId('meal');
+  const logDate = safeIsoDate(input.logDate);
+  const mealSlot = sanitizeMealSlot(input.mealSlot);
+  const source = normalizeMealSource(input.source);
+  const status = normalizeMealStatus(input.status);
+  const calories = safeFiniteInt(input.calories, 0, 0, 20000);
+  const protein = safeFiniteInt(input.protein, 0, 0, 2000);
+  const carbs = safeFiniteInt(input.carbs, 0, 0, 3000);
+  const fat = safeFiniteInt(input.fat, 0, 0, 1500);
+  const quantity = safeFiniteNumber(input.quantity ?? 1, 1, 0.1, 100);
 
+  if (!input.skipOfflineQueue && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueueOfflineMealLog({ ...input, logDate, clientRequestId });
+    emitTableChange('meal_logs');
+    return `offline_${clientRequestId}`;
+  }
+
+  try {
     const payload: Record<string, unknown> = {
       id,
       userId: input.userId,
@@ -1008,9 +1024,13 @@ export async function createMealLog(
       status,
       photoUrl: clamp(input.photoUrl, 2000),
       coachNote: clamp(input.coachNote, 500),
+      clientRequestId,
       createdAt: serverNowMarker(),
       updatedAt: serverNowMarker(),
     };
+    if (input.grams !== undefined && Number.isFinite(Number(input.grams))) {
+      payload.grams = Math.max(1, Math.round(Number(input.grams)));
+    }
     if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
       payload.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
     }
@@ -1038,12 +1058,29 @@ export async function createMealLog(
     }
 
     const { error } = await supabase.from('meal_logs').insert(domainToRow('meal_logs', payload));
-    if (error) throw error;
+    if (error) {
+      // Idempotent client_request_id deduplication conflict -> fetch existing record ID
+      if ((error as { code?: string }).code === '23505') {
+        const { data: existing } = await supabase
+          .from('meal_logs')
+          .select('id')
+          .eq('user_id', input.userId)
+          .eq('client_request_id', clientRequestId)
+          .maybeSingle();
+        if (existing?.id) return String(existing.id);
+      }
+      throw error;
+    }
     emitTableChange('meal_logs');
     syncDailyAdherence(input.userId, logDate).catch(() => {});
     trackEvent('meal_logged', { source, calories });
     return id;
   } catch (error) {
+    if (!input.skipOfflineQueue && isLikelyNetworkOffline(error)) {
+      enqueueOfflineMealLog({ ...input, logDate, clientRequestId });
+      emitTableChange('meal_logs');
+      return `offline_${clientRequestId}`;
+    }
     handleDatabaseError(error, OperationType.CREATE, `meal_logs/${id}`);
   }
 }
@@ -1295,6 +1332,7 @@ export async function setWaterMlLog(params: {
   amountMl: number;
   goalMl?: number;
   lastAddedMl?: number;
+  skipOfflineQueue?: boolean;
 }): Promise<void> {
   const id = sanitizeId(`${params.userId}_${params.logDate}`);
   const safeAmount = Math.max(0, Math.min(10000, Math.round(params.amountMl)));
@@ -1307,6 +1345,18 @@ export async function setWaterMlLog(params: {
     params.lastAddedMl !== undefined
       ? Math.max(0, Math.min(5000, Math.round(params.lastAddedMl)))
       : undefined;
+
+  if (!params.skipOfflineQueue && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueueOfflineWaterLog({
+      userId: params.userId,
+      logDate: params.logDate,
+      amountMl: safeAmount,
+      goalMl: safeGoal,
+      lastAddedMl: safeLastAdded,
+    });
+    emitTableChange('water_logs');
+    return;
+  }
 
   try {
     const payload: Record<string, unknown> = {
@@ -1326,6 +1376,17 @@ export async function setWaterMlLog(params: {
     if (error) throw error;
     emitTableChange('water_logs');
   } catch (error) {
+    if (!params.skipOfflineQueue && isLikelyNetworkOffline(error)) {
+      enqueueOfflineWaterLog({
+        userId: params.userId,
+        logDate: params.logDate,
+        amountMl: safeAmount,
+        goalMl: safeGoal,
+        lastAddedMl: safeLastAdded,
+      });
+      emitTableChange('water_logs');
+      return;
+    }
     handleDatabaseError(error, OperationType.WRITE, `water_logs/${id}`);
   }
 }
@@ -1340,15 +1401,19 @@ export async function setWaterLog(userId: string, logDate: string, glasses: numb
   });
 }
 
-// --- Custom Foods ---
+// --- Custom Foods, Canonical Favorites & Recents ---
 export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<string> {
   const id = generateId('food');
   try {
     const servingGrams = safeFiniteNumber(input.servingGrams || 100, 100, 1, 10000);
     const calories = safeFiniteInt(input.calories, 0, 0, 20000);
-    const protein = safeFiniteInt(input.protein, 0, 0, 2000);
-    const carbs = safeFiniteInt(input.carbs, 0, 0, 3000);
-    const fat = safeFiniteInt(input.fat, 0, 0, 1500);
+    const protein = safeFiniteNumber(input.protein, 0, 0, 2000);
+    const carbs = safeFiniteNumber(input.carbs, 0, 0, 3000);
+    const fat = safeFiniteNumber(input.fat, 0, 0, 1500);
+    const fiber =
+      input.fiber !== undefined && Number.isFinite(Number(input.fiber))
+        ? Number(Math.max(0, Number(input.fiber)).toFixed(1))
+        : undefined;
     const factor = 100 / servingGrams;
     const per100g = stripUndefined(
       input.per100g || {
@@ -1356,19 +1421,24 @@ export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<str
         protein: Number((protein * factor).toFixed(1)),
         carbs: Number((carbs * factor).toFixed(1)),
         fat: Number((fat * factor).toFixed(1)),
+        ...(fiber !== undefined ? { fiber: Number((fiber * factor).toFixed(1)) } : {}),
       }
     );
     const payload: Record<string, unknown> = {
       id,
       ownerId: input.ownerId,
       name: clamp(input.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX) || 'Custom Food',
+      description: clamp(input.description, 300) || undefined,
       brand: clamp(input.brand || 'Custom', 100),
+      source: clamp(input.source || 'user_custom', 60),
+      qualityStatus: input.qualityStatus || 'user_generated',
+      defaultUnit: clamp(input.defaultUnit || 'g', 20),
       servingLabel: clamp(input.servingLabel || '100 g', 60) || '100 g',
       servingGrams,
       calories,
-      protein,
-      carbs,
-      fat,
+      protein: Math.round(protein),
+      carbs: Math.round(carbs),
+      fat: Math.round(fat),
       per100g,
       verified: false,
       reliabilityLabel:
@@ -1377,20 +1447,83 @@ export async function createCustomFood(input: Omit<FoodItem, 'id'>): Promise<str
       barcode: clamp(input.barcode, 64),
       isFavorite: Boolean(input.isFavorite),
       createdAt: serverNowMarker(),
+      updatedAt: serverNowMarker(),
     };
-    if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
-      payload.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
-    }
+    if (fiber !== undefined) payload.fiber = fiber;
     if (input.preparationState) payload.preparationState = input.preparationState;
+    if (input.micronutrients && Object.keys(input.micronutrients).length > 0) {
+      payload.micronutrients = stripUndefined(input.micronutrients);
+    }
     if (input.householdMeasures?.length) {
       payload.householdMeasures = stripUndefined(input.householdMeasures.slice(0, 8));
     }
-    const { error } = await supabase.from('foods').insert(domainToRow('foods', payload));
+    const { error } = await supabase.from('foods').insert(domainToRow('foods', stripUndefined(payload)));
     if (error) throw error;
     emitTableChange('foods');
     return id;
   } catch (error) {
     handleDatabaseError(error, OperationType.CREATE, `foods/${id}`);
+  }
+}
+
+export async function updateCustomFood(
+  foodId: string,
+  ownerId: string,
+  updates: Partial<Omit<FoodItem, 'id' | 'ownerId'>>
+): Promise<void> {
+  try {
+    const clean: Record<string, unknown> = {
+      updatedAt: serverNowMarker(),
+    };
+    if (updates.name !== undefined) {
+      clean.name = clamp(updates.name, BLUEPRINT_LIMITS.FOOD_NAME_MAX) || 'Custom Food';
+    }
+    if (updates.description !== undefined) clean.description = clamp(updates.description, 300);
+    if (updates.brand !== undefined) clean.brand = clamp(updates.brand, 100);
+    if (updates.category !== undefined) clean.category = clamp(updates.category, 60);
+    if (updates.servingLabel !== undefined) clean.servingLabel = clamp(updates.servingLabel, 60);
+    if (updates.servingGrams !== undefined) {
+      clean.servingGrams = safeFiniteNumber(updates.servingGrams, 100, 1, 10000);
+    }
+    if (updates.calories !== undefined) clean.calories = safeFiniteInt(updates.calories, 0, 0, 20000);
+    if (updates.protein !== undefined) clean.protein = safeFiniteInt(updates.protein, 0, 0, 2000);
+    if (updates.carbs !== undefined) clean.carbs = safeFiniteInt(updates.carbs, 0, 0, 3000);
+    if (updates.fat !== undefined) clean.fat = safeFiniteInt(updates.fat, 0, 0, 1500);
+    if (updates.fiber !== undefined && Number.isFinite(Number(updates.fiber))) {
+      clean.fiber = Number(Math.max(0, Number(updates.fiber)).toFixed(1));
+    }
+    if (updates.per100g) clean.per100g = stripUndefined(updates.per100g);
+    if (updates.householdMeasures) {
+      clean.householdMeasures = stripUndefined(updates.householdMeasures.slice(0, 8));
+    }
+    if (updates.preparationState) clean.preparationState = updates.preparationState;
+    if (updates.qualityStatus) clean.qualityStatus = updates.qualityStatus;
+    if (updates.barcode !== undefined) clean.barcode = clamp(updates.barcode, 64);
+
+    const { error } = await supabase
+      .from('foods')
+      .update(domainToRow('foods', stripUndefined(clean)))
+      .eq('id', foodId)
+      .eq('owner_id', ownerId);
+    if (error) throw error;
+    emitTableChange('foods');
+  } catch (error) {
+    handleDatabaseError(error, OperationType.UPDATE, `foods/${foodId}`);
+  }
+}
+
+export async function softDeleteCustomFood(foodId: string, ownerId: string): Promise<void> {
+  try {
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
+      .from('foods')
+      .update({ deleted_at: nowIso, updated_at: nowIso })
+      .eq('id', foodId)
+      .eq('owner_id', ownerId);
+    if (error) throw error;
+    emitTableChange('foods');
+  } catch (error) {
+    handleDatabaseError(error, OperationType.DELETE, `foods/${foodId}`);
   }
 }
 
@@ -1406,6 +1539,94 @@ export async function toggleFoodFavorite(foodId: string, isFavorite: boolean): P
     handleDatabaseError(error, OperationType.UPDATE, `foods/${foodId}`);
   }
 }
+
+export async function toggleFoodFavoriteRecord(params: {
+  userId: string;
+  foodId: string;
+  isFavorite: boolean;
+  preferredPortionLabel?: string;
+  preferredGrams?: number;
+  isCustomOwned?: boolean;
+}): Promise<void> {
+  const id = sanitizeId(`${params.userId}_${params.foodId}`);
+  try {
+    if (params.isFavorite) {
+      const payload: Record<string, unknown> = {
+        id,
+        userId: params.userId,
+        foodId: params.foodId,
+        updatedAt: serverNowMarker(),
+      };
+      if (params.preferredPortionLabel) {
+        payload.preferredPortionLabel = clamp(params.preferredPortionLabel, 60);
+      }
+      if (params.preferredGrams && Number.isFinite(params.preferredGrams)) {
+        payload.preferredGrams = Math.max(1, Math.round(params.preferredGrams));
+      }
+      const { error } = await supabase
+        .from('food_favorites')
+        .upsert(domainToRow('food_favorites', payload), { onConflict: 'id' });
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from('food_favorites')
+        .delete()
+        .eq('user_id', params.userId)
+        .eq('food_id', params.foodId);
+      if (error) throw error;
+    }
+    if (params.isCustomOwned) {
+      await supabase
+        .from('foods')
+        .update({ is_favorite: params.isFavorite, updated_at: new Date().toISOString() })
+        .eq('id', params.foodId)
+        .eq('owner_id', params.userId);
+      emitTableChange('foods');
+    }
+    emitTableChange('food_favorites');
+  } catch (error) {
+    handleDatabaseError(error, OperationType.WRITE, `food_favorites/${id}`);
+  }
+}
+
+export async function recordFoodRecentUsage(params: {
+  userId: string;
+  foodId: string;
+  lastPortionLabel?: string;
+  lastGrams?: number;
+}): Promise<void> {
+  const id = sanitizeId(`${params.userId}_${params.foodId}`);
+  try {
+    const { data: existing } = await supabase
+      .from('food_recents')
+      .select('use_count')
+      .eq('id', id)
+      .maybeSingle();
+    const nextCount = Number((existing as { use_count?: number } | null)?.use_count || 0) + 1;
+    const payload: Record<string, unknown> = {
+      id,
+      userId: params.userId,
+      foodId: params.foodId,
+      lastPortionLabel: clamp(params.lastPortionLabel, 60) || undefined,
+      lastGrams:
+        params.lastGrams && Number.isFinite(params.lastGrams)
+          ? Math.max(1, Math.round(params.lastGrams))
+          : undefined,
+      useCount: nextCount,
+      lastUsedAt: new Date().toISOString(),
+    };
+    const { error } = await supabase
+      .from('food_recents')
+      .upsert(domainToRow('food_recents', stripUndefined(payload)), { onConflict: 'id' });
+    if (error) throw error;
+    emitTableChange('food_recents');
+  } catch {
+    // Non-blocking recent usage tracking
+  }
+}
+
+export type FoodFavoriteItem = FoodFavoriteRecord;
+export type FoodRecentItem = FoodRecentRecord;
 
 // --- Recipes & Bookmarks ---
 export async function saveRecipe(
@@ -1434,6 +1655,21 @@ export async function saveRecipe(
       isPublic: Boolean(input.isPublic),
       updatedAt: serverNowMarker(),
     };
+    if (input.yieldFactor !== undefined && Number.isFinite(Number(input.yieldFactor))) {
+      base.yieldFactor = safeFiniteNumber(input.yieldFactor, 1, 0.2, 5);
+    }
+    if (input.retentionMode) {
+      base.retentionMode = input.retentionMode;
+    }
+    if (input.cookedTotalGrams !== undefined && Number.isFinite(Number(input.cookedTotalGrams))) {
+      base.cookedTotalGrams = Math.max(1, Math.round(Number(input.cookedTotalGrams)));
+    }
+    if (input.fiber !== undefined && Number.isFinite(Number(input.fiber))) {
+      base.fiber = Number(Math.max(0, Number(input.fiber)).toFixed(1));
+    }
+    if (input.isEstimatedNutrition !== undefined) {
+      base.isEstimatedNutrition = Boolean(input.isEstimatedNutrition);
+    }
     if (input.ingredientItems?.length) {
       base.ingredientItems = stripUndefined(input.ingredientItems.slice(0, 40));
     }
@@ -3091,6 +3327,9 @@ export async function deleteAllUserAccountData(uid: string): Promise<void> {
     { table: 'saved_meals', col: 'user_id' },
     { table: 'water_logs', col: 'user_id' },
     { table: 'foods', col: 'owner_id' },
+    { table: 'food_favorites', col: 'user_id' },
+    { table: 'food_recents', col: 'user_id' },
+    { table: 'food_search_analytics', col: 'user_id' },
     { table: 'recipes', col: 'owner_id' },
     { table: 'recipe_bookmarks', col: 'user_id' },
     { table: 'workout_plans', col: 'owner_id' },

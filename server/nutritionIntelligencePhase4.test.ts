@@ -168,7 +168,7 @@ describe('Phase 4 Advanced Nutrition Intelligence', () => {
     const egglessMayo = byId('in-food-493');
     const honey = byId('in-food-489');
     const salmon = byId('in-food-332');
-    const prawns = byId('in-food-334');
+    const prawns = byId('in-food-335');
     const sesame = byId('in-food-427');
     const alooParatha = byId('in-food-023');
 

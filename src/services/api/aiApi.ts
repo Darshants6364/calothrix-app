@@ -16,6 +16,7 @@ import type {
   DietGenerationRequestPayload,
   DietPlan,
   EquipmentProfile,
+  FoodQueryResolution,
   MealSlot,
   RecoveryFeedbackInput,
   TrainerAiClientBrief,
@@ -57,6 +58,52 @@ export async function analyzeMealPhotoApi(params: {
       scanMode: params.scanMode || 'food',
     },
     fallbackError: 'Could not analyze meal photo.',
+  });
+}
+
+export async function analyzeMealApi(params: {
+  mode: 'photo' | 'voice' | 'text';
+  mealSlot: MealSlot;
+  text?: string;
+  audioBase64?: string;
+  imageBase64?: string;
+  mimeType?: string;
+  scanMode?: 'food' | 'label';
+}): Promise<{
+  mode?: string;
+  transcript?: string;
+  mealSummary: string;
+  items: AiDetectedFoodItem[];
+  unmatchedFoods?: string[];
+  providerUsed?: string;
+  modelUsed?: string;
+  usage?: AiUsageInfo;
+}> {
+  return apiRequest('/api/ai/analyze-meal', {
+    method: 'POST',
+    body: params,
+    timeoutMs: 28_000,
+    fallbackError: 'Could not analyze meal.',
+  });
+}
+
+export async function resolveFoodQueryAiApi(params: {
+  query: string;
+  mealSlot?: string;
+  recentQueries?: string[];
+}): Promise<
+  FoodQueryResolution & {
+    aiInvoked?: boolean;
+    providerUsed?: string;
+    modelUsed?: string;
+    aiError?: string;
+  }
+> {
+  return apiRequest('/api/ai/food-query-resolve', {
+    method: 'POST',
+    body: params,
+    timeoutMs: 16_000,
+    fallbackError: 'Could not interpret food query.',
   });
 }
 

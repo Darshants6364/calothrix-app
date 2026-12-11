@@ -126,10 +126,33 @@ export const TABLE_COLUMNS: Record<string, ReadonlySet<string>> = {
     'invite_token', 'expires_at', 'accepted_by', 'accepted_at', 'status', 'created_at', 'updated_at',
   ]),
   foods: new Set([
-    'id', 'owner_id', 'name', 'brand', 'serving_label', 'serving_grams', 'calories',
-    'protein', 'carbs', 'fat', 'fiber', 'per_100g', 'household_measures', 'verified',
-    'preparation_state', 'reliability_label', 'category', 'barcode', 'is_favorite',
+    'id', 'owner_id', 'name', 'description', 'brand', 'source', 'source_code',
+    'quality_status', 'default_unit', 'scientific_name', 'micronutrients',
+    'serving_label', 'serving_grams', 'calories', 'protein', 'carbs', 'fat', 'fiber',
+    'per_100g', 'household_measures', 'verified', 'preparation_state',
+    'reliability_label', 'category', 'barcode', 'is_favorite', 'deleted_at',
     'created_at', 'updated_at',
+  ]),
+  food_sources: new Set(['code', 'name', 'description', 'priority', 'created_at']),
+  food_nutrients: new Set([
+    'food_id', 'calcium_mg', 'iron_mg', 'zinc_mg', 'sodium_mg', 'potassium_mg',
+    'magnesium_mg', 'vitamin_a_ug', 'vitamin_c_mg', 'vitamin_d_ug', 'folate_ug',
+    'free_sugar_g', 'saturated_fat_g', 'cholesterol_mg', 'updated_at',
+  ]),
+  food_aliases: new Set(['id', 'food_id', 'alias', 'language_hint', 'source', 'usage_count', 'created_at']),
+  food_portions: new Set(['id', 'food_id', 'label', 'grams', 'is_default', 'density_g_per_ml', 'created_at']),
+  food_versions: new Set(['id', 'food_id', 'version_num', 'snapshot', 'changed_by', 'reason', 'created_at']),
+  barcode_products: new Set([
+    'barcode', 'food_id', 'name', 'brand', 'serving_label', 'serving_grams',
+    'calories', 'protein', 'carbs', 'fat', 'fiber', 'per_100g', 'source',
+    'quality_status', 'raw_payload', 'fetched_at', 'updated_at',
+  ]),
+  food_favorites: new Set(['id', 'user_id', 'food_id', 'preferred_portion_label', 'preferred_grams', 'created_at', 'updated_at']),
+  food_recents: new Set(['id', 'user_id', 'food_id', 'last_portion_label', 'last_grams', 'use_count', 'last_used_at']),
+  food_search_analytics: new Set([
+    'id', 'user_id', 'raw_query', 'normalized_query', 'resolved_food_id',
+    'resolution_layer', 'confidence', 'was_ai_fallback', 'confirmed_by_user',
+    'latency_ms', 'created_at',
   ]),
   exercises: new Set([
     'id', 'owner_id', 'name', 'aliases', 'muscle_group', 'category', 'primary_muscle',
@@ -142,11 +165,11 @@ export const TABLE_COLUMNS: Record<string, ReadonlySet<string>> = {
   ]),
   meal_logs: new Set([
     'id', 'user_id', 'trainer_id', 'shared_with_trainer', 'log_date', 'meal_slot',
-    'slot_label', 'meal_time', 'food_name', 'serving_label', 'quantity', 'calories',
+    'slot_label', 'meal_time', 'food_name', 'serving_label', 'grams', 'quantity', 'calories',
     'protein', 'carbs', 'fat', 'fiber', 'preparation_state', 'reliability_label',
     'source', 'status', 'is_estimate', 'matched_food_id', 'replaced_planned_food',
     'photo_url', 'coach_note', 'trainer_comment', 'trainer_comment_at',
-    'trainer_comment_by', 'created_at', 'updated_at',
+    'trainer_comment_by', 'client_request_id', 'created_at', 'updated_at',
   ]),
   saved_meals: new Set([
     'id', 'user_id', 'name', 'default_slot', 'items', 'total_calories',
@@ -155,8 +178,9 @@ export const TABLE_COLUMNS: Record<string, ReadonlySet<string>> = {
   water_logs: new Set(['id', 'user_id', 'log_date', 'glasses', 'amount_ml', 'goal_ml', 'last_added_ml', 'updated_at']),
   recipes: new Set([
     'id', 'owner_id', 'title', 'photo_url', 'servings', 'prep_min', 'cook_min', 'mode',
-    'calories', 'protein', 'carbs', 'fat', 'ingredients', 'ingredient_items', 'steps',
-    'youtube_url', 'tags', 'is_public', 'created_at', 'updated_at',
+    'yield_factor', 'retention_mode', 'cooked_total_grams', 'calories', 'protein',
+    'carbs', 'fat', 'fiber', 'is_estimated_nutrition', 'ingredients', 'ingredient_items',
+    'steps', 'youtube_url', 'tags', 'is_public', 'created_at', 'updated_at',
   ]),
   recipe_bookmarks: new Set(['id', 'user_id', 'recipe_id', 'created_at']),
   workout_plans: new Set([

@@ -10,7 +10,7 @@ import { KeyboardResize } from '@capacitor/keyboard';
  */
 const config: CapacitorConfig = {
   appId: 'app.calotrix.fitness',
-  appName: 'Calotrix',
+  appName: 'Calothrix',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

@@ -53,7 +53,9 @@ import {
   DietGenerationRequestPayload,
   DietPlan,
   ExerciseDef,
+  FoodFavoriteRecord,
   FoodItem,
+  FoodRecentRecord,
   MealLog,
   MealSlotConfig,
   NotificationCategory,
@@ -89,6 +91,7 @@ import {
   acceptDpdpConsent,
   acceptInvitation,
   checkIsAdmin,
+  createMealLog,
   createNotification,
   createProgressLog,
   createUserDocumentsWithConsent,
@@ -98,6 +101,7 @@ import {
   saveDietPlan,
   saveWorkoutPlan,
   saveWorkoutSession,
+  setWaterMlLog,
   updateUserProfile,
 } from '../services/firestoreService.ts';
 import {
@@ -107,6 +111,7 @@ import {
   runWeeklyAdaptiveCoachingWithAI,
 } from '../services/aiService.ts';
 import { clearWorkoutDraft, flushPendingWorkouts } from '../services/offlineWorkoutStore.ts';
+import { flushOfflineFoodQueue, getPendingOfflineSyncCount } from '../services/offlineFoodQueue.ts';
 import { EXERCISE_LIBRARY, SYSTEM_RECIPES, VERIFIED_INDIAN_FOODS } from '../data/catalog.ts';
 import { DEFAULT_TIMEZONE, todayDateIso } from '../utils/image.ts';
 import { CALCULATION_VERSION, calculateNutritionPlan } from '../utils/nutritionCalculator.ts';
@@ -231,6 +236,12 @@ interface AppContextValue {
   waterLogs: WaterLog[];
   customFoods: FoodItem[];
   allFoods: FoodItem[];
+  foodFavorites: FoodFavoriteRecord[];
+  favoriteFoodIds: string[];
+  foodRecents: FoodRecentRecord[];
+  isOnline: boolean;
+  pendingOfflineSyncCount: number;
+  flushFoodSyncQueue: () => Promise<void>;
   allExercises: ExerciseDef[];
   recipes: Recipe[];
   bookmarkedRecipeIds: string[];
@@ -437,6 +448,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
   const [waterLogs, setWaterLogs] = useState<WaterLog[]>([]);
   const [customFoods, setCustomFoods] = useState<FoodItem[]>([]);
+  const [foodFavorites, setFoodFavorites] = useState<FoodFavoriteRecord[]>([]);
+  const [foodRecents, setFoodRecents] = useState<FoodRecentRecord[]>([]);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [pendingOfflineSyncCount, setPendingOfflineSyncCount] = useState<number>(() =>
+    getPendingOfflineSyncCount()
+  );
   const [firestoreSystemFoods, setFirestoreSystemFoods] = useState<FoodItem[]>([]);
   const [firestoreSystemExercises, setFirestoreSystemExercises] = useState<ExerciseDef[]>([]);
   const [userRecipes, setUserRecipes] = useState<Recipe[]>([]);
@@ -1165,9 +1184,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     registerTable('foods', async () => {
-      const { data, error } = await supabase.from('foods').select('*').eq('owner_id', uid).limit(200);
+      const { data, error } = await supabase
+        .from('foods')
+        .select('*')
+        .eq('owner_id', uid)
+        .is('deleted_at', null)
+        .limit(200);
       if (error || cancelled) return;
-      setCustomFoods((data || []).map((r) => rowToDomain<FoodItem>('foods', r as Record<string, unknown>)));
+      setCustomFoods(
+        (data || [])
+          .map((r) => rowToDomain<FoodItem>('foods', r as Record<string, unknown>))
+          .filter((f) => !f.deletedAt)
+      );
+    });
+
+    registerTable('food_favorites', async () => {
+      const { data, error } = await supabase
+        .from('food_favorites')
+        .select('*')
+        .eq('user_id', uid)
+        .limit(250);
+      if (error || cancelled) return;
+      setFoodFavorites(
+        (data || []).map((r) => rowToDomain<FoodFavoriteRecord>('food_favorites', r as Record<string, unknown>))
+      );
+    });
+
+    registerTable('food_recents', async () => {
+      const { data, error } = await supabase
+        .from('food_recents')
+        .select('*')
+        .eq('user_id', uid)
+        .order('last_used_at', { ascending: false })
+        .limit(120);
+      if (error || cancelled) return;
+      setFoodRecents(
+        (data || []).map((r) => rowToDomain<FoodRecentRecord>('food_recents', r as Record<string, unknown>))
+      );
     });
 
     registerTable('recipes', async () => {
@@ -1944,13 +1997,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(mode === 'trainer' ? 'Switched to trainer mode' : 'Switched to user mode', 'info');
   };
 
+  const favoriteFoodIds = useMemo(() => {
+    const ids = new Set<string>();
+    foodFavorites.forEach((fav) => {
+      if (fav.foodId) ids.add(fav.foodId);
+    });
+    customFoods.forEach((f) => {
+      if (f.isFavorite && !f.deletedAt) ids.add(f.id);
+    });
+    return Array.from(ids);
+  }, [foodFavorites, customFoods]);
+
+  const flushFoodSyncQueue = useCallback(async () => {
+    if (!firebaseUser?.uid) return;
+    const result = await flushOfflineFoodQueue({
+      syncMealLog: (payload) => createMealLog({ ...payload, skipOfflineQueue: true }),
+      syncWaterLog: (payload) => setWaterMlLog({ ...payload, skipOfflineQueue: true }),
+    });
+    setPendingOfflineSyncCount(result.remaining);
+    if (result.synced > 0) {
+      showToast(`Synced ${result.synced} offline food log${result.synced > 1 ? 's' : ''}.`, 'success');
+    }
+  }, [firebaseUser?.uid, showToast]);
+
+  useEffect(() => {
+    const refreshQueueCount = () => setPendingOfflineSyncCount(getPendingOfflineSyncCount());
+    const handleOnline = () => {
+      setIsOnline(true);
+      void flushFoodSyncQueue();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      refreshQueueCount();
+    };
+    const unsubMeal = subscribeTableChange('meal_logs', refreshQueueCount);
+    const unsubWater = subscribeTableChange('water_logs', refreshQueueCount);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+    }
+    if (firebaseUser?.uid && (typeof navigator === 'undefined' || navigator.onLine !== false) && getPendingOfflineSyncCount() > 0) {
+      void flushFoodSyncQueue();
+    }
+    return () => {
+      unsubMeal();
+      unsubWater();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+      }
+    };
+  }, [firebaseUser?.uid, flushFoodSyncQueue]);
+
   const allFoods = useMemo(() => {
+    const favSet = new Set(favoriteFoodIds);
     const byId = new Map<string, FoodItem>();
     VERIFIED_INDIAN_FOODS.forEach((f) => byId.set(f.id, f));
-    firestoreSystemFoods.forEach((f) => byId.set(f.id, f));
-    customFoods.forEach((f) => byId.set(f.id, f));
-    return [...customFoods, ...Array.from(byId.values()).filter((f) => f.ownerId === 'system')];
-  }, [customFoods, firestoreSystemFoods]);
+    firestoreSystemFoods.forEach((f) => {
+      if (!f.deletedAt) byId.set(f.id, f);
+    });
+    const activeCustom = customFoods.filter((f) => !f.deletedAt);
+    activeCustom.forEach((f) => byId.set(f.id, f));
+    return [
+      ...activeCustom.map((f) => ({ ...f, isFavorite: favSet.has(f.id) || Boolean(f.isFavorite) })),
+      ...Array.from(byId.values())
+        .filter((f) => f.ownerId === 'system')
+        .map((f) => ({ ...f, isFavorite: favSet.has(f.id) })),
+    ];
+  }, [customFoods, firestoreSystemFoods, favoriteFoodIds]);
 
   const allExercises = useMemo(() => {
     const byId = new Map<string, ExerciseDef>();
@@ -2590,6 +2704,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       waterLogs,
       customFoods,
       allFoods,
+      foodFavorites,
+      favoriteFoodIds,
+      foodRecents,
+      isOnline,
+      pendingOfflineSyncCount,
+      flushFoodSyncQueue,
       allExercises,
       recipes,
       bookmarkedRecipeIds,
@@ -2690,6 +2810,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       waterLogs,
       customFoods,
       allFoods,
+      foodFavorites,
+      favoriteFoodIds,
+      foodRecents,
+      isOnline,
+      pendingOfflineSyncCount,
+      flushFoodSyncQueue,
       allExercises,
       recipes,
       bookmarkedRecipeIds,

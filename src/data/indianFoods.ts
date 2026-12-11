@@ -1,628 +1,48 @@
-import type { FoodHouseholdMeasure, FoodItem } from '../types/calotrix.ts';
+import type { FoodHouseholdMeasure, FoodItem, FoodMicronutrients } from '../types/calotrix.ts';
+import canonicalFoodsJson from './canonicalFoods.generated.json';
+import catalogStatsJson from './catalogStats.generated.json';
 
-type FoodSeedTuple = [
-  id: string,
-  name: string,
-  brand: string,
-  category: string,
-  servingLabel: string,
-  servingGrams: number,
-  kcal100: number,
-  p100: number,
-  c100: number,
-  f100: number,
-  extraMeasures?: FoodHouseholdMeasure[],
-  barcode?: string,
-];
-
-function buildMeasures(
-  servingLabel: string,
-  servingGrams: number,
-  category: string,
-  extra?: FoodHouseholdMeasure[]
-): FoodHouseholdMeasure[] {
-  const list: FoodHouseholdMeasure[] = [];
-  const seen = new Set<string>();
-  const pushUnique = (label: string, grams: number) => {
-    const key = `${label.toLowerCase()}_${grams}`;
-    if (!seen.has(key) && grams > 0) {
-      seen.add(key);
-      list.push({ label, grams });
-    }
-  };
-
-  pushUnique(servingLabel, servingGrams);
-  if (extra) {
-    for (const m of extra) pushUnique(m.label, m.grams);
-  }
-
-  if (['Dal & Legumes', 'Paneer & Veg Curries', 'Vegetables & Sabzis', 'Grains & Rice'].includes(category)) {
-    pushUnique('1 katori (150 g)', 150);
-    pushUnique('1 bowl (220 g)', 220);
-    pushUnique('1 plate (300 g)', 300);
-  } else if (['Dairy', 'Beverages'].includes(category)) {
-    pushUnique('1 cup (180 ml)', 180);
-    pushUnique('1 glass (250 ml)', 250);
-  } else if (['Oils & Condiments', 'Nuts & Seeds'].includes(category)) {
-    pushUnique('1 tsp (5 g)', 5);
-    pushUnique('1 tbsp (15 g)', 15);
-    pushUnique('1 handful (28 g)', 28);
-  } else if (['Breads', 'South Indian', 'Breakfast', 'Snacks'].includes(category)) {
-    pushUnique('2 pieces', servingGrams * 2);
-  }
-
-  pushUnique('100 g', 100);
-  return list.slice(0, 6);
+export interface CatalogReconciliationSourceStats {
+  imported: number;
+  verified: number;
+  pending_validation: number;
+  needs_review: number;
+  rejected: number;
+  deduplicated: number;
+  kept: number;
 }
 
-const RAW_INDIAN_FOODS: FoodSeedTuple[] = [
-  // --- Preserved Core 14 IDs ---
-  ['sys-poha', 'Kanda Poha', 'Homemade Indian', 'Breakfast', '1 bowl (150 g)', 150, 167, 4, 29.3, 4, [{ label: '1 plate (220 g)', grams: 220 }], '890100100001'],
-  ['sys-eggs', 'Boiled Eggs (Whole)', 'Farm Fresh', 'Protein', '2 large eggs (100 g)', 100, 155, 13, 1.1, 11, [{ label: '1 large egg (50 g)', grams: 50 }, { label: '3 eggs (150 g)', grams: 150 }], '890100100002'],
-  ['sys-toor-dal', 'Toor Dal Tadka', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 110, 6, 15, 3, [{ label: '1 katori (150 g)', grams: 150 }], '890100100003'],
-  ['sys-roti', 'Whole Wheat Roti (Phulka)', 'Homemade', 'Breads', '1 piece (35 g)', 35, 300, 8.6, 60, 2.9, [{ label: '2 rotis (70 g)', grams: 70 }, { label: '3 rotis (105 g)', grams: 105 }], '890100100004'],
-  ['sys-paneer-bhurji', 'Paneer Bhurji (Low Oil)', 'Homemade', 'High Protein', '1 bowl (150 g)', 150, 207, 14.7, 4, 14.7, [{ label: '1 katori (120 g)', grams: 120 }], '890100100005'],
-  ['sys-curd', 'Homemade Curd (Dahi)', 'Amul / Fresh', 'Dairy', '1 katori (120 g)', 120, 79, 4.2, 5, 4.2, [{ label: '1 cup (200 g)', grams: 200 }], '890126201001'],
-  ['sys-rice', 'Steamed Basmati Rice (Cooked)', 'Homemade', 'Grains & Rice', '1 bowl (150 g)', 150, 130, 2.7, 28, 0.7, [{ label: '1 katori (120 g)', grams: 120 }, { label: '1 plate (250 g)', grams: 250 }], '890100100006'],
-  ['sys-idli', 'Steamed Idli & Sambar', 'South Indian', 'South Indian', '2 idlis + sambar (220 g)', 220, 109, 3.6, 20.5, 1.4, [{ label: '1 idli (55 g)', grams: 55 }], '890100100007'],
-  ['sys-sprouts', 'Moong Sprouts Chaat', 'Fresh', 'Snack', '1 cup (120 g)', 120, 121, 9.2, 18.3, 0.8, [{ label: '1 bowl (180 g)', grams: 180 }], '890100100008'],
-  ['sys-banana', 'Banana (Medium)', 'Fresh Fruit', 'Fruit', '1 piece (115 g)', 115, 91, 0.9, 23.5, 0.3, [{ label: '1 small banana (85 g)', grams: 85 }], '890100100009'],
-  ['sys-whey', 'Whey Protein Isolate', '1 scoop in water', 'Supplements', '1 scoop (30 g)', 30, 400, 83.3, 6.7, 3.3, [{ label: '2 scoops (60 g)', grams: 60 }], '890600100010'],
-  ['sys-chicken-curry', 'Home Chicken Curry (Breast)', 'Low oil', 'High Protein', '1 bowl (180 g)', 180, 147, 18.9, 3.3, 6.1, [{ label: '1 plate (260 g)', grams: 260 }], '890100100011'],
-  ['sys-oats-milk', 'Rolled Oats & Toned Milk', 'Quaker / Amul', 'Breakfast', '1 bowl (245 g)', 245, 120, 5.3, 18, 2.9, [{ label: '1 large bowl (320 g)', grams: 320 }], '890149110012'],
-  ['sys-peanut-butter', 'Unsweetened Peanut Butter', 'Pintola', 'Nuts & Seeds', '1 tbsp (16 g)', 16, 594, 31.3, 18.8, 50, [{ label: '2 tbsp (32 g)', grams: 32 }], '890606001013'],
+export interface CatalogReconciliationStats {
+  generatedAt?: string;
+  sources: Record<string, CatalogReconciliationSourceStats>;
+  totals: {
+    raw_imported: number;
+    verified: number;
+    pending_validation: number;
+    needs_review: number;
+    rejected: number;
+    deduplicated: number;
+    final_canonical_count: number;
+    total_aliases: number;
+  };
+}
 
-  // --- 1. Breads & Rotis (34 more) ---
-  ['in-food-015', 'Roti with 1 tsp Ghee', 'Homemade', 'Breads', '1 piece (40 g)', 40, 345, 7.5, 52.5, 11.3],
-  ['in-food-016', 'Jowar Bhakri', 'Maharashtrian', 'Breads', '1 piece (60 g)', 60, 265, 7.2, 54, 1.6],
-  ['in-food-017', 'Bajra Bhakri', 'Rajasthani / Gujarati', 'Breads', '1 piece (60 g)', 60, 280, 8.1, 52, 3.8],
-  ['in-food-018', 'Ragi Roti', 'Karnataka', 'Breads', '1 piece (55 g)', 55, 255, 5.8, 53, 1.5],
-  ['in-food-019', 'Makki Ki Roti', 'Punjabi', 'Breads', '1 piece (70 g)', 70, 290, 6.2, 56, 4.2],
-  ['in-food-020', 'Missi Roti', 'North Indian', 'Breads', '1 piece (50 g)', 50, 295, 11.4, 49, 5.8],
-  ['in-food-021', 'Methi Thepla', 'Gujarati', 'Breads', '1 piece (45 g)', 45, 315, 8.2, 46, 10.5],
-  ['in-food-022', 'Plain Tawa Paratha', 'Homemade', 'Breads', '1 piece (65 g)', 65, 326, 7.4, 47, 12.1],
-  ['in-food-023', 'Aloo Paratha', 'Punjabi', 'Breads', '1 piece (120 g)', 120, 245, 5.2, 36, 8.8],
-  ['in-food-024', 'Paneer Paratha', 'Punjabi', 'Breads', '1 piece (130 g)', 130, 268, 9.8, 30, 12.2],
-  ['in-food-025', 'Gobi Paratha', 'Punjabi', 'Breads', '1 piece (120 g)', 120, 228, 5.5, 33, 8.1],
-  ['in-food-026', 'Mooli Paratha', 'Punjabi', 'Breads', '1 piece (110 g)', 110, 222, 5.1, 32, 7.9],
-  ['in-food-027', 'Sattu Paratha', 'Bihari', 'Breads', '1 piece (110 g)', 110, 265, 10.5, 38, 7.5],
-  ['in-food-028', 'Lachha Paratha', 'Restaurant', 'Breads', '1 piece (90 g)', 90, 355, 7.2, 46, 15.8],
-  ['in-food-029', 'Tandoori Roti (Plain)', 'Tandoor', 'Breads', '1 piece (50 g)', 50, 285, 8.8, 57, 1.9],
-  ['in-food-030', 'Butter Tandoori Roti', 'Tandoor', 'Breads', '1 piece (55 g)', 55, 320, 8.1, 52, 8.5],
-  ['in-food-031', 'Plain Naan', 'Tandoor', 'Breads', '1 piece (85 g)', 85, 310, 9.1, 55, 5.6],
-  ['in-food-032', 'Butter Naan', 'Tandoor', 'Breads', '1 piece (95 g)', 95, 342, 8.4, 49, 12.1],
-  ['in-food-033', 'Garlic Naan', 'Tandoor', 'Breads', '1 piece (95 g)', 95, 338, 8.5, 50, 11.4],
-  ['in-food-034', 'Amritsari Kulcha', 'Tandoor', 'Breads', '1 piece (115 g)', 115, 315, 7.8, 48, 10.2],
-  ['in-food-035', 'Roomali Roti', 'Mughlai', 'Breads', '1 piece (60 g)', 60, 290, 8.2, 55, 3.8],
-  ['in-food-036', 'Wheat Poori', 'Homemade', 'Breads', '2 pieces (50 g)', 50, 385, 7.4, 48, 18.2],
-  ['in-food-037', 'Bhatura', 'North Indian', 'Breads', '1 piece (75 g)', 75, 372, 7.8, 47, 16.5],
-  ['in-food-038', 'Malabar Parotta', 'Kerala', 'Breads', '1 piece (85 g)', 85, 345, 7.1, 46, 14.5],
-  ['in-food-039', 'Multigrain Roti', 'Homemade', 'Breads', '1 piece (40 g)', 40, 288, 10.2, 54, 3.4],
-  ['in-food-040', 'Besan Chilla', 'Homemade', 'Breads', '1 piece (75 g)', 75, 195, 9.8, 22, 7.4],
-  ['in-food-041', 'Moong Dal Chilla', 'Homemade', 'Breads', '1 piece (80 g)', 80, 175, 10.4, 21, 5.2],
-  ['in-food-042', 'Oats Besan Chilla', 'Homemade', 'Breads', '1 piece (80 g)', 80, 188, 9.6, 24, 5.8],
-  ['in-food-043', 'Puran Poli', 'Maharashtrian', 'Breads', '1 piece (90 g)', 90, 298, 6.4, 52, 7.1],
-  ['in-food-044', 'Ladi Pav', 'Mumbai Bakery', 'Breads', '2 pav (70 g)', 70, 275, 8.2, 53, 3.2],
-  ['in-food-045', 'Whole Wheat Bread Toast', 'Bakery', 'Breads', '2 slices (60 g)', 60, 252, 9.5, 46, 3.1],
-  ['in-food-046', 'Brown Bread', 'Bakery', 'Breads', '2 slices (56 g)', 56, 260, 8.8, 49, 2.9],
-  ['in-food-047', 'Khakhra (Methi)', 'Gujarati', 'Breads', '2 pieces (30 g)', 30, 415, 10.2, 62, 13.8],
-  ['in-food-048', 'Akki Roti', 'Karnataka', 'Breads', '1 piece (70 g)', 70, 252, 4.1, 48, 4.5],
+export const CATALOG_RECONCILIATION_STATS =
+  catalogStatsJson as CatalogReconciliationStats;
 
-  // --- 2. Rice, Khichdi & Pulao (39 more) ---
-  ['in-food-049', 'Brown Rice (Cooked)', 'Homemade', 'Grains & Rice', '1 bowl (150 g)', 150, 123, 2.7, 25.6, 1],
-  ['in-food-050', 'Sona Masoori White Rice (Cooked)', 'Homemade', 'Grains & Rice', '1 bowl (150 g)', 150, 132, 2.6, 29, 0.4],
-  ['in-food-051', 'Jeera Rice', 'Homemade', 'Grains & Rice', '1 bowl (160 g)', 160, 165, 3, 28, 4.5],
-  ['in-food-052', 'Ghee Rice (Nei Choru)', 'South Indian', 'Grains & Rice', '1 bowl (180 g)', 180, 198, 3.1, 29, 7.6],
-  ['in-food-053', 'Vegetable Pulao', 'Homemade', 'Grains & Rice', '1 bowl (200 g)', 200, 158, 3.4, 26, 4.2],
-  ['in-food-054', 'Peas Pulao (Matar Pulao)', 'Homemade', 'Grains & Rice', '1 bowl (180 g)', 180, 162, 4.1, 27, 4.1],
-  ['in-food-055', 'Moong Dal Khichdi', 'Homemade', 'Grains & Rice', '1 bowl (220 g)', 220, 122, 4.5, 20.5, 2.4],
-  ['in-food-056', 'Vegetable Masala Khichdi', 'Homemade', 'Grains & Rice', '1 bowl (240 g)', 240, 130, 4.4, 21, 3.1],
-  ['in-food-057', 'Oats Khichdi', 'Healthy Indian', 'Grains & Rice', '1 bowl (220 g)', 220, 118, 4.8, 19, 2.5],
-  ['in-food-058', 'Daliya Khichdi (Broken Wheat)', 'Homemade', 'Grains & Rice', '1 bowl (220 g)', 220, 115, 4.2, 20, 2.1],
-  ['in-food-059', 'Curd Rice (Thayir Sadam)', 'South Indian', 'Grains & Rice', '1 bowl (200 g)', 200, 134, 3.8, 21, 3.8],
-  ['in-food-060', 'Lemon Rice (Chitranna)', 'South Indian', 'Grains & Rice', '1 bowl (180 g)', 180, 175, 3.2, 28, 5.5],
-  ['in-food-061', 'Tamarind Rice (Puliyogare)', 'South Indian', 'Grains & Rice', '1 bowl (180 g)', 180, 186, 3.3, 30, 5.9],
-  ['in-food-062', 'Tomato Rice (Thakkali Sadam)', 'South Indian', 'Grains & Rice', '1 bowl (180 g)', 180, 152, 3.1, 25, 4.3],
-  ['in-food-063', 'Coconut Rice', 'South Indian', 'Grains & Rice', '1 bowl (180 g)', 180, 202, 3.2, 27, 9],
-  ['in-food-064', 'Bisi Bele Bath', 'Karnataka', 'Grains & Rice', '1 bowl (240 g)', 240, 148, 4.6, 22, 4.6],
-  ['in-food-065', 'Sambar Rice', 'South Indian', 'Grains & Rice', '1 bowl (240 g)', 240, 128, 4.1, 22, 2.6],
-  ['in-food-066', 'Rajma Chawal (Mixed Bowl)', 'Punjabi', 'Grains & Rice', '1 bowl (280 g)', 280, 142, 5.4, 24, 2.6],
-  ['in-food-067', 'Chole Chawal (Mixed Bowl)', 'North Indian', 'Grains & Rice', '1 bowl (280 g)', 280, 152, 5.1, 25, 3.4],
-  ['in-food-068', 'Dal Chawal (Simple)', 'Homemade', 'Grains & Rice', '1 bowl (260 g)', 260, 124, 4.2, 22, 2],
-  ['in-food-069', 'Vegetable Biryani', 'Restaurant', 'Grains & Rice', '1 plate (280 g)', 280, 168, 4.1, 26, 5.4],
-  ['in-food-070', 'Paneer Dum Biryani', 'Restaurant', 'Grains & Rice', '1 plate (300 g)', 300, 192, 6.8, 24, 7.6],
-  ['in-food-071', 'Chicken Dum Biryani', 'Hyderabadi', 'Grains & Rice', '1 plate (320 g)', 320, 188, 9.6, 21, 7.2],
-  ['in-food-072', 'Mutton Biryani', 'Hyderabadi', 'Grains & Rice', '1 plate (320 g)', 320, 212, 9.8, 20, 10.2],
-  ['in-food-073', 'Egg Biryani', 'Restaurant', 'Grains & Rice', '1 plate (300 g)', 300, 178, 7.2, 23, 6.4],
-  ['in-food-074', 'Chicken Fried Rice (Indo-Chinese)', 'Street/Restaurant', 'Grains & Rice', '1 plate (260 g)', 260, 184, 8.4, 23, 6.4],
-  ['in-food-075', 'Veg Fried Rice (Indo-Chinese)', 'Street/Restaurant', 'Grains & Rice', '1 plate (250 g)', 250, 165, 3.5, 25, 5.6],
-  ['in-food-076', 'Schezwan Fried Rice', 'Indo-Chinese', 'Grains & Rice', '1 plate (260 g)', 260, 178, 3.6, 26, 6.5],
-  ['in-food-077', 'Tehri (UP Veg Masala Rice)', 'North Indian', 'Grains & Rice', '1 bowl (220 g)', 220, 152, 3.5, 25, 4.2],
-  ['in-food-078', 'Sabudana Khichdi', 'Fasting / Maharashtrian', 'Grains & Rice', '1 bowl (180 g)', 180, 215, 2.8, 34, 7.5],
-  ['in-food-079', 'Quinoa (Cooked)', 'Staple', 'Grains & Rice', '1 bowl (150 g)', 150, 120, 4.4, 21.3, 1.9],
-  ['in-food-080', 'Quinoa Veg Pulao', 'Healthy Indian', 'Grains & Rice', '1 bowl (200 g)', 200, 138, 4.8, 21, 3.8],
-  ['in-food-081', 'Foxtail Millet (Kangni) Cooked', 'Millet', 'Grains & Rice', '1 bowl (150 g)', 150, 119, 3.8, 23, 1.2],
-  ['in-food-082', 'Little Millet (Samai) Cooked', 'Millet', 'Grains & Rice', '1 bowl (150 g)', 150, 115, 3.2, 22.5, 1.1],
-  ['in-food-083', 'Barnyard Millet Khichdi', 'Millet', 'Grains & Rice', '1 bowl (200 g)', 200, 116, 3.6, 20.5, 2],
-  ['in-food-084', 'Kodo Millet Upma', 'Millet', 'Grains & Rice', '1 bowl (180 g)', 180, 132, 3.5, 22, 3.2],
-  ['in-food-085', 'Red Rice (Matta Rice) Cooked', 'Kerala', 'Grains & Rice', '1 bowl (160 g)', 160, 125, 2.8, 26, 0.9],
-  ['in-food-086', 'Kashmiri Pulao', 'North Indian', 'Grains & Rice', '1 bowl (180 g)', 180, 195, 3.8, 29, 7],
-  ['in-food-087', 'Prawn Pulao', 'Coastal Indian', 'Grains & Rice', '1 plate (280 g)', 280, 174, 10.5, 22, 4.8],
+export const VERIFIED_INDIAN_FOODS_DATA: FoodItem[] =
+  (canonicalFoodsJson as unknown as FoodItem[]).map((item) => ({
+    ...item,
+    ownerId: item.ownerId || 'system',
+    verified: Boolean(item.verified),
+    servingLabel: item.servingLabel || '100 g',
+    servingGrams: Math.max(1, Number(item.servingGrams) || 100),
+    householdMeasures: Array.isArray(item.householdMeasures)
+      ? (item.householdMeasures as FoodHouseholdMeasure[])
+      : [{ label: item.servingLabel || '100 g', grams: item.servingGrams || 100 }],
+  }));
 
-  // --- 3. Dal, Lentils & Beans (34 more) ---
-  ['in-food-088', 'Yellow Moong Dal (Plain)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 96, 6.2, 13.8, 1.8],
-  ['in-food-089', 'Moong Dal Fry', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 118, 6.1, 14.5, 3.9],
-  ['in-food-090', 'Masoor Dal (Red Lentil)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 102, 6.4, 14.2, 2.1],
-  ['in-food-091', 'Chana Dal Tadka', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 128, 6.8, 17.5, 3.4],
-  ['in-food-092', 'Urad Dal (Kali Dal)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 116, 6.5, 15.2, 3.2],
-  ['in-food-093', 'Dal Makhani (Restaurant)', 'Punjabi', 'Dal & Legumes', '1 bowl (200 g)', 200, 175, 5.8, 14.5, 10.4],
-  ['in-food-094', 'Dal Makhani (Low Butter Home)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 132, 6.4, 15.2, 5.1],
-  ['in-food-095', 'Panchmel Dal (Mixed 5 Dal)', 'Rajasthani', 'Dal & Legumes', '1 bowl (200 g)', 200, 118, 6.6, 15.8, 3.1],
-  ['in-food-096', 'Palak Dal (Spinach Dal)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 94, 5.8, 12.2, 2.3],
-  ['in-food-097', 'Lauki Chana Dal', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 92, 5.1, 12.5, 2.4],
-  ['in-food-098', 'Rajma Masala (Kidney Beans)', 'Punjabi', 'Dal & Legumes', '1 bowl (200 g)', 200, 135, 6.8, 18.8, 3.6],
-  ['in-food-099', 'Pindi Chole (Chickpea Curry)', 'Punjabi', 'Dal & Legumes', '1 bowl (200 g)', 200, 154, 6.9, 20.5, 4.9],
-  ['in-food-100', 'Amritsari Chana Masala', 'Punjabi', 'Dal & Legumes', '1 bowl (200 g)', 200, 148, 6.7, 19.5, 4.6],
-  ['in-food-101', 'Kala Chana Curry (Black Chickpeas)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 136, 7.4, 19, 3.2],
-  ['in-food-102', 'Boiled Kala Chana', 'Plain', 'Dal & Legumes', '1 cup (140 g)', 140, 164, 8.9, 27.4, 2.6],
-  ['in-food-103', 'Boiled Kabuli Chana', 'Plain', 'Dal & Legumes', '1 cup (150 g)', 150, 164, 8.9, 27.4, 2.6],
-  ['in-food-104', 'Boiled Rajma', 'Plain', 'Dal & Legumes', '1 cup (150 g)', 150, 127, 8.7, 22.8, 0.5],
-  ['in-food-105', 'Lobia Masala (Black-Eyed Peas)', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 122, 6.9, 17.5, 2.8],
-  ['in-food-106', 'Matki Usal (Moth Bean Curry)', 'Maharashtrian', 'Dal & Legumes', '1 bowl (180 g)', 180, 128, 7.8, 18.5, 2.5],
-  ['in-food-107', 'Green Moong Sabut Curry', 'Homemade', 'Dal & Legumes', '1 bowl (200 g)', 200, 114, 7.2, 16.2, 2.2],
-  ['in-food-108', 'Kadhi Pakora', 'North Indian', 'Dal & Legumes', '1 bowl (220 g)', 220, 126, 3.8, 11.2, 7.4],
-  ['in-food-109', 'Gujarati Kadhi', 'Gujarati', 'Dal & Legumes', '1 bowl (200 g)', 200, 82, 2.6, 10.5, 3.2],
-  ['in-food-110', 'Soya Chunks Curry (Nutrela)', 'High Protein', 'Dal & Legumes', '1 bowl (200 g)', 200, 148, 16.5, 11.2, 4.1],
-  ['in-food-111', 'Boiled Soya Chunks (Drained)', 'Nutrela', 'Dal & Legumes', '1 cup (120 g)', 120, 138, 21, 13, 0.3],
-  ['in-food-112', 'Dry Soya Granules', 'Nutrela', 'Dal & Legumes', '50 g dry', 50, 345, 52, 33, 0.5],
-  ['in-food-113', 'Kulith / Horse Gram Curry', 'South Indian', 'Dal & Legumes', '1 bowl (180 g)', 180, 118, 7.8, 17.5, 1.9],
-  ['in-food-114', 'Val Dal (Field Beans) Curry', 'Maharashtrian', 'Dal & Legumes', '1 bowl (180 g)', 180, 124, 6.9, 17, 3.1],
-  ['in-food-115', 'Gujarati Tuvar Dal (Sweet-Tangy)', 'Gujarati', 'Dal & Legumes', '1 bowl (200 g)', 200, 115, 5.5, 16.8, 2.8],
-  ['in-food-116', 'Dal Fry (Dhaba Style)', 'Restaurant', 'Dal & Legumes', '1 bowl (200 g)', 200, 144, 6.2, 14.8, 6.6],
-  ['in-food-117', 'Chana Sundal (Tempered Chickpeas)', 'South Indian', 'Dal & Legumes', '1 cup (120 g)', 120, 175, 8.2, 24, 5.2],
-  ['in-food-118', 'Pesarattu (Green Moong Dosa)', 'Andhra', 'Dal & Legumes', '1 piece (95 g)', 95, 168, 8.4, 24.5, 4.1],
-  ['in-food-119', 'Sprouted Horse Gram Salad', 'Fresh', 'Dal & Legumes', '1 cup (120 g)', 120, 132, 9.5, 21.2, 1.1],
-  ['in-food-120', 'Khatta Meetha Chana', 'Gujarati', 'Dal & Legumes', '1 bowl (150 g)', 150, 142, 7.1, 21.5, 3.1],
-  ['in-food-121', 'Hummus (Homemade Chickpea)', 'Spread', 'Dal & Legumes', '2 tbsp (30 g)', 30, 166, 7.9, 14.3, 9.6],
-
-  // --- 4. Paneer, Tofu & Veg Curries (49 more) ---
-  ['in-food-122', 'Raw Paneer (Full Fat)', 'Amul / Fresh', 'Paneer & Veg Curries', '100 g', 100, 296, 18.3, 3.5, 22.8],
-  ['in-food-123', 'Low-Fat Paneer', 'Amul / Milky Mist', 'Paneer & Veg Curries', '100 g', 100, 210, 21.5, 4.2, 11.8],
-  ['in-food-124', 'Palak Paneer (Homemade)', 'Homemade', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 168, 9.6, 5.8, 12],
-  ['in-food-125', 'Palak Paneer (Restaurant)', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 212, 9.2, 6.4, 16.8],
-  ['in-food-126', 'Matar Paneer', 'Homemade', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 175, 8.8, 10.5, 11.2],
-  ['in-food-127', 'Kadai Paneer', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 218, 9.4, 8.2, 16.5],
-  ['in-food-128', 'Shahi Paneer', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 245, 8.8, 10.2, 19.2],
-  ['in-food-129', 'Paneer Butter Masala', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 255, 8.9, 9.8, 20.4],
-  ['in-food-130', 'Paneer Tikka (Grilled)', 'Tandoor', 'Paneer & Veg Curries', '6 pieces (150 g)', 150, 224, 15.8, 6.2, 15.2],
-  ['in-food-131', 'Tawa Paneer (Low Oil)', 'Homemade', 'Paneer & Veg Curries', '150 g', 150, 214, 15.6, 5.8, 14.4],
-  ['in-food-132', 'Chilli Paneer (Dry)', 'Indo-Chinese', 'Paneer & Veg Curries', '1 plate (180 g)', 180, 232, 11.8, 12.5, 15],
-  ['in-food-133', 'Paneer Do Pyaza', 'North Indian', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 204, 9.6, 8.4, 14.8],
-  ['in-food-134', 'Paneer Lababdar', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 240, 9.1, 9.5, 18.5],
-  ['in-food-135', 'Firm Tofu (Plain)', 'Fresh', 'Paneer & Veg Curries', '100 g', 100, 124, 14.2, 2.6, 6.5],
-  ['in-food-136', 'Tofu Bhurji', 'Homemade', 'Paneer & Veg Curries', '1 bowl (150 g)', 150, 138, 12.4, 4.8, 7.6],
-  ['in-food-137', 'Palak Tofu (Vegan)', 'Homemade', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 112, 8.6, 5.4, 6.4],
-  ['in-food-138', 'Aloo Gobi', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 112, 2.8, 14.5, 4.8],
-  ['in-food-139', 'Aloo Matar', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 118, 3.4, 15.2, 4.9],
-  ['in-food-140', 'Aloo Jeera', 'Homemade', 'Paneer & Veg Curries', '1 bowl (150 g)', 150, 136, 2.6, 19.5, 5.4],
-  ['in-food-141', 'Dum Aloo', 'North Indian', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 168, 3.1, 18.2, 9.2],
-  ['in-food-142', 'Baingan Bharta', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 94, 2.2, 9.6, 5.2],
-  ['in-food-143', 'Bhindi Masala', 'Homemade', 'Paneer & Veg Curries', '1 bowl (150 g)', 150, 114, 2.9, 10.5, 6.8],
-  ['in-food-144', 'Mix Veg Sabzi', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 106, 3.1, 12.2, 5.1],
-  ['in-food-145', 'Navratan Korma', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 188, 4.8, 13.5, 13],
-  ['in-food-146', 'Malai Kofta', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (220 g)', 220, 236, 5.6, 15.8, 17],
-  ['in-food-147', 'Chana Palak', 'Homemade', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 116, 6.4, 14.5, 3.6],
-  ['in-food-148', 'Mushroom Matar Masala', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 112, 4.2, 8.8, 6.8],
-  ['in-food-149', 'Kadai Mushroom', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 124, 3.9, 8.2, 8.4],
-  ['in-food-150', 'Veg Jalfrezi', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 118, 3.2, 11.5, 6.6],
-  ['in-food-151', 'Avial (Kerala Coconut Veg)', 'Kerala', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 114, 2.8, 9.5, 7.2],
-  ['in-food-152', 'Vegetable Stew (Ishtu)', 'Kerala', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 108, 2.4, 9.2, 6.9],
-  ['in-food-153', 'Undhiyu', 'Gujarati', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 156, 3.8, 16.5, 8.4],
-  ['in-food-154', 'Gatte Ki Sabzi', 'Rajasthani', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 162, 5.8, 15.2, 8.6],
-  ['in-food-155', 'Sev Tamatar', 'Kathiawadi', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 148, 3.6, 15, 8.2],
-  ['in-food-156', 'Bharwa Bhindi', 'North Indian', 'Paneer & Veg Curries', '1 bowl (150 g)', 150, 132, 3.4, 12.2, 7.8],
-  ['in-food-157', 'Sarson Ka Saag', 'Punjabi', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 108, 3.6, 7.2, 7.4],
-  ['in-food-158', 'Methi Matar Malai', 'North Indian', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 178, 4.9, 10.5, 13.2],
-  ['in-food-159', 'Veg Kolhapuri', 'Maharashtrian', 'Paneer & Veg Curries', '1 bowl (200 g)', 200, 156, 4.1, 13.8, 9.6],
-  ['in-food-160', 'Pithla (Besan Curry)', 'Maharashtrian', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 128, 6.2, 13.8, 5.4],
-  ['in-food-161', 'Zunka', 'Maharashtrian', 'Paneer & Veg Curries', '1 bowl (150 g)', 150, 158, 7.4, 16.2, 7.2],
-  ['in-food-162', 'Kaju Curry', 'Restaurant', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 265, 6.2, 13.5, 20.8],
-  ['in-food-163', 'Soyabean Keema', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 146, 15.2, 10.8, 4.4],
-  ['in-food-164', 'Aloo Palak', 'Homemade', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 96, 2.9, 12.4, 3.8],
-  ['in-food-165', 'Baghara Baingan', 'Hyderabadi', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 164, 3.8, 10.5, 12],
-  ['in-food-166', 'Dahi Bhindi', 'Homemade', 'Paneer & Veg Curries', '1 bowl (160 g)', 160, 104, 3.4, 9.2, 6.1],
-  ['in-food-167', 'Chana Jor Garam Curry', 'North Indian', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 138, 7.2, 18.8, 3.6],
-  ['in-food-168', 'Kathal (Jackfruit) Sabzi', 'North Indian', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 136, 3.2, 16.5, 6.4],
-  ['in-food-169', 'Shukto (Mixed Veg)', 'Bengali', 'Paneer & Veg Curries', '1 bowl (180 g)', 180, 102, 2.8, 11.4, 5],
-  ['in-food-170', 'Aloo Posto', 'Bengali', 'Paneer & Veg Curries', '1 bowl (160 g)', 160, 166, 3.8, 15.5, 9.8],
-
-  // --- 5. Vegetables & Sabzis (45 items) ---
-  ['in-food-171', 'Lauki Sabzi (Bottle Gourd)', 'Homemade', 'Vegetables & Sabzis', '1 bowl (180 g)', 180, 56, 1.4, 6.8, 2.6],
-  ['in-food-172', 'Turai Sabzi (Ridge Gourd)', 'Homemade', 'Vegetables & Sabzis', '1 bowl (180 g)', 180, 58, 1.5, 6.5, 2.8],
-  ['in-food-173', 'Tinda Masala', 'Homemade', 'Vegetables & Sabzis', '1 bowl (180 g)', 180, 68, 1.8, 7.6, 3.3],
-  ['in-food-174', 'Karela Sabzi (Bitter Gourd)', 'Homemade', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 88, 2.2, 8.6, 4.9],
-  ['in-food-175', 'Patta Gobi Matar (Cabbage Peas)', 'Homemade', 'Vegetables & Sabzis', '1 bowl (160 g)', 160, 78, 2.6, 9.4, 3.4],
-  ['in-food-176', 'Carrot Beans Poriyal', 'South Indian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 84, 2.3, 9.8, 4.1],
-  ['in-food-177', 'Beetroot Thoran', 'Kerala', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 96, 2.4, 11.5, 4.6],
-  ['in-food-178', 'Cabbage Thoran', 'Kerala', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 88, 2.2, 8.5, 5.2],
-  ['in-food-179', 'Spinach (Palak) Stir-Fry', 'Homemade', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 62, 3.4, 4.6, 3.4],
-  ['in-food-180', 'Sauteed Broccoli & Bell Peppers', 'Fresh', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 64, 3.2, 6.8, 2.8],
-  ['in-food-181', 'Boiled Sweet Potato (Shakarkandi)', 'Fresh', 'Vegetables & Sabzis', '1 medium (150 g)', 150, 86, 1.6, 20.1, 0.1],
-  ['in-food-182', 'Boiled Potato', 'Fresh', 'Vegetables & Sabzis', '1 medium (150 g)', 150, 87, 1.9, 20.1, 0.1],
-  ['in-food-183', 'Steamed Broccoli', 'Fresh', 'Vegetables & Sabzis', '1 cup (120 g)', 120, 35, 2.4, 7.2, 0.4],
-  ['in-food-184', 'Kachumber Salad', 'Fresh', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 28, 1.2, 5.5, 0.2],
-  ['in-food-185', 'Cucumber Slices', 'Fresh', 'Vegetables & Sabzis', '1 cup (120 g)', 120, 15, 0.7, 3.6, 0.1],
-  ['in-food-186', 'Raw Carrot', 'Fresh', 'Vegetables & Sabzis', '1 medium (80 g)', 80, 41, 0.9, 9.6, 0.2],
-  ['in-food-187', 'Fresh Tomato', 'Fresh', 'Vegetables & Sabzis', '1 medium (100 g)', 100, 18, 0.9, 3.9, 0.2],
-  ['in-food-188', 'Onion (Raw)', 'Fresh', 'Vegetables & Sabzis', '1 medium (80 g)', 80, 40, 1.1, 9.3, 0.1],
-  ['in-food-189', 'Green Peas (Boiled)', 'Fresh', 'Vegetables & Sabzis', '1/2 cup (80 g)', 80, 84, 5.4, 15.6, 0.2],
-  ['in-food-190', 'Sweet Corn (Boiled)', 'Fresh', 'Vegetables & Sabzis', '1 cup (140 g)', 140, 96, 3.4, 21, 1.5],
-  ['in-food-191', 'Masala Sweet Corn', 'Street/Home', 'Vegetables & Sabzis', '1 cup (140 g)', 140, 128, 3.4, 21.5, 3.8],
-  ['in-food-192', 'Roasted Makhana (Fox Nuts)', 'Dry Roasted', 'Vegetables & Sabzis', '1 bowl (30 g)', 30, 347, 9.7, 76.9, 0.1],
-  ['in-food-193', 'Ghee Roasted Makhana', 'Homemade', 'Vegetables & Sabzis', '1 bowl (35 g)', 35, 420, 8.5, 65, 14],
-  ['in-food-194', 'Pumpkin (Kaddu) Sabzi', 'Homemade', 'Vegetables & Sabzis', '1 bowl (160 g)', 160, 74, 1.4, 11.2, 2.8],
-  ['in-food-195', 'Parwal (Pointed Gourd) Sabzi', 'Homemade', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 82, 2.1, 8.8, 4.2],
-  ['in-food-196', 'Tendli (Ivy Gourd) Bhaji', 'Maharashtrian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 78, 1.9, 8.2, 4.1],
-  ['in-food-197', 'French Beans Aloo Sabzi', 'Homemade', 'Vegetables & Sabzis', '1 bowl (160 g)', 160, 92, 2.4, 11.5, 4],
-  ['in-food-198', 'Drumstick (Moringa) Poriyal', 'South Indian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 72, 2.6, 9.5, 2.8],
-  ['in-food-199', 'Vendakkai (Bhindi) Poriyal', 'South Indian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 95, 2.4, 8.8, 5.6],
-  ['in-food-200', 'Snake Gourd (Padwal) Kootu', 'South Indian', 'Vegetables & Sabzis', '1 bowl (180 g)', 180, 84, 3.6, 10.5, 3.1],
-  ['in-food-201', 'Ash Gourd (Petha) Kootu', 'South Indian', 'Vegetables & Sabzis', '1 bowl (180 g)', 180, 78, 3.2, 9.8, 2.8],
-  ['in-food-202', 'Raw Banana (Vazhakkai) Poriyal', 'South Indian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 128, 1.9, 22, 3.8],
-  ['in-food-203', 'Arbi (Colocasia) Masala', 'North Indian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 134, 2.4, 21.5, 4.4],
-  ['in-food-204', 'Suran (Yam) Sabzi', 'Homemade', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 122, 2.2, 20.5, 3.6],
-  ['in-food-205', 'Gawar Phali (Cluster Beans) Sabzi', 'Rajasthani', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 86, 3.4, 11.2, 3.1],
-  ['in-food-206', 'Methi Aloo (Fenugreek Potato)', 'North Indian', 'Vegetables & Sabzis', '1 bowl (160 g)', 160, 118, 3.1, 15.2, 4.9],
-  ['in-food-207', 'Shimla Mirch Besan Sabzi', 'Maharashtrian', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 124, 4.4, 12.8, 6],
-  ['in-food-208', 'Sauteed Zucchini & Mushrooms', 'Fresh', 'Vegetables & Sabzis', '1 bowl (150 g)', 150, 52, 2.6, 4.8, 2.6],
-  ['in-food-209', 'Steamed Edamame (Shelled)', 'Fresh', 'Vegetables & Sabzis', '1 cup (120 g)', 120, 121, 11.9, 8.9, 5.2],
-  ['in-food-210', 'Boiled Beetroot', 'Fresh', 'Vegetables & Sabzis', '1 cup (130 g)', 130, 44, 1.7, 10, 0.2],
-  ['in-food-211', 'Radish (Mooli) Salad', 'Fresh', 'Vegetables & Sabzis', '1 cup (100 g)', 100, 16, 0.7, 3.4, 0.1],
-  ['in-food-212', 'Steamed Baby Corn', 'Fresh', 'Vegetables & Sabzis', '1 cup (120 g)', 120, 42, 2.1, 7.6, 0.4],
-  ['in-food-213', 'Avocado (Indian Butter Fruit)', 'Fresh', 'Vegetables & Sabzis', '1/2 fruit (80 g)', 80, 160, 2, 8.5, 14.7],
-  ['in-food-214', 'Roasted Garlic Mushrooms', 'Homemade', 'Vegetables & Sabzis', '1 bowl (140 g)', 140, 74, 3.6, 5.2, 4.4],
-  ['in-food-215', 'Stir-Fried Tofu & Broccoli', 'Healthy', 'Vegetables & Sabzis', '1 bowl (200 g)', 200, 104, 9.2, 6.2, 4.8],
-
-  // --- 6. South Indian Breakfast & Tiffin (39 more) ---
-  ['in-food-216', 'Plain Steamed Idli', 'South Indian', 'South Indian', '2 pieces (110 g)', 110, 142, 4.2, 29, 0.8],
-  ['in-food-217', 'Rava Idli', 'South Indian', 'South Indian', '2 pieces (130 g)', 130, 178, 4.8, 29, 4.6],
-  ['in-food-218', 'Ragi Idli', 'South Indian', 'South Indian', '2 pieces (120 g)', 120, 138, 4.4, 27.5, 1.1],
-  ['in-food-219', 'Oats Idli', 'Healthy', 'South Indian', '2 pieces (120 g)', 120, 136, 5.2, 24.5, 1.9],
-  ['in-food-220', 'Thatte Idli (Large Plate Idli)', 'Karnataka', 'South Indian', '1 piece (140 g)', 140, 145, 4.1, 29.5, 1],
-  ['in-food-221', 'Plain Sada Dosa', 'South Indian', 'South Indian', '1 dosa (90 g)', 90, 186, 4.5, 32, 4.2],
-  ['in-food-222', 'Masala Dosa', 'South Indian', 'South Indian', '1 dosa (190 g)', 190, 198, 4.2, 29, 7.2],
-  ['in-food-223', 'Ghee Roast Dosa', 'South Indian', 'South Indian', '1 dosa (110 g)', 110, 265, 4.4, 31, 13.5],
-  ['in-food-224', 'Rava Dosa', 'South Indian', 'South Indian', '1 dosa (110 g)', 110, 224, 4.6, 33, 8.2],
-  ['in-food-225', 'Ragi Dosa', 'South Indian', 'South Indian', '1 dosa (95 g)', 95, 176, 4.8, 30, 4],
-  ['in-food-226', 'Set Dosa', 'Karnataka', 'South Indian', '2 pieces (140 g)', 140, 174, 4.3, 30, 3.8],
-  ['in-food-227', 'Neer Dosa', 'Mangalorean', 'South Indian', '2 pieces (100 g)', 100, 152, 2.8, 28, 3.1],
-  ['in-food-228', 'Mysore Masala Dosa', 'Karnataka', 'South Indian', '1 dosa (210 g)', 210, 222, 4.4, 30, 9.4],
-  ['in-food-229', 'Egg Dosa', 'South Indian', 'South Indian', '1 dosa (140 g)', 140, 208, 8.8, 23, 8.8],
-  ['in-food-230', 'Onion Uttapam', 'South Indian', 'South Indian', '1 piece (140 g)', 140, 176, 4.5, 29, 4.6],
-  ['in-food-231', 'Mix Veg Uttapam', 'South Indian', 'South Indian', '1 piece (150 g)', 150, 168, 4.6, 27.5, 4.3],
-  ['in-food-232', 'Medu Vada', 'South Indian', 'South Indian', '2 pieces (100 g)', 100, 292, 8.2, 32, 14.5],
-  ['in-food-233', 'Sambar Vada', 'South Indian', 'South Indian', '2 vadas + sambar (240 g)', 240, 148, 4.8, 19, 5.8],
-  ['in-food-234', 'Ven Pongal', 'Tamil Nadu', 'South Indian', '1 bowl (200 g)', 200, 178, 4.6, 24.5, 6.8],
-  ['in-food-235', 'Khara Bath', 'Karnataka', 'South Indian', '1 bowl (180 g)', 180, 172, 4.1, 24, 6.6],
-  ['in-food-236', 'Kesari Bath', 'Karnataka', 'South Indian', '1 bowl (120 g)', 120, 265, 2.8, 42, 9.6],
-  ['in-food-237', 'Appam (Plain)', 'Kerala', 'South Indian', '2 pieces (110 g)', 110, 162, 3.1, 31, 2.8],
-  ['in-food-238', 'Idiyappam (String Hoppers)', 'Kerala / Tamil', 'South Indian', '3 pieces (135 g)', 135, 148, 2.9, 32, 0.8],
-  ['in-food-239', 'Puttu (Steamed Rice Cake)', 'Kerala', 'South Indian', '1 cylinder (150 g)', 150, 182, 3.4, 34, 3.6],
-  ['in-food-240', 'Kadala Curry (Black Chickpea Kerala)', 'Kerala', 'South Indian', '1 bowl (180 g)', 180, 142, 6.4, 17.5, 5.1],
-  ['in-food-241', 'Tiffin Sambar', 'South Indian', 'South Indian', '1 bowl (180 g)', 180, 62, 2.8, 9.2, 1.5],
-  ['in-food-242', 'Drumstick Sambar', 'South Indian', 'South Indian', '1 bowl (200 g)', 200, 66, 3.1, 9.8, 1.6],
-  ['in-food-243', 'Tomato Rasam', 'South Indian', 'South Indian', '1 bowl (180 g)', 180, 34, 1.1, 5.4, 0.9],
-  ['in-food-244', 'Pepper Rasam', 'South Indian', 'South Indian', '1 bowl (180 g)', 180, 32, 1, 5, 0.8],
-  ['in-food-245', 'Coconut Chutney', 'South Indian', 'South Indian', '2 tbsp (40 g)', 40, 198, 3.1, 8.5, 16.8],
-  ['in-food-246', 'Kara Chutney (Tomato-Onion)', 'South Indian', 'South Indian', '2 tbsp (40 g)', 40, 112, 1.8, 10.2, 7.2],
-  ['in-food-247', 'Kuzhi Paniyaram', 'Tamil Nadu', 'South Indian', '4 pieces (120 g)', 120, 188, 4.8, 28, 6.2],
-  ['in-food-248', 'Adai Dosa (Multi-Lentil)', 'Tamil Nadu', 'South Indian', '1 piece (110 g)', 110, 184, 8.2, 26, 5.2],
-  ['in-food-249', 'Ragi Mudde', 'Karnataka', 'South Indian', '1 ball (180 g)', 180, 112, 2.5, 24.2, 0.4],
-  ['in-food-250', 'Semiya Upma (Vermicelli)', 'South Indian', 'South Indian', '1 bowl (180 g)', 180, 156, 3.8, 25, 4.4],
-  ['in-food-251', 'Rava Upma (Suji Upma)', 'South Indian', 'South Indian', '1 bowl (180 g)', 180, 162, 4, 24.5, 5.2],
-  ['in-food-252', 'Bonda (Mysore Bajji)', 'South Indian', 'South Indian', '2 pieces (90 g)', 90, 315, 5.4, 34, 17.5],
-  ['in-food-253', 'Punugulu', 'Andhra', 'South Indian', '6 pieces (100 g)', 100, 295, 5.8, 35, 14.5],
-  ['in-food-254', 'Pesarattu Upma', 'Andhra', 'South Indian', '1 large piece (200 g)', 200, 176, 6.8, 25, 5.4],
-
-  // --- 7. North & West Indian Breakfast & Snacks (44 more) ---
-  ['in-food-255', 'Indori Poha with Sev', 'Madhya Pradesh', 'Breakfast', '1 plate (180 g)', 180, 198, 4.6, 31, 6.2],
-  ['in-food-256', 'Vegetable Daliya (Sweet/Salted)', 'Homemade', 'Breakfast', '1 bowl (200 g)', 200, 108, 3.6, 19.5, 1.8],
-  ['in-food-257', 'Oats Upma', 'Healthy', 'Breakfast', '1 bowl (180 g)', 180, 142, 4.8, 22, 3.8],
-  ['in-food-258', 'Khaman Dhokla', 'Gujarati', 'Snacks', '3 pieces (120 g)', 120, 168, 6.8, 25, 4.5],
-  ['in-food-259', 'Khandvi', 'Gujarati', 'Snacks', '4 rolls (100 g)', 100, 152, 6.4, 19, 5.5],
-  ['in-food-260', 'Handvo (Lentil-Rice Cake)', 'Gujarati', 'Snacks', '2 pieces (140 g)', 140, 210, 7.6, 26, 8.4],
-  ['in-food-261', 'Muthiya (Steamed Lauki)', 'Gujarati', 'Snacks', '4 pieces (120 g)', 120, 165, 5.4, 24, 5.2],
-  ['in-food-262', 'Aloo Samosa', 'Street Food', 'Snacks', '1 piece (95 g)', 95, 292, 4.8, 33, 15.8],
-  ['in-food-263', 'Kachori (Dal Kachori)', 'Street Food', 'Snacks', '1 piece (85 g)', 85, 338, 6.8, 37, 18.2],
-  ['in-food-264', 'Vada Pav', 'Mumbai Street', 'Snacks', '1 piece (145 g)', 145, 242, 5.4, 34, 9.4],
-  ['in-food-265', 'Pav Bhaji (with 2 Pav)', 'Mumbai Street', 'Snacks', '1 plate (320 g)', 320, 194, 4.6, 25, 8.4],
-  ['in-food-266', 'Misal Pav', 'Maharashtrian', 'Snacks', '1 plate (300 g)', 300, 178, 6.4, 23, 6.8],
-  ['in-food-267', 'Bhel Puri', 'Street Food', 'Snacks', '1 plate (130 g)', 130, 192, 4.4, 31, 5.6],
-  ['in-food-268', 'Pani Puri (Golgappa)', 'Street Food', 'Snacks', '6 pieces (180 g)', 180, 148, 3.2, 24, 4.2],
-  ['in-food-269', 'Sev Puri', 'Street Food', 'Snacks', '6 pieces (150 g)', 150, 224, 4.5, 29, 10],
-  ['in-food-270', 'Dahi Papdi Chaat', 'Street Food', 'Snacks', '1 plate (180 g)', 180, 178, 4.6, 24, 7.1],
-  ['in-food-271', 'Aloo Tikki Chaat', 'North Indian', 'Snacks', '1 plate (190 g)', 190, 195, 3.8, 26, 8.6],
-  ['in-food-272', 'Ragda Pattice', 'Mumbai Street', 'Snacks', '1 plate (240 g)', 240, 152, 4.8, 22, 5],
-  ['in-food-273', 'Sabudana Vada', 'Maharashtrian', 'Snacks', '2 pieces (110 g)', 110, 286, 3.4, 38, 13.5],
-  ['in-food-274', 'Kanda Bhaji (Onion Pakora)', 'Homemade', 'Snacks', '1 plate (100 g)', 100, 295, 6.2, 30, 16.8],
-  ['in-food-275', 'Paneer Pakora', 'Homemade', 'Snacks', '4 pieces (120 g)', 120, 298, 11.4, 17, 20.5],
-  ['in-food-276', 'Bread Pakora', 'Street Food', 'Snacks', '1 piece (110 g)', 110, 282, 6.5, 31, 14.8],
-  ['in-food-277', 'Litti Chokha', 'Bihari', 'Snacks', '2 littis + chokha (250 g)', 250, 204, 6.8, 28, 7.2],
-  ['in-food-278', 'Steamed Veg Momos', 'Street Food', 'Snacks', '6 pieces (150 g)', 150, 154, 4.8, 26, 3.4],
-  ['in-food-279', 'Steamed Chicken Momos', 'Street Food', 'Snacks', '6 pieces (160 g)', 160, 172, 10.6, 22, 4.4],
-  ['in-food-280', 'Paneer Roll / Kathi Roll', 'Street Food', 'Snacks', '1 roll (200 g)', 200, 232, 9.2, 26, 10],
-  ['in-food-281', 'Chicken Kathi Roll', 'Street Food', 'Snacks', '1 roll (210 g)', 210, 228, 13.4, 24, 8.6],
-  ['in-food-282', 'Egg Roll (Kolkata Style)', 'Street Food', 'Snacks', '1 roll (180 g)', 180, 238, 8.4, 26, 11],
-  ['in-food-283', 'Grilled Veg Sandwich', 'Cafe/Home', 'Snacks', '1 sandwich (160 g)', 160, 188, 5.8, 27, 6.4],
-  ['in-food-284', 'Grilled Paneer Sandwich', 'Cafe/Home', 'Snacks', '1 sandwich (180 g)', 180, 224, 10.4, 23, 9.8],
-  ['in-food-285', 'Peanut Butter Toast (2 Slices)', 'Homemade', 'Breakfast', '2 slices + 1 tbsp PB (90 g)', 90, 318, 11.2, 39, 12.8],
-  ['in-food-286', 'Overnight Chia Oats', 'Healthy', 'Breakfast', '1 jar (260 g)', 260, 134, 5.8, 18.5, 4.1],
-  ['in-food-287', 'Dabeli', 'Kutchi', 'Snacks', '1 piece (130 g)', 130, 232, 4.8, 35, 8],
-  ['in-food-288', 'Chole Bhature (Full Plate)', 'North Indian', 'Snacks', '1 plate (340 g)', 340, 248, 7.2, 31, 10.6],
-  ['in-food-289', 'Roasted Chana (Bhuna Chana)', 'Healthy Snack', 'Snacks', '1 handful (40 g)', 40, 369, 20.5, 58, 5.2],
-  ['in-food-290', 'Puffed Rice (Murmura / Kurmura)', 'Plain', 'Snacks', '1 large bowl (30 g)', 30, 382, 7.5, 85, 0.9],
-  ['in-food-291', 'Masala Murmura', 'Homemade', 'Snacks', '1 bowl (40 g)', 40, 412, 8.4, 72, 10],
-  ['in-food-292', 'Moong Dal Namkeen (Haldiram)', 'Packaged', 'Snacks', '1 small packet (30 g)', 30, 495, 22, 44, 25],
-  ['in-food-293', 'Aloo Bhujia', 'Packaged', 'Snacks', '1 small bowl (30 g)', 30, 560, 10, 46, 37],
-  ['in-food-294', 'Baked Mathri', 'Homemade', 'Snacks', '2 pieces (40 g)', 40, 415, 8.5, 62, 14.5],
-  ['in-food-295', 'Protein Bar (20g)', 'Packaged', 'Snacks', '1 bar (60 g)', 60, 355, 33.3, 35, 9.5],
-  ['in-food-296', 'Ragi Malt (Porridge)', 'Homemade', 'Breakfast', '1 glass (250 ml)', 250, 76, 2.4, 14.5, 1],
-  ['in-food-297', 'Vegetable Maggi Noodles', 'Home Style', 'Snacks', '1 bowl (220 g)', 220, 175, 4.2, 26, 6],
-  ['in-food-298', 'Soya Cutlet (Air Fried)', 'Healthy', 'Snacks', '2 pieces (100 g)', 100, 168, 14.2, 18.5, 4.1],
-
-  // --- 8. Eggs, Chicken, Mutton & Seafood (54 more) ---
-  ['in-food-299', 'Boiled Egg Whites', 'Farm Fresh', 'Protein', '4 whites (132 g)', 132, 52, 10.9, 0.7, 0.2],
-  ['in-food-300', '2-Egg Masala Omelette', 'Homemade', 'Protein', '1 omelette (120 g)', 120, 168, 11.4, 2.4, 12.6],
-  ['in-food-301', 'Egg White Omelette (4 Whites)', 'Homemade', 'Protein', '1 omelette (150 g)', 150, 78, 10.2, 2.2, 3.1],
-  ['in-food-302', 'Egg Bhurji (2 Eggs)', 'Homemade', 'Protein', '1 bowl (130 g)', 130, 174, 11.2, 3.5, 12.8],
-  ['in-food-303', 'Egg Curry (2 Eggs)', 'Homemade', 'Protein', '1 bowl (220 g)', 220, 146, 8.2, 5.4, 10.2],
-  ['in-food-304', 'Poached Egg', 'Homemade', 'Protein', '2 eggs (100 g)', 100, 143, 12.6, 0.7, 9.5],
-  ['in-food-305', 'Half-Fry / Sunny Side Up Eggs', 'Homemade', 'Protein', '2 eggs (105 g)', 105, 196, 12.2, 0.8, 15.6],
-  ['in-food-306', 'Grilled Chicken Breast (Herb)', 'High Protein', 'High Protein', '150 g cooked', 150, 165, 31, 0, 3.6],
-  ['in-food-307', 'Air-Fried Chicken Breast', 'High Protein', 'High Protein', '150 g cooked', 150, 162, 30.8, 0.5, 3.4],
-  ['in-food-308', 'Tandoori Chicken (Skinless)', 'Tandoor', 'High Protein', '200 g (2 pieces)', 200, 178, 25.4, 2.8, 7],
-  ['in-food-309', 'Chicken Tikka (Grilled)', 'Tandoor', 'High Protein', '150 g (6 pieces)', 150, 182, 26.2, 3.4, 6.8],
-  ['in-food-310', 'Chicken Malai Tikka', 'Restaurant', 'High Protein', '150 g (6 pieces)', 150, 232, 22.8, 4.2, 13.8],
-  ['in-food-311', 'Butter Chicken (Murgh Makhani)', 'Restaurant', 'High Protein', '1 bowl (220 g)', 220, 218, 14.5, 7.6, 14.4],
-  ['in-food-312', 'Kadai Chicken', 'Restaurant', 'High Protein', '1 bowl (220 g)', 220, 176, 16.8, 5.2, 9.8],
-  ['in-food-313', 'Chicken Korma', 'Mughlai', 'High Protein', '1 bowl (220 g)', 220, 208, 14.8, 6.4, 13.6],
-  ['in-food-314', 'Chicken Chettinad', 'South Indian', 'High Protein', '1 bowl (220 g)', 220, 174, 16.5, 5.6, 9.4],
-  ['in-food-315', 'Chicken Pepper Fry', 'South Indian', 'High Protein', '150 g', 150, 196, 22.4, 4.8, 9.6],
-  ['in-food-316', 'Chicken Keema Matar', 'Homemade', 'High Protein', '1 bowl (200 g)', 200, 164, 18.2, 5.4, 7.6],
-  ['in-food-317', 'Chicken Seekh Kebab', 'Tandoor', 'High Protein', '2 skewers (140 g)', 140, 204, 21.5, 4.2, 11],
-  ['in-food-318', 'Chilli Chicken (Dry)', 'Indo-Chinese', 'High Protein', '1 plate (180 g)', 180, 218, 18.4, 11.2, 11],
-  ['in-food-319', 'Chicken Clear Soup', 'Homemade', 'High Protein', '1 bowl (250 ml)', 250, 48, 6.4, 2.2, 1.4],
-  ['in-food-320', 'Chicken Thigh (Grilled Skinless)', 'Fresh', 'High Protein', '150 g cooked', 150, 209, 26, 0, 10.9],
-  ['in-food-321', 'Chicken Liver Fry', 'Homemade', 'High Protein', '120 g', 120, 172, 23.5, 2.5, 7.2],
-  ['in-food-322', 'Mutton Rogan Josh', 'Kashmiri', 'High Protein', '1 bowl (220 g)', 220, 216, 16.4, 4.8, 14.6],
-  ['in-food-323', 'Home Mutton Curry', 'Homemade', 'High Protein', '1 bowl (220 g)', 220, 198, 17.2, 4.5, 12.2],
-  ['in-food-324', 'Mutton Keema', 'Homemade', 'High Protein', '1 bowl (180 g)', 180, 224, 18.6, 4.2, 14.5],
-  ['in-food-325', 'Mutton Seekh Kebab', 'Mughlai', 'High Protein', '2 skewers (140 g)', 140, 242, 19.5, 3.8, 16.5],
-  ['in-food-326', 'Rohu Fish Curry (Bengali)', 'Bengali', 'Seafood', '1 bowl (200 g)', 200, 138, 14.8, 4.2, 6.8],
-  ['in-food-327', 'Surmai (Kingfish) Tawa Fry', 'Coastal', 'Seafood', '1 fillet (150 g)', 150, 184, 20.5, 3.2, 9.8],
-  ['in-food-328', 'Pomfret Masala Fry', 'Coastal', 'Seafood', '1 fish (160 g)', 160, 178, 19.8, 3.6, 9.2],
-  ['in-food-329', 'Kerala Fish Curry (Meen Curry)', 'Kerala', 'Seafood', '1 bowl (200 g)', 200, 134, 14.5, 3.8, 6.6],
-  ['in-food-330', 'Goan Fish Curry', 'Goan', 'Seafood', '1 bowl (200 g)', 200, 152, 13.8, 4.6, 8.8],
-  ['in-food-331', 'Grilled Rohu / Catla', 'Homemade', 'Seafood', '150 g', 150, 132, 21.2, 0.5, 4.6],
-  ['in-food-332', 'Grilled Salmon Fillet', 'Fresh', 'Seafood', '150 g', 150, 206, 22.1, 0, 12.4],
-  ['in-food-333', 'Tuna in Water (Drained)', 'Canned', 'Seafood', '100 g', 100, 116, 25.5, 0, 0.8],
-  ['in-food-334', 'Prawns Masala / Curry', 'Coastal', 'Seafood', '1 bowl (180 g)', 180, 136, 18.2, 4.4, 5],
-  ['in-food-335', 'Garlic Butter Prawns', 'Coastal', 'Seafood', '150 g', 150, 154, 20.4, 2.1, 6.8],
-  ['in-food-336', 'Boiled / Steamed Prawns', 'Plain', 'Seafood', '120 g', 120, 99, 24, 0.2, 0.3],
-  ['in-food-337', 'Bangda (Mackerel) Fry', 'Coastal', 'Seafood', '1 fish (140 g)', 140, 214, 19.4, 2.8, 13.8],
-  ['in-food-338', 'Bombil (Bombay Duck) Fry', 'Coastal', 'Seafood', '120 g', 120, 192, 16.5, 8.2, 10.4],
-  ['in-food-339', 'Chicken Salami / Cold Cut', 'Packaged', 'High Protein', '4 slices (60 g)', 60, 148, 17.5, 2.5, 7.5],
-  ['in-food-340', 'Chicken Sausage (Grilled)', 'Packaged', 'High Protein', '2 sausages (100 g)', 100, 195, 15.8, 3.2, 13],
-  ['in-food-341', 'Egg Salad (Light Mayo)', 'Homemade', 'Protein', '1 bowl (140 g)', 140, 164, 10.8, 2.2, 12.4],
-  ['in-food-342', 'Shredded Chicken Salad Bowl', 'Healthy', 'High Protein', '1 bowl (220 g)', 220, 114, 17.2, 4.6, 3],
-  ['in-food-343', 'Hilsa (Ilish) Bhapa', 'Bengali', 'Seafood', '150 g', 150, 248, 17.8, 2.4, 18.5],
-  ['in-food-344', 'Crab Masala', 'Coastal', 'Seafood', '180 g', 180, 128, 16.4, 4.2, 5],
-  ['in-food-345', 'Squid (Calamari) Pepper Fry', 'Coastal', 'Seafood', '150 g', 150, 146, 17.8, 4.6, 6],
-  ['in-food-346', 'Chicken Reshmi Kebab', 'Tandoor', 'High Protein', '150 g', 150, 206, 22.8, 3.8, 11],
-  ['in-food-347', 'Chicken Popcorn (Air Fried)', 'Snack', 'High Protein', '100 g', 100, 212, 19.5, 14, 8.5],
-  ['in-food-348', 'Duck Curry (Assamese/Kerala)', 'Regional', 'High Protein', '200 g', 200, 238, 16.8, 4.5, 16.8],
-  ['in-food-349', 'Basa Fish Fillet (Grilled)', 'Fresh', 'Seafood', '150 g', 150, 112, 19.8, 0.4, 3.2],
-  ['in-food-350', 'Tilapia Fillet (Pan Seared)', 'Fresh', 'Seafood', '150 g', 150, 128, 24.2, 0, 3.1],
-  ['in-food-351', 'Prawn Balchao', 'Goan', 'Seafood', '100 g', 100, 178, 17.4, 6.2, 9.2],
-  ['in-food-352', 'Chicken Haleem', 'Hyderabadi', 'High Protein', '1 bowl (220 g)', 220, 184, 11.4, 17.5, 7.6],
-
-  // --- 9. Dairy, Curd & Milk Beverages (29 more) ---
-  ['in-food-353', 'Full Cream Milk (Cow/Buffalo Blend)', 'Amul Gold', 'Dairy', '1 glass (250 ml)', 250, 88, 3.3, 4.8, 6],
-  ['in-food-354', 'Toned Milk', 'Amul Taaza', 'Dairy', '1 glass (250 ml)', 250, 58, 3.2, 4.9, 3],
-  ['in-food-355', 'Double Toned Milk', 'Mother Dairy', 'Dairy', '1 glass (250 ml)', 250, 46, 3.2, 5, 1.5],
-  ['in-food-356', 'Skim Milk (Zero Fat)', 'Amul Slim n Trim', 'Dairy', '1 glass (250 ml)', 250, 35, 3.4, 5, 0.1],
-  ['in-food-357', 'Low-Fat Curd (Dahi)', 'Homemade', 'Dairy', '1 katori (120 g)', 120, 56, 4.4, 5.2, 1.8],
-  ['in-food-358', 'Greek Yogurt (Plain Unsweetened)', 'Epigamia', 'Dairy', '1 cup (90 g)', 90, 92, 8.8, 5.2, 4],
-  ['in-food-359', 'Greek Yogurt (0% Fat)', 'Epigamia / Milky Mist', 'Dairy', '1 cup (90 g)', 90, 62, 10, 4.8, 0.2],
-  ['in-food-360', 'Hung Curd (Chakka)', 'Homemade', 'Dairy', '1/2 cup (100 g)', 100, 134, 9.6, 5.5, 8.2],
-  ['in-food-361', 'Cucumber Boondi Raita', 'Homemade', 'Dairy', '1 katori (120 g)', 120, 88, 3.8, 7.4, 4.8],
-  ['in-food-362', 'Kachumber Raita', 'Homemade', 'Dairy', '1 katori (120 g)', 120, 62, 3.5, 5.2, 3],
-  ['in-food-363', 'Masala Chaas (Spiced Buttermilk)', 'Amul / Home', 'Dairy', '1 glass (250 ml)', 250, 28, 1.4, 2.6, 1.2],
-  ['in-food-364', 'Sweet Lassi', 'Punjabi', 'Dairy', '1 glass (250 ml)', 250, 108, 3.1, 16.5, 3.2],
-  ['in-food-365', 'Salted Jeera Lassi', 'Homemade', 'Dairy', '1 glass (250 ml)', 250, 62, 3.2, 5.1, 3.1],
-  ['in-food-366', 'Mango Lassi', 'Restaurant', 'Dairy', '1 glass (250 ml)', 250, 118, 2.8, 19.5, 3.1],
-  ['in-food-367', 'Cheddar / Processed Cheese Cube', 'Amul', 'Dairy', '1 cube (25 g)', 25, 326, 20, 2.5, 26],
-  ['in-food-368', 'Mozzarella Cheese (Shredded)', 'Amul', 'Dairy', '30 g', 30, 298, 22.4, 2.8, 21.8],
-  ['in-food-369', 'Salted Butter', 'Amul', 'Dairy', '1 tbsp (14 g)', 14, 717, 0.5, 0.1, 81],
-  ['in-food-370', 'Fresh Malai (Dairy Cream)', 'Homemade', 'Dairy', '1 tbsp (15 g)', 15, 315, 2.2, 3.2, 32.5],
-  ['in-food-371', 'Unsweetened Soy Milk', 'Sofit', 'Dairy', '1 glass (250 ml)', 250, 42, 3.8, 2.4, 1.9],
-  ['in-food-372', 'Unsweetened Almond Milk', 'Raw Pressery / Epigamia', 'Dairy', '1 glass (250 ml)', 250, 19, 0.7, 0.6, 1.5],
-  ['in-food-373', 'Oat Milk', 'Packaged', 'Dairy', '1 glass (250 ml)', 250, 48, 1, 7.5, 1.5],
-  ['in-food-374', 'High-Protein Milkshake (25g)', 'Amul Pro / Epigamia', 'Dairy', '1 bottle (250 ml)', 250, 74, 10, 5.2, 1.4],
-  ['in-food-375', 'High-Protein Buttermilk (Amul)', 'Amul', 'Dairy', '1 tetra (200 ml)', 200, 54, 7.5, 4.2, 0.6],
-  ['in-food-376', 'High-Protein Lassi (Amul)', 'Amul', 'Dairy', '1 tetra (200 ml)', 200, 62, 7.5, 6.2, 0.7],
-  ['in-food-377', 'Srikhand (Kesar Pista)', 'Amul / Chitale', 'Dairy', '1 katori (100 g)', 100, 268, 5.8, 36, 11.2],
-  ['in-food-378', 'Mishti Doi', 'Bengali', 'Dairy', '1 cup (100 g)', 100, 168, 4.2, 24.5, 5.8],
-  ['in-food-379', 'Cottage Cheese (Low-Fat Chhena)', 'Homemade', 'Dairy', '100 g', 100, 178, 19.2, 3.4, 9.6],
-  ['in-food-380', 'Whey Water / Chhena Whey', 'Homemade', 'Dairy', '1 glass (250 ml)', 250, 24, 0.9, 4.8, 0.1],
-  ['in-food-381', 'Kefir (Plain Probiotic)', 'Cultured', 'Dairy', '1 cup (200 ml)', 200, 56, 3.6, 4.5, 2.5],
-
-  // --- 10. Fruits (29 more) ---
-  ['in-food-382', 'Apple (Medium, With Skin)', 'Fresh Fruit', 'Fruit', '1 medium (160 g)', 160, 52, 0.3, 13.8, 0.2],
-  ['in-food-383', 'Alphonso Mango (Pulp)', 'Fresh Fruit', 'Fruit', '1 cup (150 g)', 150, 65, 0.8, 16.5, 0.4],
-  ['in-food-384', 'Papaya (Diced)', 'Fresh Fruit', 'Fruit', '1 bowl (150 g)', 150, 43, 0.5, 10.8, 0.3],
-  ['in-food-385', 'Guava (Amrood)', 'Fresh Fruit', 'Fruit', '1 medium (130 g)', 130, 68, 2.6, 14.3, 1],
-  ['in-food-386', 'Pomegranate (Anar Arils)', 'Fresh Fruit', 'Fruit', '1 cup (150 g)', 150, 83, 1.7, 18.7, 1.2],
-  ['in-food-387', 'Watermelon (Tarbooz)', 'Fresh Fruit', 'Fruit', '1 bowl (200 g)', 200, 30, 0.6, 7.6, 0.2],
-  ['in-food-388', 'Muskmelon (Kharbuja)', 'Fresh Fruit', 'Fruit', '1 bowl (180 g)', 180, 34, 0.8, 8.2, 0.2],
-  ['in-food-389', 'Orange / Mosambi (Segments)', 'Fresh Fruit', 'Fruit', '1 medium (130 g)', 130, 47, 0.9, 11.8, 0.1],
-  ['in-food-390', 'Kinnow Mandarin', 'Fresh Fruit', 'Fruit', '1 medium (120 g)', 120, 49, 0.8, 12.2, 0.2],
-  ['in-food-391', 'Green Grapes', 'Fresh Fruit', 'Fruit', '1 cup (150 g)', 150, 69, 0.7, 18.1, 0.2],
-  ['in-food-392', 'Pineapple Chunks', 'Fresh Fruit', 'Fruit', '1 cup (150 g)', 150, 50, 0.5, 13.1, 0.1],
-  ['in-food-393', 'Chikoo (Sapodilla)', 'Fresh Fruit', 'Fruit', '2 small (140 g)', 140, 83, 0.4, 20, 1.1],
-  ['in-food-394', 'Custard Apple (Sitaphal)', 'Fresh Fruit', 'Fruit', '1 medium (120 g pulp)', 120, 94, 2.1, 23.6, 0.3],
-  ['in-food-395', 'Lychee (Peeled)', 'Fresh Fruit', 'Fruit', '10 pieces (100 g)', 100, 66, 0.8, 16.5, 0.4],
-  ['in-food-396', 'Jamun (Black Plum)', 'Fresh Fruit', 'Fruit', '1 cup (120 g)', 120, 60, 0.7, 15.6, 0.2],
-  ['in-food-397', 'Ber (Indian Jujube)', 'Fresh Fruit', 'Fruit', '1 cup (100 g)', 100, 79, 1.2, 20.2, 0.2],
-  ['in-food-398', 'Pear (Nashpati)', 'Fresh Fruit', 'Fruit', '1 medium (150 g)', 150, 57, 0.4, 15.2, 0.1],
-  ['in-food-399', 'Kiwi', 'Fresh Fruit', 'Fruit', '2 pieces (140 g)', 140, 61, 1.1, 14.7, 0.5],
-  ['in-food-400', 'Strawberries', 'Fresh Fruit', 'Fruit', '1 cup (150 g)', 150, 32, 0.7, 7.7, 0.3],
-  ['in-food-401', 'Blueberries', 'Fresh Fruit', 'Fruit', '1/2 cup (75 g)', 75, 57, 0.7, 14.5, 0.3],
-  ['in-food-402', 'Dragon Fruit', 'Fresh Fruit', 'Fruit', '1 bowl (150 g)', 150, 60, 1.2, 13, 0.4],
-  ['in-food-403', 'Peach (Aadu)', 'Fresh Fruit', 'Fruit', '1 medium (140 g)', 140, 39, 0.9, 9.5, 0.3],
-  ['in-food-404', 'Plum (Aloo Bukhara)', 'Fresh Fruit', 'Fruit', '2 medium (130 g)', 130, 46, 0.7, 11.4, 0.3],
-  ['in-food-405', 'Fresh Coconut Meat', 'Fresh', 'Fruit', '30 g', 30, 354, 3.3, 15.2, 33.5],
-  ['in-food-406', 'Tender Coconut Malai', 'Fresh', 'Fruit', '100 g', 100, 140, 1.8, 7.5, 11.5],
-  ['in-food-407', 'Amla (Indian Gooseberry)', 'Fresh', 'Fruit', '2 pieces (50 g)', 50, 44, 0.9, 10.2, 0.6],
-  ['in-food-408', 'Bael Fruit Pulp', 'Fresh', 'Fruit', '100 g', 100, 137, 1.8, 31.8, 0.3],
-  ['in-food-409', 'Jackfruit Ripe (Kathal)', 'Fresh', 'Fruit', '1 cup (150 g)', 150, 95, 1.7, 23.2, 0.6],
-  ['in-food-410', 'Elaichi Banana (Yelakki)', 'Fresh Fruit', 'Fruit', '2 small (110 g)', 110, 96, 1.1, 24.5, 0.3],
-
-  // --- 11. Dry Fruits, Nuts & Seeds (24 more) ---
-  ['in-food-411', 'Almonds (Badam)', 'Whole', 'Nuts & Seeds', '10 almonds (12 g)', 12, 579, 21.2, 21.6, 49.9],
-  ['in-food-412', 'Soaked Almonds (Peeled)', 'Homemade', 'Nuts & Seeds', '10 almonds (14 g)', 14, 540, 20, 20, 46.5],
-  ['in-food-413', 'Walnuts (Akhrot Halves)', 'Whole', 'Nuts & Seeds', '4 halves (14 g)', 14, 654, 15.2, 13.7, 65.2],
-  ['in-food-414', 'Cashews (Kaju)', 'Whole', 'Nuts & Seeds', '10 cashews (15 g)', 15, 553, 18.2, 30.2, 43.9],
-  ['in-food-415', 'Pistachios (Pista, Shelled)', 'Roasted', 'Nuts & Seeds', '20 kernels (15 g)', 15, 562, 20.2, 27.2, 45.3],
-  ['in-food-416', 'Roasted Peanuts (Moongfali)', 'Dry Roasted', 'Nuts & Seeds', '1 handful (30 g)', 30, 585, 24.4, 21.3, 49.7],
-  ['in-food-417', 'Boiled Peanuts', 'Street/Home', 'Nuts & Seeds', '1/2 cup (50 g)', 50, 318, 13.5, 21.3, 22],
-  ['in-food-418', 'Raisins (Kishmish)', 'Dried', 'Nuts & Seeds', '1 tbsp (15 g)', 15, 299, 3.1, 79.2, 0.5],
-  ['in-food-419', 'Dates (Khajoor, Seedless)', 'Dried', 'Nuts & Seeds', '2 dates (18 g)', 18, 282, 2.5, 75, 0.4],
-  ['in-food-420', 'Dried Figs (Anjeer)', 'Dried', 'Nuts & Seeds', '2 figs (20 g)', 20, 249, 3.3, 63.9, 0.9],
-  ['in-food-421', 'Dried Apricots (Khubani)', 'Dried', 'Nuts & Seeds', '4 pieces (28 g)', 28, 241, 3.4, 62.6, 0.5],
-  ['in-food-422', 'Chia Seeds', 'Raw', 'Nuts & Seeds', '1 tbsp (12 g)', 12, 486, 16.5, 42.1, 30.7],
-  ['in-food-423', 'Flax Seeds (Alsi, Roasted)', 'Roasted', 'Nuts & Seeds', '1 tbsp (10 g)', 10, 534, 18.3, 28.9, 42.2],
-  ['in-food-424', 'Pumpkin Seeds (Kaddu Beej)', 'Roasted', 'Nuts & Seeds', '1 tbsp (15 g)', 15, 559, 30.2, 10.7, 49.1],
-  ['in-food-425', 'Sunflower Seeds', 'Roasted', 'Nuts & Seeds', '1 tbsp (15 g)', 15, 584, 20.8, 20, 51.5],
-  ['in-food-426', 'Watermelon Seeds (Magaz)', 'Shelled', 'Nuts & Seeds', '1 tbsp (15 g)', 15, 557, 28.3, 15.3, 47.4],
-  ['in-food-427', 'White Sesame Seeds (Til)', 'Roasted', 'Nuts & Seeds', '1 tbsp (10 g)', 10, 573, 17.7, 23.4, 49.7],
-  ['in-food-428', 'Hemp Hearts (Shelled Hemp Seeds)', 'Raw', 'Nuts & Seeds', '1 tbsp (15 g)', 15, 553, 31.6, 8.7, 48.8],
-  ['in-food-429', 'Sabja / Basil Seeds (Dry)', 'Raw', 'Nuts & Seeds', '1 tbsp (10 g)', 10, 442, 14.8, 63.8, 13.8],
-  ['in-food-430', 'Almond Butter (Unsweetened)', 'Nut Butter', 'Nuts & Seeds', '1 tbsp (16 g)', 16, 614, 21, 18.8, 55.5],
-  ['in-food-431', 'Dry Coconut (Copra)', 'Dried', 'Nuts & Seeds', '20 g', 20, 660, 6.9, 23.7, 64.5],
-  ['in-food-432', 'Hazelnuts', 'Whole', 'Nuts & Seeds', '15 g', 15, 628, 15, 16.7, 60.8],
-  ['in-food-433', 'Pine Nuts (Chilgoza)', 'Whole', 'Nuts & Seeds', '15 g', 15, 673, 13.7, 13.1, 68.4],
-  ['in-food-434', 'Mixed Trail Mix (Nuts & Seeds)', 'Packaged', 'Nuts & Seeds', '1 handful (30 g)', 30, 560, 19.5, 24, 44],
-
-  // --- 12. Sweets, Desserts & Festive Foods (25 items) ---
-  ['in-food-435', 'Gulab Jamun', 'Mithai', 'Sweets', '1 piece (45 g)', 45, 325, 4.2, 48, 13],
-  ['in-food-436', 'Rasgulla (With Syrup Squeezed)', 'Bengali Mithai', 'Sweets', '1 piece (45 g)', 45, 186, 4.6, 38, 1.8],
-  ['in-food-437', 'Rasmalai', 'Mithai', 'Sweets', '1 piece (75 g)', 75, 212, 5.4, 28, 8.8],
-  ['in-food-438', 'Kaju Katli', 'Mithai', 'Sweets', '2 pieces (35 g)', 35, 448, 8.8, 54, 22],
-  ['in-food-439', 'Besan Ladoo', 'Homemade', 'Sweets', '1 piece (40 g)', 40, 456, 8.4, 52, 23.8],
-  ['in-food-440', 'Motichoor Ladoo', 'Mithai', 'Sweets', '1 piece (45 g)', 45, 385, 5.2, 56, 15.8],
-  ['in-food-441', 'Dry Fruit & Dates Ladoo (No Sugar)', 'Healthy', 'Sweets', '1 piece (30 g)', 30, 385, 7.8, 52, 16.5],
-  ['in-food-442', 'Jalebi', 'Street/Mithai', 'Sweets', '2 pieces (60 g)', 60, 392, 2.4, 62, 15],
-  ['in-food-443', 'Gajar Ka Halwa', 'Homemade', 'Sweets', '1 katori (100 g)', 100, 246, 4.2, 32, 11.4],
-  ['in-food-444', 'Moong Dal Halwa', 'Mithai', 'Sweets', '1 katori (100 g)', 100, 336, 6.4, 36, 18.6],
-  ['in-food-445', 'Sooji Halwa (Sheera)', 'Homemade', 'Sweets', '1 katori (100 g)', 100, 268, 3.6, 39, 11],
-  ['in-food-446', 'Rice Kheer (Payasam)', 'Homemade', 'Sweets', '1 bowl (150 g)', 150, 148, 3.8, 22, 5],
-  ['in-food-447', 'Vermicelli Payasam (Semiya Kheer)', 'Homemade', 'Sweets', '1 bowl (150 g)', 150, 158, 3.6, 24, 5.4],
-  ['in-food-448', 'Soan Papdi', 'Haldiram', 'Sweets', '1 piece (25 g)', 25, 488, 5.2, 66, 22.8],
-  ['in-food-449', 'Milk Barfi / Khoya Barfi', 'Mithai', 'Sweets', '1 piece (35 g)', 35, 382, 8.6, 49, 17],
-  ['in-food-450', 'Peda (Mathura/Kesar)', 'Mithai', 'Sweets', '1 piece (25 g)', 25, 376, 8.8, 48, 16.5],
-  ['in-food-451', 'Sandesh (Bengali)', 'Bengali Mithai', 'Sweets', '1 piece (30 g)', 30, 285, 10.5, 36, 11],
-  ['in-food-452', 'Peanut Chikki (Gur)', 'Lonavala', 'Sweets', '1 piece (25 g)', 25, 476, 12.8, 54, 23.2],
-  ['in-food-453', 'Sesame Chikki (Til Patti)', 'Winter Mithai', 'Sweets', '1 piece (25 g)', 25, 468, 9.8, 56, 22.5],
-  ['in-food-454', 'Mysore Pak', 'South Indian', 'Sweets', '1 piece (35 g)', 35, 482, 5.2, 48, 30],
-  ['in-food-455', 'Dark Chocolate (70% Cacao)', 'Amul / Lindt', 'Sweets', '2 squares (20 g)', 20, 598, 7.8, 45.9, 42.6],
-  ['in-food-456', 'Dark Chocolate (85% Cacao)', 'Amul', 'Sweets', '2 squares (20 g)', 20, 580, 9.5, 30, 46],
-  ['in-food-457', 'Vanilla Ice Cream', 'Amul', 'Sweets', '1 scoop (65 g)', 65, 207, 3.5, 23.6, 11],
-  ['in-food-458', 'Mango Kulfi', 'Indian', 'Sweets', '1 stick (70 g)', 70, 218, 4.4, 27.5, 10],
-  ['in-food-459', 'Organic Jaggery (Gur)', 'Natural Sweetener', 'Sweets', '1 tbsp (15 g)', 15, 383, 0.4, 98, 0.1],
-
-  // --- 13. Beverages, Chai, Coffee & Smoothies (20 items) ---
-  ['in-food-460', 'Masala Chai (With Milk & 1 tsp Sugar)', 'Homemade', 'Beverages', '1 cup (150 ml)', 150, 48, 1.4, 6.8, 1.6],
-  ['in-food-461', 'Masala Chai (Unsweetened)', 'Homemade', 'Beverages', '1 cup (150 ml)', 150, 32, 1.4, 2.8, 1.6],
-  ['in-food-462', 'South Indian Filter Coffee (With Sugar)', 'Homemade', 'Beverages', '1 cup (150 ml)', 150, 56, 1.8, 7.6, 2],
-  ['in-food-463', 'Black Coffee (Unsweetened)', 'Brewed', 'Beverages', '1 cup (200 ml)', 200, 2, 0.2, 0.1, 0],
-  ['in-food-464', 'Cold Coffee (Milk & Sugar)', 'Cafe', 'Beverages', '1 glass (250 ml)', 250, 74, 2.4, 10.5, 2.4],
-  ['in-food-465', 'Green Tea (Unsweetened)', 'Brewed', 'Beverages', '1 cup (200 ml)', 200, 1, 0, 0.2, 0],
-  ['in-food-466', 'Tender Coconut Water (Nariyal Pani)', 'Fresh', 'Beverages', '1 glass (250 ml)', 250, 19, 0.7, 3.7, 0.2],
-  ['in-food-467', 'Fresh Nimbu Pani (With Sugar)', 'Homemade', 'Beverages', '1 glass (250 ml)', 250, 34, 0.1, 8.6, 0],
-  ['in-food-468', 'Jeera Nimbu Pani (No Sugar)', 'Homemade', 'Beverages', '1 glass (250 ml)', 250, 8, 0.1, 1.8, 0],
-  ['in-food-469', 'Sugarcane Juice (Ganne Ka Ras)', 'Fresh', 'Beverages', '1 glass (250 ml)', 250, 66, 0.2, 16.5, 0],
-  ['in-food-470', 'Aam Panna', 'Homemade', 'Beverages', '1 glass (250 ml)', 250, 52, 0.2, 13, 0],
-  ['in-food-471', 'Sattu Drink (Namkeen Chana Sattu)', 'Bihari', 'Beverages', '1 glass (250 ml)', 250, 54, 3.4, 8.6, 0.7],
-  ['in-food-472', 'Banana Whey Protein Smoothie', 'Homemade', 'Beverages', '1 shaker (350 ml)', 350, 96, 8.2, 12.2, 1.5],
-  ['in-food-473', 'Mango Yogurt Smoothie', 'Homemade', 'Beverages', '1 glass (250 ml)', 250, 88, 3.6, 14.5, 1.8],
-  ['in-food-474', 'Haldi Doodh (Turmeric Milk, Toned)', 'Homemade', 'Beverages', '1 cup (200 ml)', 200, 62, 3.2, 5.4, 3],
-  ['in-food-475', 'Thandai', 'Festive', 'Beverages', '1 glass (250 ml)', 250, 124, 3.8, 15.2, 5.4],
-  ['in-food-476', 'Jaljeera', 'Homemade', 'Beverages', '1 glass (250 ml)', 250, 14, 0.2, 3.2, 0.1],
-  ['in-food-477', 'Fresh Orange Juice (Unsweetened)', 'Fresh', 'Beverages', '1 glass (250 ml)', 250, 45, 0.7, 10.4, 0.2],
-  ['in-food-478', 'Fresh Pomegranate Juice', 'Fresh', 'Beverages', '1 glass (250 ml)', 250, 54, 0.2, 13.1, 0.3],
-  ['in-food-479', 'Kokum Sharbat', 'Maharashtrian', 'Beverages', '1 glass (250 ml)', 250, 48, 0.1, 12, 0],
-
-  // --- 14. Oils, Ghee, Chutneys & Condiments (15 items) ---
-  ['in-food-480', 'Cow Ghee (Clarified Butter)', 'Amul / A2', 'Oils & Condiments', '1 tsp (5 g)', 5, 900, 0, 0, 100],
-  ['in-food-481', 'Cold-Pressed Mustard Oil', 'Kachi Ghani', 'Oils & Condiments', '1 tbsp (14 g)', 14, 884, 0, 0, 100],
-  ['in-food-482', 'Groundnut (Peanut) Oil', 'Cold Pressed', 'Oils & Condiments', '1 tbsp (14 g)', 14, 884, 0, 0, 100],
-  ['in-food-483', 'Extra Virgin Olive Oil', 'Cooking', 'Oils & Condiments', '1 tbsp (14 g)', 14, 884, 0, 0, 100],
-  ['in-food-484', 'Virgin Coconut Oil', 'Cold Pressed', 'Oils & Condiments', '1 tbsp (14 g)', 14, 862, 0, 0, 100],
-  ['in-food-485', 'Coriander Mint Chutney (Green)', 'Homemade', 'Oils & Condiments', '2 tbsp (30 g)', 30, 52, 2.2, 6.8, 1.8],
-  ['in-food-486', 'Tamarind Date Chutney (Sweet)', 'Homemade', 'Oils & Condiments', '2 tbsp (30 g)', 30, 168, 0.9, 41, 0.2],
-  ['in-food-487', 'Garlic Peanut Chutney (Dry)', 'Maharashtrian', 'Oils & Condiments', '1 tbsp (15 g)', 15, 445, 16, 22, 33],
-  ['in-food-488', 'Mango Pickle (Aam Ka Achar)', 'Homemade', 'Oils & Condiments', '1 tbsp (15 g)', 15, 198, 1.6, 12.5, 16],
-  ['in-food-489', 'Raw Honey', 'Dabur / Forest', 'Oils & Condiments', '1 tbsp (20 g)', 20, 304, 0.3, 82.4, 0],
-  ['in-food-490', 'Tomato Ketchup', 'Kissan / Heinz', 'Oils & Condiments', '1 tbsp (15 g)', 15, 112, 1.3, 25.8, 0.2],
-  ['in-food-491', 'Gunpowder / Idli Podi', 'South Indian', 'Oils & Condiments', '1 tbsp (12 g)', 12, 418, 14.5, 44, 20.5],
-  ['in-food-492', 'Flaxseed Chutney Podi', 'Healthy', 'Oils & Condiments', '1 tbsp (12 g)', 12, 442, 17, 30, 28],
-  ['in-food-493', 'Eggless Mayonnaise', 'Packaged', 'Oils & Condiments', '1 tbsp (15 g)', 15, 580, 0.5, 8.5, 61],
-  ['in-food-494', 'Schezwan Sauce', 'Chings', 'Oils & Condiments', '1 tbsp (15 g)', 15, 224, 1.4, 18, 16.5],
-
-  // --- 15. Packaged Staples, Oats & Supplements (16 items -> 510 total) ---
-  ['in-food-495', 'Rolled Oats (Dry)', 'Quaker / Saffola', 'Breakfast', '1/2 cup (40 g)', 40, 379, 13.2, 67.7, 6.5],
-  ['in-food-496', 'Steel-Cut Oats (Dry)', 'Staple', 'Breakfast', '40 g dry', 40, 375, 13.5, 66.8, 6.4],
-  ['in-food-497', 'Masala Oats (Cooked)', 'Saffola', 'Breakfast', '1 bowl (220 g)', 220, 96, 2.8, 16.5, 2],
-  ['in-food-498', 'No-Added-Sugar Muesli', 'Bagrrys', 'Breakfast', '1 bowl (45 g)', 45, 368, 10.5, 68, 5.8],
-  ['in-food-499', 'Cornflakes (Plain)', 'Kelloggs', 'Breakfast', '1 bowl (30 g)', 30, 378, 7.2, 84, 0.9],
-  ['in-food-500', 'Whey Protein Concentrate', '1 scoop in water', 'Supplements', '1 scoop (33 g)', 33, 388, 74, 9.5, 5.8],
-  ['in-food-501', 'Plant Protein (Pea & Brown Rice)', '1 scoop in water', 'Supplements', '1 scoop (35 g)', 35, 378, 71.4, 11.4, 4.8],
-  ['in-food-502', 'Casein Protein Powder', '1 scoop in water', 'Supplements', '1 scoop (33 g)', 33, 365, 73, 10, 3],
-  ['in-food-503', 'Creatine Monohydrate', 'Micronized', 'Supplements', '1 scoop (5 g)', 5, 0, 0, 0, 0],
-  ['in-food-504', 'Roasted Sattu Powder (Chana)', 'Staple', 'Supplements', '2 tbsp (30 g)', 30, 386, 22.5, 60, 5.5],
-  ['in-food-505', 'Besan (Gram Flour, Dry)', 'Staple', 'Dal & Legumes', '50 g', 50, 387, 22.4, 57.8, 6.7],
-  ['in-food-506', 'Whole Wheat Atta (Dry)', 'Ashirvaad', 'Breads', '50 g', 50, 341, 11.8, 71.2, 1.7],
-  ['in-food-507', 'Ragi Flour (Finger Millet, Dry)', 'Staple', 'Breads', '50 g', 50, 328, 7.3, 72, 1.3],
-  ['in-food-508', 'Dry Quinoa', 'Staple', 'Grains & Rice', '50 g', 50, 368, 14.1, 64.2, 6.1],
-  ['in-food-509', 'Raw White Basmati Rice (Dry)', 'India Gate', 'Grains & Rice', '50 g', 50, 356, 7.2, 79, 0.6],
-  ['in-food-510', 'Amul Dark Chocolate Whey Shake', 'Packaged', 'Supplements', '1 tetra (200 ml)', 200, 72, 10, 5.5, 1],
-];
-
-export const VERIFIED_INDIAN_FOODS_DATA: FoodItem[] = RAW_INDIAN_FOODS.map(
-  ([id, name, brand, category, servingLabel, servingGrams, kcal100, p100, c100, f100, extraMeasures, barcode]) => ({
-    id,
-    ownerId: 'system',
-    verified: id.startsWith('sys-'),
-    name,
-    brand,
-    category,
-    servingLabel,
-    servingGrams,
-    calories: Math.round((kcal100 * servingGrams) / 100),
-    protein: Math.round((p100 * servingGrams) / 100),
-    carbs: Math.round((c100 * servingGrams) / 100),
-    fat: Math.round((f100 * servingGrams) / 100),
-    per100g: {
-      calories: Math.round(kcal100),
-      protein: Number(p100.toFixed(1)),
-      carbs: Number(c100.toFixed(1)),
-      fat: Number(f100.toFixed(1)),
-    },
-    householdMeasures: buildMeasures(servingLabel, servingGrams, category, extraMeasures),
-    barcode,
-  })
-);
+export const VERIFIED_CANONICAL_FOODS_DATA: FoodItem[] = VERIFIED_INDIAN_FOODS_DATA;
 
 function inferFiberPer100g(food: FoodItem): number {
   if (food.per100g?.fiber !== undefined && Number.isFinite(food.per100g.fiber)) {
@@ -636,16 +56,20 @@ function inferFiberPer100g(food: FoodItem): number {
   const name = food.name.toLowerCase();
   if (/chia|flax|alsi|sabja|psyllium/.test(name)) return 26;
   if (/nuts|seeds|badam|almond|walnut|peanut|moongfali/.test(cat + ' ' + name)) return 8.5;
-  if (/dal|legume|rajma|chole|chana|lentil|moong|masoor|urad|sprout|soya/.test(cat + ' ' + name)) {
+  if (/dal|legume|rajma|chole|chana|lentil|moong|masoor|urad|sprout|soya|pulse/.test(cat + ' ' + name)) {
     return /dry|raw|flour|besan|sattu/.test(name) ? 12.5 : 4.8;
   }
   if (/oats|quinoa|muesli|millet|ragi|jowar|bajra|atta/.test(name)) {
     return /cooked|masala oats/.test(name) ? 2.4 : 9.2;
   }
-  if (/vegetable|sabzi|palak|spinach|broccoli|bhindi|salad|cucumber|carrot|beans/.test(cat + ' ' + name)) return 3.2;
-  if (/fruit|apple|guava|banana|pear|papaya|berries|orange|pomegranate/.test(cat + ' ' + name)) return 2.8;
-  if (/bread|roti|chapati|bhakri|paratha|dosa|idli|poha|rice|khichdi/.test(cat + ' ' + name)) {
-    return /brown|whole|wheat|roti|chapati|bhakri|millets/.test(name) ? 3.5 : 1.1;
+  if (/vegetable|sabzi|palak|spinach|broccoli|bhindi|salad|cucumber|carrot|beans|leafy/.test(cat + ' ' + name)) {
+    return 3.2;
+  }
+  if (/fruit|apple|guava|banana|pear|papaya|berries|orange|pomegranate/.test(cat + ' ' + name)) {
+    return 2.8;
+  }
+  if (/bread|roti|chapati|bhakri|paratha|dosa|idli|poha|rice|khichdi|cereal/.test(cat + ' ' + name)) {
+    return /brown|whole|wheat|roti|chapati|bhakri|millet|ragi/.test(name) ? 3.5 : 1.1;
   }
   return 0.3;
 }
@@ -653,9 +77,28 @@ function inferFiberPer100g(food: FoodItem): number {
 export function scaleFoodByGrams(
   food: FoodItem,
   grams: number
-): { calories: number; protein: number; carbs: number; fat: number; fiber: number } {
+): {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  micronutrients?: FoodMicronutrients;
+} {
   const safeGrams = Math.max(1, grams);
   const fiber100 = inferFiberPer100g(food);
+  const scaleFactor = safeGrams / 100;
+
+  let scaledMicros: FoodMicronutrients | undefined;
+  if (food.micronutrients && Object.keys(food.micronutrients).length > 0) {
+    scaledMicros = {};
+    for (const [key, val] of Object.entries(food.micronutrients)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        (scaledMicros as Record<string, number>)[key] = Number((val * scaleFactor).toFixed(2));
+      }
+    }
+  }
+
   if (food.per100g) {
     return {
       calories: Math.round((food.per100g.calories * safeGrams) / 100),
@@ -663,6 +106,7 @@ export function scaleFoodByGrams(
       carbs: Math.round((food.per100g.carbs * safeGrams) / 100),
       fat: Math.round((food.per100g.fat * safeGrams) / 100),
       fiber: Number(((fiber100 * safeGrams) / 100).toFixed(1)),
+      ...(scaledMicros ? { micronutrients: scaledMicros } : {}),
     };
   }
   const baseGrams = Math.max(1, food.servingGrams || 100);
@@ -673,5 +117,6 @@ export function scaleFoodByGrams(
     carbs: Math.round(food.carbs * ratio),
     fat: Math.round(food.fat * ratio),
     fiber: Number(((fiber100 * safeGrams) / 100).toFixed(1)),
+    ...(scaledMicros ? { micronutrients: scaledMicros } : {}),
   };
 }

@@ -46,7 +46,8 @@ import {
   buildMealPhotoPrompt,
   buildPlanImportPrompt,
 } from '../ai/prompts.ts';
-import { getTableRowByKey, queryTableRows } from '../config/supabaseStore.ts';
+import { isSupabaseConfigured } from '../../src/lib/supabaseAdmin.ts';
+import { getTableRowByKey, queryTableRows, upsertTableRow } from '../config/supabaseStore.ts';
 import { checkUserRateLimit } from './aiUsageService.ts';
 
 const VALID_MEAL_SLOTS: MealSlot[] = [
@@ -699,6 +700,21 @@ export async function generateAiDietPlan(params: {
   };
 }
 
+export function normalizeBarcodeCandidates(rawCode: string): string[] {
+  const cleanCode = String(rawCode || '').trim().replace(/[^0-9]/g, '');
+  if (!/^[0-9]{6,14}$/.test(cleanCode)) return [];
+  const candidates = new Set<string>([cleanCode]);
+  // UPC-A (12 digits) -> EAN-13 (13 digits with leading 0)
+  if (cleanCode.length === 12) {
+    candidates.add(`0${cleanCode}`);
+  }
+  // EAN-13 with leading 0 -> UPC-A (12 digits)
+  if (cleanCode.length === 13 && cleanCode.startsWith('0')) {
+    candidates.add(cleanCode.slice(1));
+  }
+  return Array.from(candidates);
+}
+
 export async function lookupBarcodeProduct(params: { uid: string; rawCode: string }) {
   const rate = checkUserRateLimit(`barcode:${params.uid}`, 25, 60_000);
   if (!rate.allowed) {
@@ -713,26 +729,111 @@ export async function lookupBarcodeProduct(params: { uid: string; rawCode: strin
   }
 
   const cleanCode = String(params.rawCode || '').trim().replace(/[^0-9]/g, '');
-  if (!/^[0-9]{6,14}$/.test(cleanCode)) {
+  const candidates = normalizeBarcodeCandidates(cleanCode);
+  if (candidates.length === 0) {
     return {
       statusCode: 400,
       body: { found: false, error: 'Enter a valid 6–14 digit barcode.' },
     };
   }
 
-  try {
-    const url = `https://world.openfoodfacts.org/api/v2/product/${cleanCode}.json?fields=product_name,product_name_en,brands,serving_size,serving_quantity,nutriments,categories_tags_en`;
-    const offRes = await fetch(url, {
-      headers: { 'User-Agent': 'CalotrixNutritionApp/1.0 (https://calotrix.app)' },
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!offRes.ok) {
-      return { statusCode: 200, body: { found: false, barcode: cleanCode } };
+  // 1. Local verified catalog match by barcode
+  for (const codeCandidate of candidates) {
+    const localFood = VERIFIED_INDIAN_FOODS.find((f) => f.barcode === codeCandidate);
+    if (localFood) {
+      return {
+        statusCode: 200,
+        body: {
+          found: true,
+          cacheHit: 'canonical',
+          product: {
+            barcode: localFood.barcode || codeCandidate,
+            verified: Boolean(localFood.verified),
+            reliabilityLabel: 'verified_catalog' as const,
+            preparationState: localFood.preparationState || ('ready' as const),
+            name: localFood.name,
+            brand: localFood.brand || 'Calothrix Catalog',
+            servingLabel: localFood.servingLabel || '100 g',
+            servingGrams: localFood.servingGrams || 100,
+            calories: localFood.calories,
+            protein: localFood.protein,
+            carbs: localFood.carbs,
+            fat: localFood.fat,
+            fiber: localFood.fiber ?? 0,
+            per100g: localFood.per100g || {
+              calories: localFood.calories,
+              protein: localFood.protein,
+              carbs: localFood.carbs,
+              fat: localFood.fat,
+              fiber: localFood.fiber ?? 0,
+            },
+            householdMeasures: localFood.householdMeasures || [
+              { label: localFood.servingLabel || '100 g', grams: localFood.servingGrams || 100 },
+            ],
+          },
+        },
+      };
     }
+  }
 
-    const payload = (await offRes.json()) as {
-      status?: number;
-      product?: {
+  // 2. Supabase barcode_products cache lookup
+  if (isSupabaseConfigured()) {
+    for (const codeCandidate of candidates) {
+      try {
+        const cached = await getTableRowByKey<Record<string, unknown>>(
+          'barcode_products',
+          codeCandidate
+        );
+        if (cached && typeof cached.name === 'string' && cached.name.trim()) {
+          const sg = Math.max(1, Number(cached.servingGrams) || 100);
+          return {
+            statusCode: 200,
+            body: {
+              found: true,
+              cacheHit: 'supabase',
+              product: {
+                barcode: String(cached.barcode || codeCandidate),
+                verified: cached.qualityStatus === 'verified',
+                reliabilityLabel: 'deterministic_estimate' as const,
+                preparationState: 'ready' as const,
+                name: String(cached.name),
+                brand: String(cached.brand || 'Packaged Food'),
+                servingLabel: String(cached.servingLabel || `${sg} g`),
+                servingGrams: sg,
+                calories: Math.round(Number(cached.calories) || 0),
+                protein: Math.round(Number(cached.protein) || 0),
+                carbs: Math.round(Number(cached.carbs) || 0),
+                fat: Math.round(Number(cached.fat) || 0),
+                fiber: Number((Number(cached.fiber) || 0).toFixed(1)),
+                per100g: (cached.per100g as Record<string, number>) || {
+                  calories: Math.round(Number(cached.calories) || 0),
+                  protein: Number(cached.protein) || 0,
+                  carbs: Number(cached.carbs) || 0,
+                  fat: Number(cached.fat) || 0,
+                  fiber: Number(cached.fiber) || 0,
+                },
+                householdMeasures:
+                  sg !== 100
+                    ? [
+                        { label: String(cached.servingLabel || `${sg} g`), grams: sg },
+                        { label: '100 g', grams: 100 },
+                      ]
+                    : [{ label: '100 g', grams: 100 }],
+              },
+            },
+          };
+        }
+      } catch {
+        // Proceed to Open Food Facts on cache miss/error
+      }
+    }
+  }
+
+  // 3. Open Food Facts v2 API + cache write-back
+  try {
+    let matchedPayload: {
+      code: string;
+      p: {
         product_name?: string;
         product_name_en?: string;
         brands?: string;
@@ -740,14 +841,40 @@ export async function lookupBarcodeProduct(params: { uid: string; rawCode: strin
         serving_quantity?: number | string;
         nutriments?: Record<string, unknown>;
       };
-    };
+    } | null = null;
 
-    const p = payload.product;
-    const rawName = (p?.product_name_en || p?.product_name || '').trim();
-    if (payload.status !== 1 || !p || !rawName) {
+    for (const codeCandidate of candidates) {
+      const url = `https://world.openfoodfacts.org/api/v2/product/${codeCandidate}.json?fields=product_name,product_name_en,brands,serving_size,serving_quantity,nutriments,categories_tags_en`;
+      const offRes = await fetch(url, {
+        headers: { 'User-Agent': 'CalothrixNutritionApp/1.0 (https://calothrix.app)' },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!offRes.ok) continue;
+
+      const payload = (await offRes.json()) as {
+        status?: number;
+        product?: {
+          product_name?: string;
+          product_name_en?: string;
+          brands?: string;
+          serving_size?: string;
+          serving_quantity?: number | string;
+          nutriments?: Record<string, unknown>;
+        };
+      };
+      const rawName = (payload.product?.product_name_en || payload.product?.product_name || '').trim();
+      if (payload.status === 1 && payload.product && rawName) {
+        matchedPayload = { code: codeCandidate, p: payload.product };
+        break;
+      }
+    }
+
+    if (!matchedPayload) {
       return { statusCode: 200, body: { found: false, barcode: cleanCode } };
     }
 
+    const { p, code: resolvedCode } = matchedPayload;
+    const rawName = (p.product_name_en || p.product_name || '').trim();
     const nut = p.nutriments || {};
     const num = (k: string): number => {
       const v = Number(nut[k]);
@@ -780,33 +907,60 @@ export async function lookupBarcodeProduct(params: { uid: string; rawCode: strin
       (num('fiber_serving') > 0 ? num('fiber_serving') : fib100 * scale).toFixed(1)
     );
 
+    const product = {
+      barcode: resolvedCode,
+      verified: false,
+      reliabilityLabel: 'deterministic_estimate' as const,
+      preparationState: 'ready' as const,
+      name: rawName.slice(0, 120),
+      brand: (p.brands || 'Packaged Food').split(',')[0].trim().slice(0, 100),
+      servingLabel,
+      servingGrams,
+      calories,
+      protein,
+      carbs,
+      fat,
+      fiber,
+      per100g: { calories: kcal100, protein: p100, carbs: c100, fat: f100, fiber: fib100 },
+      householdMeasures:
+        servingGrams !== 100
+          ? [
+              { label: servingLabel, grams: servingGrams },
+              { label: '100 g', grams: 100 },
+            ]
+          : [{ label: '100 g', grams: 100 }],
+    };
+
+    if (isSupabaseConfigured()) {
+      void upsertTableRow(
+        'barcode_products',
+        {
+          barcode: resolvedCode,
+          name: product.name,
+          brand: product.brand,
+          servingLabel: product.servingLabel,
+          servingGrams: product.servingGrams,
+          calories: product.calories,
+          protein: product.protein,
+          carbs: product.carbs,
+          fat: product.fat,
+          fiber: product.fiber,
+          per100g: product.per100g,
+          source: 'open_food_facts',
+          qualityStatus: 'needs_review',
+          fetchedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        resolvedCode
+      ).catch(() => {});
+    }
+
     return {
       statusCode: 200,
       body: {
         found: true,
-        product: {
-          barcode: cleanCode,
-          verified: false,
-          reliabilityLabel: 'deterministic_estimate' as const,
-          preparationState: 'ready' as const,
-          name: rawName.slice(0, 120),
-          brand: (p.brands || 'Packaged Food').split(',')[0].trim().slice(0, 100),
-          servingLabel,
-          servingGrams,
-          calories,
-          protein,
-          carbs,
-          fat,
-          fiber,
-          per100g: { calories: kcal100, protein: p100, carbs: c100, fat: f100, fiber: fib100 },
-          householdMeasures:
-            servingGrams !== 100
-              ? [
-                  { label: servingLabel, grams: servingGrams },
-                  { label: '100 g', grams: 100 },
-                ]
-              : [{ label: '100 g', grams: 100 }],
-        },
+        cacheHit: 'open_food_facts',
+        product,
       },
     };
   } catch (err) {

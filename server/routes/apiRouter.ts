@@ -43,6 +43,24 @@ import {
   importCoachPlan,
   lookupBarcodeProduct,
 } from '../services/nutritionService.ts';
+import {
+  analyzeUnifiedMeal,
+  createOrListFoodEntriesServer,
+  createOrUpdateCustomFoodServer,
+  deleteRecipeServer,
+  getAiProviderHealth,
+  getFoodByIdServer,
+  listRecipesServer,
+  listUserFavoritesAndRecentsServer,
+  readBarcodeFromImage,
+  resolveFoodQueryWithAi,
+  saveOrUpdateRecipeServer,
+  scanNutritionLabel,
+  searchFoodsServer,
+  softDeleteCustomFoodServer,
+  toggleFavoriteFoodServer,
+  updateOrDeleteFoodEntryServer,
+} from '../services/foodIntelligenceService.ts';
 import { generateWeeklyProgressSummary } from '../services/progressService.ts';
 import {
   acceptTrainerInvite,
@@ -421,6 +439,284 @@ export function createApiRouter(): express.Router {
     res.status(result.statusCode).json(result.body);
   });
 
+  router.get('/foods/barcode/:barcode', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid || 'anon';
+    const result = await lookupBarcodeProduct({
+      uid,
+      rawCode: String(req.params.barcode || ''),
+    });
+    if (result.retryAfterSec) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+    }
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/foods/read-barcode-image', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const result = await readBarcodeFromImage({ uid, body: req.body });
+      if (result.retryAfterSec) res.setHeader('Retry-After', String(result.retryAfterSec));
+      res.status(result.statusCode).json(result.body);
+    } catch (error) {
+      handleAiError(res, error, 'Could not read barcode from image.');
+    }
+  });
+
+  router.get('/foods/search', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const result = await searchFoodsServer({ uid, query: q, category, limit });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.get('/foods/favorites', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await listUserFavoritesAndRecentsServer({ uid, kind: 'favorites' });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/foods/favorites', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await toggleFavoriteFoodServer({ uid, body: req.body });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.get('/foods/recents', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await listUserFavoritesAndRecentsServer({ uid, kind: 'recents' });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/foods/custom', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await createOrUpdateCustomFoodServer({ uid, body: req.body });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.put('/foods/custom/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await createOrUpdateCustomFoodServer({
+      uid,
+      foodId: String(req.params.id || ''),
+      body: req.body,
+    });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.delete('/foods/custom/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await softDeleteCustomFoodServer({
+      uid,
+      foodId: String(req.params.id || ''),
+    });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.get('/foods/:id/portions', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await getFoodByIdServer({ uid, foodId: String(req.params.id || '') });
+    res.status(result.statusCode).json(
+      result.statusCode === 200 ? { portions: result.body.portions, foodId: req.params.id } : result.body
+    );
+  });
+
+  router.get('/foods/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await getFoodByIdServer({ uid, foodId: String(req.params.id || '') });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.get('/recipes', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await listRecipesServer({ uid });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/recipes', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await saveOrUpdateRecipeServer({ uid, body: req.body });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.put('/recipes/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await saveOrUpdateRecipeServer({
+      uid,
+      recipeId: String(req.params.id || ''),
+      body: req.body,
+    });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.delete('/recipes/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await deleteRecipeServer({ uid, recipeId: String(req.params.id || '') });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.get('/food-entries', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const logDate = typeof req.query.logDate === 'string' ? req.query.logDate : undefined;
+    const result = await createOrListFoodEntriesServer({ uid, method: 'GET', logDate });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/food-entries', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await createOrListFoodEntriesServer({ uid, method: 'POST', body: req.body });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.put('/food-entries/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await updateOrDeleteFoodEntryServer({
+      uid,
+      entryId: String(req.params.id || ''),
+      method: 'PUT',
+      body: req.body,
+    });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.delete('/food-entries/:id', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const result = await updateOrDeleteFoodEntryServer({
+      uid,
+      entryId: String(req.params.id || ''),
+      method: 'DELETE',
+    });
+    res.status(result.statusCode).json(result.body);
+  });
+
+  router.post('/ai/food-query-resolve', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const result = await resolveFoodQueryWithAi({ uid, body: req.body });
+      if (result.retryAfterSec) res.setHeader('Retry-After', String(result.retryAfterSec));
+      res.status(result.statusCode).json(result.body);
+    } catch (error) {
+      handleAiError(res, error, 'Could not resolve food query.');
+    }
+  });
+
+  router.post('/ai/scan-label', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const result = await scanNutritionLabel({ uid, body: req.body });
+      if (result.retryAfterSec) res.setHeader('Retry-After', String(result.retryAfterSec));
+      res.status(result.statusCode).json(result.body);
+    } catch (error) {
+      handleAiError(res, error, 'Could not scan nutrition label.');
+    }
+  });
+
+  router.post('/ai/analyze-meal', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const result = await analyzeUnifiedMeal({
+        uid,
+        authHeader: req.headers.authorization,
+        body: req.body,
+      });
+      if ('retryAfterSec' in result && result.retryAfterSec) {
+        res.setHeader('Retry-After', String(result.retryAfterSec));
+      }
+      res.status(result.statusCode).json(result.body);
+    } catch (error) {
+      handleAiError(res, error, 'Could not analyze meal.');
+    }
+  });
+
+  router.get('/ai/providers/health', requireAuth, (_req: AuthRequest, res) => {
+    res.json({ providers: getAiProviderHealth() });
+  });
+
   router.post('/ai/analyze-meal-photo', requireAuth, async (req: AuthRequest, res) => {
     const uid = req.user?.uid;
     if (!uid) {
@@ -757,6 +1053,9 @@ export function createApiRouter(): express.Router {
         ['recipe_bookmarks', 'userId'],
         ['media', 'userId'],
         ['foods', 'ownerId'],
+        ['food_favorites', 'userId'],
+        ['food_recents', 'userId'],
+        ['food_search_analytics', 'userId'],
         ['recipes', 'ownerId'],
         ['workout_plans', 'ownerId'],
         ['diet_plans', 'ownerId'],

@@ -8,72 +8,38 @@ import {
   type Recipe,
   type TrainingType,
 } from '../types/calotrix.ts';
-import { VERIFIED_INDIAN_FOODS_DATA, scaleFoodByGrams } from './indianFoods.ts';
+import {
+  VERIFIED_INDIAN_FOODS_DATA,
+  CATALOG_RECONCILIATION_STATS,
+  scaleFoodByGrams,
+} from './indianFoods.ts';
 import { EXERCISE_LIBRARY_DATA, ALL_TARGET_MUSCLES } from './exercises.ts';
 import {
   calculateNutritionPlan,
   inferActivityLevel,
 } from '../utils/nutritionCalculator.ts';
+import { resolveFoodQueryDeterministic } from '../utils/foodQueryEngine.ts';
 
-export { scaleFoodByGrams, ALL_TARGET_MUSCLES };
+export { scaleFoodByGrams, ALL_TARGET_MUSCLES, CATALOG_RECONCILIATION_STATS };
 
 export const VERIFIED_INDIAN_FOODS: FoodItem[] = VERIFIED_INDIAN_FOODS_DATA;
 
 export const EXERCISE_LIBRARY: ExerciseDef[] = EXERCISE_LIBRARY_DATA;
 
-function normalizeFoodTokens(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 1 && !['with', 'and', 'the', 'home', 'style', 'homemade', 'bowl', 'plate', 'piece', 'pieces'].includes(w));
-}
-
 export function matchFoodInCatalog(
   detectedName: string,
   foods: FoodItem[]
 ): { food: FoodItem | null; confidence: number } {
-  const clean = detectedName.trim().toLowerCase();
+  const clean = detectedName.trim();
   if (!clean) return { food: null, confidence: 0 };
-
-  const exact = foods.find((f) => f.name.toLowerCase() === clean);
-  if (exact) return { food: exact, confidence: 1 };
-
-  const tokens = normalizeFoodTokens(clean);
-  if (tokens.length === 0) return { food: null, confidence: 0 };
-
-  let bestFood: FoodItem | null = null;
-  let bestScore = 0;
-
-  for (const food of foods) {
-    const fLower = food.name.toLowerCase();
-    if (fLower.includes(clean) || clean.includes(fLower)) {
-      const score = 0.86;
-      if (score > bestScore) {
-        bestScore = score;
-        bestFood = food;
-      }
-      continue;
-    }
-
-    const fTokens = normalizeFoodTokens(fLower);
-    if (fTokens.length === 0) continue;
-    let overlap = 0;
-    for (const t of tokens) {
-      if (fTokens.some((ft) => ft === t || (t.length >= 4 && ft.startsWith(t)) || (ft.length >= 4 && t.startsWith(ft)))) {
-        overlap += 1;
-      }
-    }
-    if (overlap > 0) {
-      const jaccard = overlap / Math.max(tokens.length, fTokens.length);
-      if (jaccard > bestScore) {
-        bestScore = jaccard;
-        bestFood = food;
-      }
-    }
+  const resolution = resolveFoodQueryDeterministic(clean, foods, { limit: 3 });
+  if (resolution.bestMatch && resolution.confidence >= 0.48) {
+    return {
+      food: resolution.bestMatch.food,
+      confidence: resolution.confidence,
+    };
   }
-
-  return bestScore >= 0.45 && bestFood ? { food: bestFood, confidence: bestScore } : { food: null, confidence: bestScore };
+  return { food: null, confidence: resolution.confidence };
 }
 
 export const SYSTEM_RECIPES: Recipe[] = [

@@ -1,7 +1,11 @@
 import type { AiTaskName } from './modelConfig.ts';
 
 export const AI_PROMPT_VERSIONS: Record<AiTaskName, string> = {
-  meal_photo: 'meal_photo@2026.12.1',
+  meal_photo: 'meal_photo@2026.12.2',
+  meal_text_voice: 'meal_text_voice@2026.12.1',
+  food_query_resolve: 'food_query_resolve@2026.12.1',
+  label_scan: 'label_scan@2026.12.1',
+  barcode_ocr: 'barcode_ocr@2026.12.1',
   import_plan: 'import_plan@2026.12.1',
   weekly_summary: 'weekly_summary@2026.12.1',
   workout_plan: 'workout_plan@2026.12.2',
@@ -516,6 +520,126 @@ Return strictly valid JSON with:
 - workoutReason: crisp 1-sentence workout explanation aligned with recovery & training adherence`,
   };
 }
+
+export function buildFoodQueryResolvePrompt(params: {
+  rawQuery: string;
+  mealSlot?: string;
+  recentQueries?: string[];
+  candidates: Array<{
+    id: string;
+    name: string;
+    category?: string;
+    preparationState?: string;
+    description?: string;
+  }>;
+}): { promptVersion: string; text: string } {
+  const candidateLines = params.candidates
+    .slice(0, 40)
+    .map(
+      (c, i) =>
+        `${i + 1}. id="${c.id}" | name="${c.name}" | category="${c.category || 'General'}" | state="${c.preparationState || 'ready'}"`
+    )
+    .join('\n');
+
+  return {
+    promptVersion: AI_PROMPT_VERSIONS.food_query_resolve,
+    text: `You are Calothrix's English-only Canonical Food Resolver.
+A user entered a food query that may be in English, Indian English transliteration (Kannada/Hindi/Tamil/Telugu/Marathi/Bengali written in Latin letters), regional script, or contain spelling errors.
+
+CRITICAL RULES:
+1. You MUST ONLY select foodId values that appear verbatim in the CANDIDATE CANONICAL FOODS list below.
+2. NEVER invent a foodId or fabricate nutrition facts.
+3. Preserve dish distinctions (e.g. Masala dosa != Plain dosa; Raw rice != Cooked rice; Ragi ball / ragi mudde -> Ragi ball; Mosaru / dahi -> Curd).
+4. If the query is genuinely ambiguous (multiple distinct interpretations), set needsClarification=true and list up to 4 candidate IDs.
+5. If NO candidate fits reliably, return foodId: null and confidence: 0.
+
+User query: "${params.rawQuery.slice(0, 120)}"
+Meal slot context: ${params.mealSlot || 'general'}
+Recent searches: ${(params.recentQueries || []).slice(0, 4).join(', ') || 'none'}
+
+CANDIDATE CANONICAL FOODS:
+${candidateLines}
+
+Return strictly valid JSON:
+{
+  "canonicalEnglishMeaning": "string",
+  "bestFoodId": "string or null",
+  "confidence": 0.0,
+  "needsClarification": false,
+  "clarificationPrompt": "optional short question",
+  "candidateFoodIds": ["id1", "id2"],
+  "reasoning": "brief 1-sentence explanation"
+}`,
+  };
+}
+
+export function buildLabelScanPrompt(): { promptVersion: string; text: string } {
+  return {
+    promptVersion: AI_PROMPT_VERSIONS.label_scan,
+    text: `Read this packaged food Nutrition Facts / Nutritional Information panel carefully.
+Extract exact values as printed on the label.
+If values are printed per 100g/100ml AND per serving, prefer the single serving column for calories/protein/carbs/fat/fiber and record servingGrams accurately (e.g. 30 for "30 g", 250 for "250 ml", 40 for "1 bar (40g)").
+If only per 100g is printed, set servingLabel: "100 g" and servingGrams: 100.
+
+Return strictly valid JSON:
+{
+  "productName": "string",
+  "brand": "string",
+  "servingLabel": "string",
+  "servingGrams": 100,
+  "calories": 0,
+  "protein": 0,
+  "carbs": 0,
+  "fat": 0,
+  "fiber": 0,
+  "confidence": 0.85,
+  "notes": "optional label note"
+}`,
+  };
+}
+
+export function buildBarcodeOcrPrompt(): { promptVersion: string; text: string } {
+  return {
+    promptVersion: AI_PROMPT_VERSIONS.barcode_ocr,
+    text: `Read the printed numeric barcode digits (EAN-13, EAN-8, UPC-A, or UPC-E, typically 8 to 14 digits) visible in this photo.
+Return strictly valid JSON:
+{
+  "barcode": "digits only string or empty string if unreadable",
+  "confidence": 0.0
+}`,
+  };
+}
+
+export function buildMealTextVoicePrompt(params: {
+  text: string;
+  mealSlot?: string;
+}): { promptVersion: string; text: string } {
+  return {
+    promptVersion: AI_PROMPT_VERSIONS.meal_text_voice,
+    text: `Parse this ${params.mealSlot || 'meal'} food log description (spoken or typed, possibly with Indian/regional dish names and household portions like katori, roti, cup, bowl, g, ml, pieces) into structured individual food items with standardized English canonical dish names (e.g. "ragi mudde" -> "Ragi ball", "mosaru" -> "Curd", "chappati" -> "Chapati", "dahi" -> "Curd").
+
+Meal description: "${params.text.slice(0, 800)}"
+
+Return strictly valid JSON:
+{
+  "mealSummary": "concise 1-line summary",
+  "items": [
+    {
+      "name": "Standardized English food name",
+      "servingLabel": "e.g. 2 pieces, 1 katori, 150 g",
+      "grams": 150,
+      "quantity": 1,
+      "calories": 0,
+      "protein": 0,
+      "carbs": 0,
+      "fat": 0,
+      "fiber": 0
+    }
+  ]
+}`,
+  };
+}
+
 
 
 

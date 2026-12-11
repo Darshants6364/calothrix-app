@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Calotrix</string>
-    <string name="title_activity_main">Calotrix</string>
+    <string name="app_name">Calothrix</string>
+    <string name="title_activity_main">Calothrix</string>
     <string name="package_name">app.calotrix.fitness</string>
     <string name="custom_url_scheme">app.calotrix.fitness</string>
 </resources>
